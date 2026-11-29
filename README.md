@@ -1,167 +1,157 @@
-# mpv-rich-presence
+<h1 align="center">mpv-rich-presence</h1>
 
-Share what you watch or listen to in mpv on Discord. The plugin recognizes anime, movies, TV and music on Windows and Linux. It can also track your anime progress on AniList.
+<p align="center">
+  <b>Discord Rich Presence for mpv</b> that recognizes anime, movies, TV and music,<br>
+  tracks your anime on AniList and scrobbles your music to Last.fm.
+</p>
 
-[User guide](docs/user-guide.md) · [Installation](#installation) · [Screenshots](#screenshots) · [Build from source](#building-from-source)
+<p align="center">
+  <a href="https://github.com/Sirye8/mpv-rich-presence/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Sirye8/mpv-rich-presence?label=release"></a>
+  <a href="LICENSE"><img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-blue"></a>
+  <img alt="Windows and Linux" src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-lightgrey">
+</p>
 
-## In the player
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#discord-cards">Discord cards</a> ·
+  <a href="#the-panel">The panel</a> ·
+  <a href="docs/user-guide.md">User guide</a> ·
+  <a href="#build-from-source">Build</a>
+</p>
 
-Press **Alt+p** to open the panel. Use the mouse or the arrow keys, Enter and Escape. Hover over a setting for its options and over a long value to read the full text.
+<p align="center">
+  <img src="screenshots/panel-now-playing.png" alt="The Rich Presence panel open on Now playing, with a drawn preview of the Discord card beside it" width="860">
+</p>
 
-| Section | What you can do |
-| --- | --- |
-| Now playing | Preview the Discord card, update AniList progress, see the scrobble status or hide Discord for an hour. |
-| AniList | Connect an account, see watch time and review or edit progress. |
-| Last.fm | Connect an account, scrobble music, love tracks and review queued plays. |
-| Appearance | Preview presets and edit card text, artwork, links and timers. |
-| Recognition & folders | Pick a provider, pin a match or adjust episode numbering. |
-| Privacy & windows | Hide a file or folder, start a private session or pin a window. |
-| Saved data | Find and clear local matches, caches and watch records. |
-| Diagnostics | Check lookup permissions, the active provider and publishing status. |
+## Highlights
 
-Use **Appearance → Panel look** to move the panel. **Apply** saves card edits, and leaving Appearance with unsaved edits asks whether to apply or discard them. See the [panel controls](docs/user-guide.md#use-the-panel) for keyboard shortcuts and appearance settings.
+- **Knows what you're playing.** Anime is matched on AniList, including seasons, sequels and absolute episode numbers. Movies and TV are matched on TMDB, with Wikidata and TVmaze as fallbacks. Music is matched on MusicBrainz, with optional AcoustID fingerprinting. Kodi, Jellyfin and Plex `.nfo` files are read too.
+- **Cards that look right.** Each card shows cover art, the episode or year, a progress bar and up to two buttons, such as **View on AniList**, **View on TMDB**, **View on Last.fm** or a link to your own profile.
+- **AniList tracking.** Counts real watch time and updates your list manually, after asking, or automatically. A jump from episode 1 to 5 is sent one episode at a time, so your activity lists every episode.
+- **Last.fm scrobbling.** Scrobbles with Now Playing updates, an offline queue and **Love**.
+- **An in-player panel.** Press **Alt+p** to see and change everything, with a live preview of the Discord card while you edit.
+- **Private when you want.** Hide a file or folder, filter folders, hide Discord for an hour or start a private session that stops lookups and tracking.
 
-**Panel look** also changes the panel's colors, opacity, or live background blur. Dark glass is the default.
+## Install
 
-Click a setting with a dropdown arrow to open its choices over the current page. Each settings page remembers its **Save for** scope. **Saved data** has controls to transfer settings and reset local watch data separately. [User guide](docs/user-guide.md#manage-privacy-and-saved-data)
+1. Download `mpv-rich-presence-windows-x64.zip` from the [latest release](https://github.com/Sirye8/mpv-rich-presence/releases/latest). On Linux, [build from source](#build-from-source).
+2. Close mpv. Copy the ZIP's `scripts` and `script-opts` folders into your mpv config directory: `%APPDATA%\mpv` on Windows, `~/.config/mpv` on Linux.
+3. Start the Discord desktop app, then open any video or song in mpv. The card appears on your profile.
+4. Press **Alt+p** to open the panel.
 
-### Sharing and privacy
+**Upgrading?** Copy only the `scripts` folder and keep your `rich-presence.conf`. Your settings, matches and history in `data.sqlite3` carry over. See [install or upgrade](docs/user-guide.md#install-or-upgrade) for portable installs and older versions.
 
-- Anime cards can show the episode, release group, cover art and AniList link. Movie and TV cards use the matched title and available artwork. Music uses a Listening activity and links to Last.fm.
-- Scrobble music to Last.fm with **Last.fm → Scrobbling**. Recognition still uses MusicBrainz, and plays made offline are sent later. See [Scrobble to Last.fm](docs/user-guide.md#scrobble-to-lastfm).
-- Choose up to two card buttons for each media type in **Appearance → Buttons**, with a fallback site and your own label or link.
-- Paused presence hides after 30 minutes by default. Folder exclusions and private sessions also block metadata lookups and tracking.
-- **Track while hidden** can keep AniList tracking active while Discord sharing is off. See [privacy and saved data](docs/user-guide.md#manage-privacy-and-saved-data).
+## Discord cards
 
-### Connecting AniList
+What your friends see, with the matched title, artwork and links:
 
-Open **Alt+p → AniList → Connect account** and approve access in your browser. The default sign-in is included. Choose **Connect for this session** if you want the credential cleared when the helper exits.
-
-For personal clients and credential storage, see [Connect AniList](docs/user-guide.md#connect-anilist). The hosted exchange is described in the [deployment notes](docs/anilist-exchange.md).
-
-### Watch time and list edits
-
-- Tracking starts **Off**. **Manual** counts real playback time. **Ask** offers a review. **Automatic** advances confirmed consecutive episodes and asks before leaving when it needs a decision.
-- In **Ask**, choose **At threshold**, **End of episode** or **Before leaving**. Before leaving and Auto reviews default to the center. Other Ask prompts default to the upper right. Select **Never** to keep the prompt open until you make a choice.
-- Use **−** and **+** around the progress draft, then choose **Apply progress** to review the change. **Later** keeps a proposed update in **Pending updates**.
-- Enable **Rewatch tracking** to get a prompt when starting a completed anime again. See the [tracking guide](docs/user-guide.md#track-episodes-and-rewatches) for timing, gaps and rewatch rules.
-
-### Recognition and templates
-
-To classify a folder and its subfolders, open a file inside it and choose **Recognition & folders → Save for → folder**, then set **Media recognition**.
-
-| Choice | What gets checked |
-| --- | --- |
-| **Automatic** | AniList first for video, with movie and TV lookup after a completed miss. Music services for audio. |
-| **Anime** | AniList, with the local title on a miss. |
-| **Movies & TV** | TV for episode numbers or air dates. Otherwise, movies first, then TV. |
-| **Movies** | TMDB movies, with Wikidata as a fallback. |
-| **TV** | TMDB TV, with TVmaze as a fallback and for air-date episodes. |
-| **Original** | AniList for anime and local titles or tags for other media. |
-| **Local only** | Use mpv's local title or tags. Saved manual matches can still apply. |
-
-- **Automatic**, **Anime** and **Original** use the v1.0.10 anime resolver. A saved file rule takes priority over the nearest folder rule, global panel settings and the conf default.
-- Music starts with the file's tags. MusicBrainz and Cover Art Archive can fill in metadata and artwork. The Windows and Linux packages include `fpcalc` for AcoustID fingerprinting.
-- Use a template such as `{artist}|{title}` to include optional fields. The [recognition and configuration guide](docs/user-guide.md#recognize-media) covers provider overrides, and [startup defaults](docs/user-guide.md#configure-startup-defaults) lists the template fields.
-
-## Screenshots
-
-### Anime Detection & Cover Art (AniList)
-
-| Active Playback | Paused State |
+| Anime · AniList | Movie · TMDB |
 | :---: | :---: |
-| ![Anime Playing](screenshots/anime%203.png) | ![Anime Paused](screenshots/anime%201.png) |
+| <img src="screenshots/discord-anime.png" alt="Discord card: Watching Kusuriya no Hitorigoto, episode 5/24 by SubsPlease, with a progress bar and a View on AniList button" width="420"> | <img src="screenshots/discord-movie.png" alt="Discord card: Watching Interstellar, 2014, with a progress bar and a View on TMDB button" width="420"> |
+| **TV · TMDB** | **Music · Last.fm** |
+| <img src="screenshots/discord-tv.png" alt="Discord card: Watching Severance, S01E02, with a View on TMDB button" width="420"> | <img src="screenshots/discord-music.png" alt="Discord card: Listening to Bring Me to Life by Evanescence from Fallen, with a View on Last.fm button" width="420"> |
 
-| Pause Tooltip | Relation Chain & Multi-Season |
-| :---: | :---: |
-| ![Anime Pause Tooltip](screenshots/anime%202.png) | ![Anime Series](screenshots/anime%204.png) |
-
-| Long Title & Airing Sequences | Discord Status Indicator |
-| :---: | :---: |
-| ![Bleach TYBW](screenshots/anime%206.png) | ![Discord Sidebar Anime](screenshots/anime%205.png) |
-
-### Music & Audio Playback
-
-| Listening Activity | Discord Status Indicator |
-| :---: | :---: |
-| ![Discord card for Bring Me to Life by Evanescence](screenshots/music%201.png) | ![Bring Me to Life in the Discord sidebar](screenshots/music%202.png) |
-
-### Movies & TV
-
-| Movie · Interstellar | TV · Loki, season 2 episode 4 |
-| :---: | :---: |
-| ![Interstellar Discord card with artwork and release year](screenshots/movie-card.png) | ![Loki Discord card with artwork and episode number](screenshots/tv-card.png) |
-| ![Interstellar in the Discord sidebar](screenshots/movie-status.png) | ![Loki in the Discord sidebar](screenshots/tv-status.png) |
-
-### General Video Playback
-
-| Active Playback | Paused State | Discord Status Indicator |
+| Two buttons, one linking your AniList profile | Profile sidebar | Status in the friends list |
 | :---: | :---: | :---: |
-| ![Video Playing](screenshots/non-anime%20video%202.png) | ![Video Paused](screenshots/non-anime%20video%203.png) | ![Discord Sidebar Video](screenshots/non-anime%20video%201.png) |
+| <img src="screenshots/discord-profile-buttons.png" alt="Discord card with View on AniList and My AniList buttons" width="420"> | <img src="screenshots/discord-sidebar.png" alt="The same activity in Discord's profile sidebar" width="260"> | <img src="screenshots/discord-status.png" alt="Friends list entry showing the anime title as the status" width="190"> |
 
-### In-Player Panel
+Choose the buttons in **Appearance → Buttons**: the matched site, a fixed site such as MyAnimeList or IMDb, a YouTube or Google search, your **AniList** or **Last.fm** profile, or a custom link.
 
-| Now Playing | AniList Progress |
-| :---: | :---: |
-| ![Now playing panel](screenshots/panel-now-playing.jpg) | ![AniList Episodes watched control](screenshots/panel-anilist.jpg) |
+## The panel
 
-| Ask Prompt | Timeout Options |
-| :---: | :---: |
-| ![AniList review before playlist advance](screenshots/panel-ask.jpg) | ![Ask prompt timeout options](screenshots/panel-timeout.jpg) |
+Press **Alt+p** in mpv. Use the mouse, or the arrow keys with Enter and Escape. Hover over any setting to see what it does and what each option means.
 
-## Installation
+| Section | What it's for |
+| --- | --- |
+| **Now playing** | The live card and its preview, AniList progress, Last.fm status, **Why this match?** and **Hide Discord for 1 hour**. |
+| **AniList** | Connect your account, see watch time, edit progress, choose a tracking mode and review **Pending updates**. |
+| **Last.fm** | Connect, scrobble, love tracks and review queued plays. |
+| **Appearance** | Card text, artwork, buttons, timers and presets, with a live preview. The panel's theme and position are here too. |
+| **Recognition & folders** | Choose providers for a file or folder, pin a match, fix episode numbering and read `.nfo` files. |
+| **Privacy & windows** | Hide files or folders, set folder filters, start a private session or pick which mpv window shares. |
+| **Saved data** | Find and clear saved matches, caches and watch records. Export and import your settings. |
+| **Diagnostics** | Release, Discord status, provider and service health at a glance. |
 
-1. Download a compatible package from [Releases](https://github.com/Sirye8/mpv-rich-presence/releases), or [build from source](#building-from-source). Close mpv before copying files.
-2. Copy the package's `scripts` folder into your mpv config directory. The usual paths are `%APPDATA%/mpv` on Windows and `~/.config/mpv` on Linux.
-3. On a new install, copy `script-opts` as well. On upgrade, keep your existing `rich-presence.conf` and `data.sqlite3`. If present, remove the old `scripts/rich-presence-conf.lua` before restarting.
-4. Open a file with the Discord desktop app running. Press **Alt+p** to open the panel in builds that include it. See [install or upgrade](docs/user-guide.md#install-or-upgrade) for portable installs, Python requirements and database migration.
+<table>
+  <tr>
+    <td align="center" width="50%"><img src="screenshots/panel-music.png" alt="Now playing for a song, with the larger listening card preview and a View on Last.fm button"><br><sub><b>Music</b> uses Discord's listening layout</sub></td>
+    <td align="center" width="50%"><img src="screenshots/panel-buttons.png" alt="Button 2 set to My AniList profile, with the card preview showing both buttons"><br><sub><b>Buttons</b> update the preview before you apply</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="screenshots/panel-pending.png" alt="Pending updates with Review now, a checked update and the two update settings"><br><sub><b>Pending updates</b> can be checked and applied without replaying</sub></td>
+    <td align="center"><img src="screenshots/panel-anilist.png" alt="AniList page with the connected account, list entry and watch time"><br><sub><b>AniList</b> account, entry and watch time</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="screenshots/panel-help.png" alt="Hover help for Media recognition listing every option"><br><sub>Hover help explains every option</sub></td>
+    <td align="center"><img src="screenshots/panel-high-contrast.png" alt="The panel in the High contrast theme"><br><sub>Dark glass, Midnight, Graphite or <b>High contrast</b></sub></td>
+  </tr>
+</table>
+
+More screens are in the [user guide](docs/user-guide.md#use-the-panel).
+
+## AniList and Last.fm
+
+**AniList:** open **Alt+p → AniList → Connect account** and approve in your browser. No developer app or API key is needed. Then choose a **Tracking** mode:
+
+| Mode | What happens |
+| --- | --- |
+| Off (default) | Nothing is counted or sent. |
+| Manual | Watch time is counted, and you set progress yourself with **−** / **+** and **Apply progress**. |
+| Ask | A small prompt offers the update at the threshold, at the end of the episode or before you leave. **Later** keeps it in **Pending updates**. |
+| Automatic | Consecutive episodes are updated on their own, and anything unusual is asked about first. |
+
+**Last.fm:** open **Alt+p → Last.fm → Connect Last.fm**, approve, and turn on **Scrobbling**. Tracks scrobble after half their length or four minutes. Plays made offline are sent later.
+
+Details: [tracking guide](docs/user-guide.md#track-episodes-and-rewatches) · [Ask and pending updates](docs/user-guide.md#review-ask-updates) · [Last.fm](docs/user-guide.md#scrobble-to-lastfm)
 
 ## Configuration
 
-The bundled config is ready to use. Use the panel for file and folder overrides. For startup defaults, edit `script-opts/rich-presence.conf` in your mpv config directory and restart mpv. See the [full settings reference](docs/user-guide.md#configure-startup-defaults) for every option and its default.
+The bundled config works out of the box, and most settings can be changed in the panel for all files, one folder or one file. Startup defaults are in `script-opts/rich-presence.conf`. The [settings reference](docs/user-guide.md#configure-startup-defaults) lists every option.
 
-- Use [Recognition & folders](docs/user-guide.md#recognize-media) for conditional TV rules and local metadata files. Both are off by default.
-- [Connect AniList](docs/user-guide.md#connect-anilist) in your browser. After connecting, select the account row in mpv to open your profile.
-- [Edit settings in the panel](docs/user-guide.md#use-the-panel). Appearance changes use a Custom layout until you choose a preset again.
-
-### Keybindings & Commands
-
-Add this to `input.conf` to toggle Discord presence with **D**.
+To toggle sharing with a key, add this to `input.conf`:
 
 ```ini
 D script-message-to rich_presence toggle
 ```
 
-The `rich_presence` script also accepts `on`, `off`, `application_id`, `folder_filter_mode`, `folder_list` and `pause_timeout`. See the [user guide](docs/user-guide.md#configure-startup-defaults) for arguments.
+The same target accepts `on`, `off`, `application_id`, `folder_filter_mode`, `folder_list` and `pause_timeout`.
 
-## Building from Source
+## Build from source
 
-### Prerequisites
-
-- CMake 3.21 or newer with the CMake CLI on PATH
-- A C++20 compiler with `std::format` support
-- vcpkg, Python 3.9 or newer for packaging and account tests, and the [Discord Social SDK](https://discord.com/developers/social-sdk)
-
-### Build Instructions
-
-Clone recursively, extract the SDK, and bootstrap vcpkg as shown in the [build guide](docs/build.md).
+You need CMake 3.21+, a C++20 compiler, vcpkg, Python 3.9+ and the [Discord Social SDK](https://discord.com/developers/social-sdk).
 
 ```sh
+git clone --recursive https://github.com/Sirye8/mpv-rich-presence.git
+cd mpv-rich-presence
+# extract the Discord Social SDK into thirdparty/discord_social_sdk and bootstrap vcpkg first
 cmake --preset default -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-For the Windows x64 ZIP, configure with `-DVCPKG_TARGET_TRIPLET=x64-windows-static-md`, then run `python tools/package.py dist/mpv-rich-presence-windows-x64.zip`. The [build guide](docs/build.md) covers Linux packages. See [verification](docs/verification.md) for additional tests.
+The [build guide](docs/build.md) covers extracting the SDK, the Windows and Linux packages and releasing.
+
+## Documentation
+
+| Guide | Contents |
+| --- | --- |
+| [User guide](docs/user-guide.md) | Every panel page and setting, recognition rules, tracking, privacy and the config reference |
+| [Build from source](docs/build.md) | Prerequisites, packaging, CI and the release steps |
+| [Verification](docs/verification.md) | Test suites and release checks |
+| [AniList sign-in service](docs/anilist-exchange.md) | How the public sign-in works and how to host your own |
+| [Shared TMDB service](docs/tmdb-metadata.md) | The metadata relay and TMDB credits |
 
 ## License
 
-Licensed under the GNU Affero General Public License v3.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE). Based on [mpv-rich-presence](https://github.com/goodtrailer/mpv-rich-presence) by Alden Wu.
+[GNU Affero General Public License v3.0](LICENSE). Based on [mpv-rich-presence](https://github.com/goodtrailer/mpv-rich-presence) by Alden Wu; see [NOTICE](NOTICE).
 
-### Third-Party Notices
+<details>
+<summary>Third-party notices</summary>
 
 - [Anitomy](licenses/LICENSE-Anitomy) uses MPL-2.0.
 - [cpr](licenses/LICENSE-cpr), [nlohmann-json](licenses/LICENSE-nlohmann-json) and [zlib](licenses/LICENSE-zlib) include their own license notices.
 - [curl](licenses/LICENSE-curl), the [mpv client API header](licenses/LICENSE-mpv), [SQLite](licenses/LICENSE-SQLite), [Boost](licenses/LICENSE-Boost) and [CMakeRC](licenses/LICENSE-CMakeRC) have separate notices.
 - Discord's proprietary SDK is governed by the [Discord Developer Terms of Service](https://discord.com/developers/docs/legal).
-- See [provider credits](docs/tmdb-metadata.md#credits) for TMDB attribution and [NOTICE](NOTICE) for the packaged Python and Chromaprint components.
+- See [provider credits](docs/tmdb-metadata.md#credits) for TMDB attribution, and [NOTICE](NOTICE) for the packaged Python and Chromaprint components.
+
+</details>
