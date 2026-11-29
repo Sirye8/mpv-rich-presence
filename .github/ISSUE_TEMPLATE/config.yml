@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: User guide
+    url: https://github.com/Sirye8/mpv-rich-presence/blob/main/docs/user-guide.md
+    about: Setup, every panel setting, recognition rules and tracking.

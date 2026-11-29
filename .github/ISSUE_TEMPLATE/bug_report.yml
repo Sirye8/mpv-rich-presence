@@ -1,0 +1,44 @@
+name: Bug report
+description: Something doesn't work as described in the user guide.
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Shown in Alt+p → Diagnostics → Release.
+      placeholder: v2.8
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Windows
+        - Linux
+    validations:
+      required: true
+  - type: input
+    id: mpv
+    attributes:
+      label: mpv version
+      description: Output of `mpv --version` (first line).
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: file
+    attributes:
+      label: File name or media
+      description: For recognition problems, the file name and the title you expected. Remove anything private.
+  - type: textarea
+    id: log
+    attributes:
+      label: Log or screenshot
+      description: Optional. Run mpv with `--msg-level=rich_presence=debug` and paste the relevant lines, or attach a screenshot of the panel.
+      render: text
