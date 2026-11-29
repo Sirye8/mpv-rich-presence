@@ -6,9 +6,10 @@ The in-player interface and tracking build on [`v1.0.10`](https://github.com/Sir
 
 | Guide area | Implementation |
 | --- | --- |
-| Player panel | Seven sections, direct scrolling and draggable scrollbars, inline text editing, resizable layout, glass and solid themes, private previews and scoped Apply/Cancel. |
+| Player panel | Eight sections, direct scrolling and draggable scrollbars, inline text editing, resizable layout, four themes including High contrast, a drawn Discord card preview with cover and badge images, private previews and scoped Apply/Cancel. |
 | AniList account | Public authorization-code exchange, browser profile confirmation, OS credential storage or session-only login, a profile link and avatar in the panel, progress editing, conflict checks, reconnect and disconnect. Disconnect can separately forget the current account's local history. |
-| Watch tracking | Monotonic elapsed time, independent sampling during network requests, shared ownership across processes, Ask/Automatic policies, gap review, skips, pending proposals and explicit rewatch cycles. |
+| Watch tracking | Monotonic elapsed time, independent sampling during network requests, shared ownership across processes, Ask/Automatic policies, gap review, skips, pending proposals, Review now without playback, one-episode steps with Cancel, rate-limit waits and explicit rewatch cycles. |
+| Last.fm | Browser sign-in, scrobble point and real-listening rules, Now Playing updates, Love, an offline queue with original timestamps, and recent scrobble history. |
 | Recognition | Automatic AniList anime matching, Anime, Movies & TV, Movies and TV folder rules, shared TMDB lookups, Wikidata and TVmaze fallback, tagged music and album artwork, manual corrections, and optional AcoustID. Requests are cached, deduplicated and checked against playback changes. |
 | Appearance | Original SDK-call fixtures, optional presets, templates, language and numbering controls, per-media layouts, artwork, timers, buttons and supported links. |
 | Local data | SQLite records by category and scope, individual match-field removal, account-scoped clears, cancellation of stale work and privacy protection after removing restrictions. |
@@ -17,11 +18,12 @@ The in-player interface and tracking build on [`v1.0.10`](https://github.com/Sir
 
 - The account and tracking regressions cover settings transfers through a v2.0.0 database, hidden tracking preferences, provider match metadata, per-cycle retention, final-episode completion cleanup, and the all-account watch reset. The panel checks verify that dropdowns keep surrounding settings in place and support keyboard, pointer, scroll, and hover-away dismissal.
 
-- `ctest --test-dir build -C Release --output-on-failure`: native regressions, account/tracking tests and Original SDK-call fixtures. Account tests cover two-process credit/write deduplication, stale responses, scoped deletion, disconnect races and sampling during a blocked account operation.
+- `ctest --test-dir build -C Release --output-on-failure`: native regressions, account/tracking tests, Last.fm scrobbling tests, the automatic recognition replay and Original SDK-call fixtures. Account tests cover two-process credit/write deduplication, stale responses, scoped deletion, disconnect races, sampling during a blocked account operation, pending-update review and stepped progress.
+- `MPVRP_MODULES=<repo>/script-modules/mpv-rich-presence mpv --no-config --load-scripts=no --idle=yes --vo=null --ao=null --script=tests/sheet_tests.lua`: the panel renderer and menu model, including dropdowns, tooltips, the card preview and its images. Exit code 0 means every check passed.
 - `node --test tests/cloudflare.test.mjs`: encrypted ticket handoff, verifier checks, expiry, the registered public callback, and credential isolation and route restrictions for the TMDB relay.
 - `python -B tests/package_tests.py <extracted-package> <mpv-executable>` checks the installed Lua modules, including panel navigation, tooltips, animations, OSC margins and settings persistence. Check that the binary ZIP includes the shipped config and license files. The documentation and screenshots live in the repository.
 - GitHub Actions runs a source replay and panel checks on Linux. For the Windows and Linux clean ZIP jobs, set the repository variables `DISCORD_SDK_ARCHIVE_URL` and `DISCORD_SDK_ARCHIVE_SHA256` to an authorized SDK archive containing the required platform files and its checksum. Keep live browser sign-in, physical touchpad behavior, and the second-account Discord card check on the pre-release checklist.
-- `tests/panel_smoke.lua`: captures the seven panels from an isolated mpv install. Allow each page to reach the video output before taking its screenshot.
+- `tests/panel_smoke.lua`: captures seven panel sections (all but Last.fm) from an isolated mpv install. Allow each page to reach the video output before taking its screenshot.
 - `python -B tests/live_signin.py <installed-package> <mpv-executable>`: interactive, read-only public sign-in. It verifies Viewer, checks session-only storage, closes mpv and deletes the disposable config. It never edits the list.
 - `python -B tests/live_anime_match.py <package-or-install> <mpv-executable> <ffmpeg-executable>`: verify that the season-two filename resolves to Youjo Senki II episode 8 and an AniList outage keeps movie and TV fallback disabled. The test generates its own footage and disables Discord sharing.
 - `python -B tests/live_ask_prompt.py <package.zip> <mpv-executable> <ffmpeg-executable>`: exercise timed and untimed reviews, quit, window close, Next, and natural playlist advance with a saved local proposal. Add `--capture <file.jpg>` to check the graphical EOF prompt and capture it in mpv.
@@ -46,8 +48,11 @@ The public sign-in check passed on Windows on 6 November 2026. Windows and Linux
 
 On 11 November 2026, the extracted Windows ZIP matched Interstellar and Severance S01E02 through the shared TMDB service, Sousou no Frieren through AniList, and a tagged Bohemian Rhapsody fixture through MusicBrainz. The test used the bundled Python with the system interpreter off PATH and Discord sharing disabled. A 720p capture showed the compact panel and its hover help above the visible OSC.
 
+On 29 November 2026, the v2.8 Windows build was checked from a second Discord account. Anime, movie, TV and music cards showed their artwork, progress and buttons, including a **My AniList** profile button. Those captures are the Discord screenshots in the README.
+
 ## Remaining release checks
 
-- Check the visible Discord card from a second account on both Windows and Linux. Exact SDK-call parity is tested; Discord's current rendering, hover text and compact status still require that external check.
+- Check the visible Discord card from a second account on Linux. Exact SDK-call parity is tested; Discord's current rendering, hover text and compact status still require that external check.
+- Send a stepped AniList update on a real account and confirm each episode appears in the AniList activity feed.
 - Complete the manual visual matrix for dark footage, high DPI, fullscreen transitions, long multilingual titles and every nested control. Existing captures and layout tests cover part of this matrix.
 - Check album selection for untagged recordings with multiple AcoustID matches on Linux and Windows.

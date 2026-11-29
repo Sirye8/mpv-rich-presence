@@ -1,13 +1,14 @@
 # User guide
 
-- [Install or upgrade](#install-or-upgrade)
-- [Use the panel](#use-the-panel)
-- [Recognize media](#recognize-media)
-- [Connect AniList](#connect-anilist)
-- [Track episodes and rewatches](#track-episodes-and-rewatches)
-- [Review Ask updates](#review-ask-updates)
-- [Manage privacy and saved data](#manage-privacy-and-saved-data)
-- [Configure startup defaults](#configure-startup-defaults)
+Everything mpv-rich-presence can do, page by page. For a quick overview, start with the [README](../README.md).
+
+| Get started | Use it | Reference |
+| --- | --- | --- |
+| [Install or upgrade](#install-or-upgrade) | [Track episodes and rewatches](#track-episodes-and-rewatches) | [Configure startup defaults](#configure-startup-defaults) |
+| [Use the panel](#use-the-panel) | [Review Ask updates](#review-ask-updates) | [Discord, folders and recognition](#discord-folders-and-recognition) |
+| [Recognize media](#recognize-media) | [Scrobble to Last.fm](#scrobble-to-lastfm) | [Appearance and panel](#appearance-and-panel) |
+| [Connect AniList](#connect-anilist) | [Manage privacy and saved data](#manage-privacy-and-saved-data) | [Account helper and provider access](#account-helper-and-provider-access) |
+| | [Transfer panel settings](#transfer-panel-settings) | |
 
 ## Install or upgrade
 
@@ -39,19 +40,26 @@ The Windows x64 ZIP includes Python and Chromaprint. The Linux ZIP includes Chro
 
 Press **Alt+p**. Use Up and Down to move, Enter to select, Left and Right to change a choice, and Escape to go back. The wheel and touchpad scroll the list independently of keyboard selection. Drag the scrollbar or click its track to move through long lists. Hover over a row for help and the full value. Long values scroll on hover. If a hovered tooltip has more text, the wheel scrolls that tooltip. Click a row marked ↗ or press Enter to open its link. Pressing **Alt+p** again later reopens the section you last used, with the same row selected.
 
+![The panel on Now playing, with the drawn Discord card beside it](../screenshots/panel-now-playing.png)
+
 | Page | Use it to |
 | --- | --- |
-| Now playing | Inspect the current card, step AniList progress, see the scrobble status, hide Discord for an hour, correct a match or choose which window shares. |
+| Now playing | Inspect the current card, step AniList progress, see the scrobble status and pending updates, hide Discord for an hour, correct a match or choose which window shares. |
 | AniList | Connect, see watch time, edit progress, change tracking settings or review a proposal. |
+| Last.fm | Connect, turn scrobbling on, love the current track and review queued and recent scrobbles. |
 | Appearance | Preview a preset or edit artwork, language, numbering, timers, links, buttons and card layouts. **Apply** saves the preview. |
 | Recognition & folders | Choose a provider scope, pin an AniList match, adjust episode numbering or fingerprint a local track. |
 | Privacy & windows | Hide a card or folder, choose a publishing window or start a private session. |
 | Saved data | Find saved profiles, matches, caches, timers and proposals. Review what a clear operation removes. |
-| Diagnostics | See permission, active provider, rule source, tracking and Discord publishing status. |
+| Diagnostics | See the installed release, permission, active provider, rule source, tracking, service health and Discord publishing status. |
 
 While **Now playing**, **Appearance** or a card editing page is open, a drawn copy of the Discord card appears beside the panel when the window has room. It shows the artwork and badge, the text lines, the elapsed time or progress bar, and the buttons, and it follows unapplied edits and updates every second. Music cards use Discord's listening layout, with larger album art and a wider text column. It is drawn by mpv, so the font differs from Discord's and Discord may shorten long lines differently. The panel downloads the card's artwork from the same public links it sends to Discord.
 
+![Now playing for a song: the preview uses the listening layout with larger album art](../screenshots/panel-music.png)
+
 Appearance groups the card settings into **Text**, **Artwork & badge**, **Buttons**, **Timer & pause** and **Links**. Each row shows its current value. Edits stay in the preview until you press **Apply**. Leaving Appearance with unsaved edits offers **Apply and leave**, **Discard changes** or **Keep editing**, and the footer **Cancel** discards them directly.
+
+![Appearance with its setting groups, Apply and Cancel, and the card preview](../screenshots/panel-appearance.png)
 
 **Appearance → Panel look → Panel position** offers six anchors. **Config** uses `panel_position` from the conf file. Top anchors reserve room for the OSC title strip. Set `menu_scale` to resize the panel or `menu_animations=no` for instant transitions.
 
@@ -59,9 +67,19 @@ Select a text field to edit it in place. Use **Done** or Enter to accept, **Canc
 
 Open **Appearance → Panel look** to choose **Dark glass** (the near-black default), **Midnight** (translucent deep blue), **Graphite** (opaque charcoal), or **High contrast** (opaque black with white text and a yellow accent). With `menu_animations=no`, hovering a row whose text is cut off shows the full text. Editing a color, opacity, or blur setting selects **Custom**. Theme edits save immediately and apply across mpv windows. **Restore panel theme defaults** returns to Dark glass and uses the conf's blur setting.
 
+![The panel in the High contrast theme](../screenshots/panel-high-contrast.png)
+
 Dark glass uses 87% opacity. On `vo=gpu-next`, the video blurs only beneath the open panel. Other video outputs keep translucency. Custom settings accept six-digit RGB colors, 40 to 100% opacity, and a blur strength from 2 to 32 pixels. **Classic** keeps the original filter. **Gaussian** softens busy footage more evenly and takes more GPU samples. **Box** uses fewer samples and can leave more defined edges at high strengths. Turn off **Background blur** in the panel, or set `panel_blur=no` to change the startup default.
 
 Open **Appearance → Buttons** to choose up to two Discord buttons for the selected media layout. Each button has a **Site**: the matched provider, a specific site such as AniList, MyAnimeList, TMDB, IMDb, TVmaze, Wikidata, Last.fm, MusicBrainz or the stream page, a YouTube or Google search for the title, or a **Custom link**. If the site has no link for the current file, the button uses its **Fallback**, or is left off the card. **Label** defaults to `View on {site}` and accepts the template placeholders. A custom link must start with `https://`, and its placeholders are URL-encoded, so `https://example.com/search?q={title}` works with any title. By default, cards show one button for the matched provider, and matched music links to Last.fm with MusicBrainz as the fallback. **Restore default buttons** removes your choices for the layout. Discord shows at most two buttons with up to 32 characters each. **My AniList profile** and **My Last.fm profile** link to your connected account for any media, with the label `My {site}`. They are off until you choose them, they make your account name public on the card, and they are left off while that account is not connected.
+
+![Button 2 set to My AniList profile; the preview shows View on AniList and My AniList](../screenshots/panel-buttons.png)
+
+| How others see it | In the profile sidebar |
+| :---: | :---: |
+| ![Discord card with View on AniList and My AniList buttons](../screenshots/discord-profile-buttons.png) | ![The same card in the Discord profile sidebar](../screenshots/discord-sidebar.png) |
+
+Discord doesn't show your own card's buttons to you. Check them from a second account or ask a friend.
 
 **Large image** chooses the picture on the card: the cover or album art, a TV episode still from TMDB or TVmaze, the mpv logo, a **Custom image** link, or none. **Small badge** shows the play and pause status, the icon of the site that matched the file, or nothing. **Large hover text** and **Badge hover text** accept placeholders, and the badge text can use `{status}` for the playback status.
 
@@ -72,6 +90,10 @@ Choosing a preset restores its appearance defaults for the selected save scope a
 Click a dropdown row or press Enter to open a popup beside it. The settings and scrollbar for the page stay in place. The current choice has a check mark. Use the mouse or Up and Down to move through the choices, and Enter to select. Long lists have their own scrollbar and respond to the wheel or touchpad. Press Escape, click the same setting again, or click elsewhere in the panel to dismiss the popup. When you open it with the mouse, it also closes shortly after the pointer leaves both the setting and the popup. Each page remembers its **Save for** scope across navigation and restarts. If a file or folder scope is unavailable, open suitable media or explicitly choose another scope before saving.
 
 To open a page from the mpv console, use `script-message-to mpv_rich_presence menu Appearance`.
+
+**Diagnostics** shows the installed release and the state of each part: Discord sharing, the SDK, the Python helper, the TMDB relay and the AniList sign-in service.
+
+![Diagnostics with the release, sharing, SDK and service rows](../screenshots/panel-diagnostics.png)
 
 ## Recognize media
 
@@ -84,6 +106,10 @@ Some releases include both a distributor season number and a series-wide episode
 For files with no usable title, Automatic can use the immediate folder name. For example, `Example Show/S02E04.mkv` supplies the show title and a specific episode. A bare number such as `04.mkv` can use AniList's episode numbering. TMDB or TVmaze also needs a season from the filename or folder. A generically named movie needs a feature-length runtime and a unique catalog match. Include the year in the folder name, such as `Example Film (2024)`, to distinguish remakes. Lookups send the inferred title and year when available. They do not send the full path.
 
 Common camera and screen recording names stay local in Automatic. Short videos with a bare title and no year, episode marker or TMDB ID skip the fallback movie search. Use **Local only** on a file or folder when you always want the filename or embedded metadata.
+
+| A movie | A TV episode |
+| :---: | :---: |
+| ![Now playing for Interstellar, matched on TMDB with poster and year](../screenshots/panel-movie.png) | ![Now playing for Severance S01E02, matched on TMDB](../screenshots/panel-tv.png) |
 
 Movie and TV lookup prefers TMDB. Wikidata and TVmaze provide fallbacks. Air-date episodes use TVmaze. For music, the card starts with local tags. MusicBrainz checks title, credits, duration and release edition, and Cover Art Archive supplies public artwork when available. An embedded cover stays in mpv. If the music tags are incomplete or inconclusive, the plugin can send a Chromaprint fingerprint and the track duration to AcoustID. The audio file stays on your device.
 
@@ -100,6 +126,8 @@ To classify a directory, open a file inside it and choose **Recognition & folder
 | TV | TMDB TV with TVmaze fallback. |
 | Original | AniList for anime and local titles or tags for other media. |
 | Local only | Use local titles and tags. A saved manual match can still apply. |
+
+![Hover help for Media recognition, listing every choice](../screenshots/panel-help.png)
 
 To correct a match, choose a **Search provider** and select **Search**. The current title is filled in, so you can edit it or search right away. **Enter ID or link** accepts an `anilist.co`, `themoviedb.org` or `tvmaze.com` link, or a numeric ID for the chosen provider. TMDB and TVmaze IDs show the entry for review before it is saved.
 
@@ -125,6 +153,8 @@ Open **Alt+p → AniList → Connect account**, then approve on AniList in your 
 
 Select **Account** in the AniList panel to open your profile in the default browser. The row shows your avatar when its image is available.
 
+![AniList page with the connected account, the matched anime and watch time](../screenshots/panel-anilist.png)
+
 Windows uses Credential Manager for a saved sign-in. Linux can use Python keyring with Secret Service. If credential storage is unavailable, sign-in lasts for the worker session. **Disconnect** removes the local credential. Use AniList's connected app settings to revoke access remotely.
 
 The project uses a Cloudflare relay and a Netlify function for the authorization-code exchange. After sign-in, mpv contacts AniList directly for account and list requests. See [public sign-in deployment](anilist-exchange.md).
@@ -145,6 +175,10 @@ Recognition is unchanged. Last.fm receives the artist, title and album that Musi
 - Card templates can use `{plays}` for your play count and `{loved}`, which shows Loved for a loved track. They are read from Last.fm only when a template uses them.
 
 **Disconnect** removes the session from this device. You can keep queued scrobbles for a later connection with the same account or clear them.
+
+| The Last.fm page | The card for a song |
+| :---: | :---: |
+| ![Last.fm page with the connected account and scrobble status](../screenshots/panel-lastfm.png) | ![Discord card: Listening to Bring Me to Life with a View on Last.fm button](../screenshots/discord-music.png) |
 
 ## Track episodes and rewatches
 
@@ -179,12 +213,16 @@ After you watch through the known final episode, the plugin clears that account'
 | End of episode | At natural playback completion, before the playlist advances. |
 | Before leaving | At natural completion or when a standard quit or playlist binding would leave the episode. |
 
+![The Ask prompt offering Update AniList, Skip this episode and Later](../screenshots/panel-ask.jpg)
+
 With **Before leaving**, the player stays responsive while a quit or playlist action waits for your decision. At natural completion, the last frame stays visible so mpv can still draw overlays and process input. After your choice, mpv resumes the requested action. **Later**, **×**, Escape, and a timed dismissal leave the proposal in **Pending updates**. **Skip this episode** clears the proposal for the current cycle. Each update in **Pending updates** shows what it waits for: **Ready** while its episode plays, **Play to apply**, **Needs a refresh** when AniList could not be read, **Conflict** when your list changed since, or **Unconfirmed** when an earlier send could not be confirmed. **Check now** reads your list again. The AniList page also shows which window is counting watch time and which one publishes to Discord.
 
 You can also apply a pending update without playing its episode. Select **Review now** to read your AniList entry again. When it still matches, the update shows **Checked** and its apply action, which asks for confirmation as usual. Only the newest update for each anime can be applied, because AniList keeps one progress number per anime. Older ones show **Covered by episode N** and are recorded with it. Two settings at the top of **Pending updates** decide what the check does:
 
 - **If already on AniList**: **Label it** (default) shows **Already on AniList** with a **Remove** action. **Remove it** clears the update right away. Progress is never lowered.
 - **If changed on AniList**: **Rebuild the update** (default) recomputes the change from your current entry with the same rules as playback and shows it as **Rebuilt** for you to confirm. **Mark as conflict** shows **Changed on AniList** and leaves it for playback or Skip. A changed rewatch count always needs playback.
+
+![Pending updates with the two settings, a Checked update ready to apply and one waiting for playback](../screenshots/panel-pending.png)
 
 **Step through episodes** on the AniList page is on by default. When progress moves up by more than one episode, for example from 1 to 5, each episode is sent in turn so your AniList activity lists every episode you watched. Each takes about 4 seconds to stay within AniList's rate limit. A final status such as Completed is set with the last episode. If a step fails, the episodes already sent stay saved and the update keeps the rest for review. Turn it off to send the final number in one update. While it runs, **Now playing** and the AniList page show **Updating AniList** with the episode in progress, and **Cancel update** stops after that episode. If AniList asks to slow down, the plugin waits as long as AniList requests, up to a minute, and continues. **Now playing** also shows **Pending updates** with a count when updates are waiting.
 
@@ -207,9 +245,13 @@ Ctrl+q script-message-to mpv_rich_presence review-before "quit-watch-later"
 
 **Privacy & windows** can hide only the card, switch to a generic card, or start a private session that stops both lookups and tracking. Folder exclusions and private sessions take precedence. **Track while hidden** lets AniList continue when Discord sharing is off and the file is otherwise eligible. A new or resumed file can claim Discord unless another player is pinned. The **Discord status** row names the rule that decides sharing, for example **Hidden by privacy for this folder**, **Blocked by an exclusion** or **Hidden for 45 more min**. If another mpv window briefly locks saved data, the status shows **Saved data busy · retrying** and recovers on its own.
 
+![Privacy & windows with the Discord status, folder filters and save scope](../screenshots/panel-privacy.png)
+
 **Hide Discord** hides this window's card for 15 minutes, an hour, three hours, a custom number of minutes, or until the window closes. While it is hidden, **Hidden until** shows when sharing returns and **Resume Discord now** ends it early.
 
 Open **Folder filters** from **Privacy & windows**. Review whether the current file passes, choose a filter mode, and add or remove folders. These edits apply across mpv windows and override the conf. **Restore conf filter** returns both settings to their file values. An exception can allow just the open file or all local files in the current window until it closes. Exceptions still honor private sessions and separate exclusions.
+
+![Saved data with counts for profiles, matches, caches and AniList and Last.fm records](../screenshots/panel-saved-data.png)
 
 **Saved data** groups profiles, matches, caches and the current account's AniList records. Open a category to search or clear its entries. Metadata cache rows show their provider and expiry rather than the internal key. Hover for the key and the effect of clearing the record.
 
