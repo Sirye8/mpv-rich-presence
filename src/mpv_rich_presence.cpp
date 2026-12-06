@@ -55,6 +55,7 @@
 #endif
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <thread>
 #include <unordered_map>
@@ -92,6 +93,22 @@ static std::string generate_instance_id()
 
 
 
+
+// True for an http(s) URL served from this machine: 127.0.0.1, localhost or [::1], without userinfo.
+static bool is_loopback_url(std::string_view url)
+{
+    const auto scheme_end = url.find("://");
+    if (scheme_end == std::string_view::npos) return false;
+    const auto scheme = url.substr(0, scheme_end);
+    if (scheme != "http" && scheme != "https") return false;
+    auto host = url.substr(scheme_end + 3);
+    host = host.substr(0, host.find_first_of("/?#"));
+    if (host.find('@') != std::string_view::npos) return false;
+    host = host.starts_with('[') ? host.substr(0, host.find(']') + 1) : host.substr(0, host.find(':'));
+    std::string lower(host);
+    std::ranges::transform(lower, lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return lower == "127.0.0.1" || lower == "localhost" || lower == "[::1]";
+}
 
 static bool sharing_hidden(const rich_presence_state& state)
 {
@@ -1930,6 +1947,7 @@ auto mpv_open_cplugin_impl(mpv_handle* ctx) -> int
                 sample["video"] = media.video;
                 sample["recognition_options"] = state.recognition_options;
                 sample["remote"] = state.scope_path.starts_with("stream-");
+                sample["local_stream"] = sample["remote"].get<bool>() && is_loopback_url(state.current_file_path);
                 if (!sample["remote"].get<bool>())
                 {
                     sample["filename"] = get_mpv_string(state.mpv, "filename");

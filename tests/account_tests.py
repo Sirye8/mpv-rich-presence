@@ -465,6 +465,40 @@ class RecognitionTests(unittest.TestCase):
             finally:
                 worker.db.close()
 
+    def recognize_stream_sample(self, directory, **fields):
+        worker = Worker(Path(directory) / "db", "window", {})
+        worker.db.execute("CREATE TABLE records(category TEXT,scope TEXT,value TEXT,PRIMARY KEY(category,scope))")
+        player = dict(source="auto", session=1, video=True, allowed=True, remote=True, duration=6000,
+                      path="stream-0123456789abcdef", title="Clayface.2026.1080p.WEBRip.x264.mp4")
+        player.update(fields)
+        worker.put("player", "window", player)
+        try:
+            with patch("backend.candidates", return_value=[]) as search, patch("backend.sidecars.find", return_value=({}, {})) as nfo:
+                worker.recognize(player)
+        finally:
+            worker.db.close()
+        return search, nfo
+
+    def test_loopback_stream_file_name_is_matched_as_a_file(self):
+        for name in ("Clayface.2026.1080p.WEBRip.x264.mp4", "Clayface.2026.1080p.mpg", "Clayface.2026.m2ts", "Clayface.2026.flv"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
+                search, _ = self.recognize_stream_sample(directory, local_stream=True, title=name)
+                self.assertTrue(search.called)
+                self.assertEqual(search.call_args.args[1], "Clayface")
+
+    def test_non_local_stream_with_a_video_extension_stays_a_stream(self):
+        with tempfile.TemporaryDirectory() as directory:
+            search, _ = self.recognize_stream_sample(directory, title="Clayface.2026.1080p.WEBRip.x264.mp4")
+            search.assert_not_called()
+
+    def test_loopback_stream_ignores_a_stray_nfo_in_the_working_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "movie.nfo").write_text("<movie><uniqueid type=\"tmdb\">603</uniqueid></movie>")
+            with contextlib.chdir(directory):
+                _, nfo = self.recognize_stream_sample(
+                    directory, local_stream=True, recognition_options={"sidecar_metadata": True})
+            nfo.assert_not_called()
+
     def test_fingerprint_fallback_keeps_tied_recordings_unresolved(self):
         rows = [
             dict(id="first", name="Track", artist="One", score=0.99, groups=[]),
