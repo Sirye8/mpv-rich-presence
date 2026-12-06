@@ -1601,6 +1601,9 @@ class Worker:
         if profile_source == "original" or not p.get("allowed"):
             return
         raw = p.get("title", "")
+        # Local-server streams (Stremio, Jellyfin proxies) arrive as http URLs but carry a real file name: match them as files.
+        if p.get("remote") and p.get("video") and re.search(r"\.(mkv|mp4|avi|m4v|webm|mov|ts|wmv)$", raw, re.I):
+            p = dict(p, remote=False, filename=p.get("filename") or raw)
         source = profile_source
         artist = p.get("artist", "")
         album = p.get("album", "")
