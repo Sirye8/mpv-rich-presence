@@ -107,6 +107,8 @@ For files with no usable title, Automatic can use the immediate folder name. For
 
 Common camera and screen recording names stay local in Automatic. Short videos with a bare title and no year, episode marker or TMDB ID skip the fallback movie search. Use **Local only** on a file or folder when you always want the filename or embedded metadata.
 
+A stream from a player's own server on this computer, such as Stremio's `http://127.0.0.1:<port>/...` links, is matched like a file when its title is a video file name such as `Show.S01E02.mkv`. Other network streams keep the stream layout and are not looked up.
+
 | A movie | A TV episode |
 | :---: | :---: |
 | ![Now playing for Interstellar, matched on TMDB with poster and year](../screenshots/panel-movie.png) | ![Now playing for Severance S01E02, matched on TMDB](../screenshots/panel-tv.png) |
