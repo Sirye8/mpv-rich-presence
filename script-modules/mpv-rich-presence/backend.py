@@ -1601,9 +1601,12 @@ class Worker:
         if profile_source == "original" or not p.get("allowed"):
             return
         raw = p.get("title", "")
-        # Local-server streams (Stremio, Jellyfin proxies) arrive as http URLs but carry a real file name: match them as files.
-        if p.get("remote") and p.get("video") and re.search(r"\.(mkv|mp4|avi|m4v|webm|mov|ts|wmv)$", raw, re.I):
-            p = dict(p, remote=False, filename=p.get("filename") or raw)
+        # A loopback stream (Stremio) is an http URL with a real file name: match it as a file. Its path is a
+        # stream hash, so clear it to keep the sidecar and .nfo lookups from reading the working directory.
+        if p.get("local_stream") and p.get("remote") and p.get("video") and re.search(
+            r"\.(mkv|mp4|avi|m4v|webm|mov|ts|wmv|mpg|mpeg|m2ts|flv)$", raw, re.I
+        ):
+            p = dict(p, remote=False, path="", filename=p.get("filename") or raw)
         source = profile_source
         artist = p.get("artist", "")
         album = p.get("album", "")

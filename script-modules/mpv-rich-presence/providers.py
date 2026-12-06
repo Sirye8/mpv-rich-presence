@@ -37,7 +37,7 @@ def video_query(label):
     if not label or re.search(r"[/\\?&#\x00-\x1f]|://", label):
         return "", "", None, None
     title = re.sub(
-        r"\.(mkv|mp4|avi|mov|webm|m4v|ts|mpg|mpeg|wmv)$", "", label, flags=re.I
+        r"\.(mkv|mp4|avi|mov|webm|m4v|ts|mpg|mpeg|wmv|m2ts|flv)$", "", label, flags=re.I
     )
     title = re.sub(r"^\[[^]]+\]\s*", "", title).replace("_", " ")
     episode = re.search(
