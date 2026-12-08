@@ -20,9 +20,9 @@ ACOUSTID_CLIENT = "wiBIFjWvX2"
 
 
 def match_name(value):
-    return " ".join(
-        re.findall(r"[^\W_]+", unicodedata.normalize("NFKC", value).casefold())
-    )
+    # Release names drop apostrophes ("Devils Hour"), so ignore them on both sides.
+    value = re.sub("['’]", "", unicodedata.normalize("NFKC", value))
+    return " ".join(re.findall(r"[^\W_]+", value.casefold()))
 
 
 VIDEO_RELEASE = (

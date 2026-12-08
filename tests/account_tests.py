@@ -27,7 +27,7 @@ from account import (
     save_progress,
 )
 from backend import Worker, failure_message, step_targets
-from providers import candidate_by_id, details, fingerprint_match, music_art, music_art_sources, musicbrainz_match, video_query
+from providers import candidate_by_id, details, fingerprint_match, music_art, music_art_sources, musicbrainz_match, video_query, match_name
 from settings_transfer import export_settings, import_settings
 
 
@@ -363,6 +363,11 @@ class RecognitionTests(unittest.TestCase):
         ):
             with self.subTest(name=name):
                 self.assertEqual(video_query(name), (title, year, None, None))
+
+    def test_title_matching_ignores_apostrophes(self):
+        for official in ("The Devil's Hour", "The Devil’s Hour"):
+            self.assertEqual(match_name(official), match_name("The Devils Hour"))
+        self.assertNotEqual(match_name("The Devil's Hour"), match_name("The Devil Hour"))
 
     def test_tvmaze_longer_title_requires_the_same_episode_title(self):
         with tempfile.TemporaryDirectory() as directory:
