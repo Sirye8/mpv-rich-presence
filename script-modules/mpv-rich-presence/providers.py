@@ -20,9 +20,32 @@ ACOUSTID_CLIENT = "wiBIFjWvX2"
 
 
 def match_name(value):
+    # Release names drop apostrophes ("Devils Hour"), so ignore them on both sides.
+    value = re.sub("['‘’ʼ`]", "", unicodedata.normalize("NFKC", value))
+    return " ".join(re.findall(r"[^\W_]+", value.casefold()))
+
+
+def split_match_name(value):
+    """The v2.9 form, which splits words at apostrophes ("devil s hour").
+
+    Saved TV folder rules hold titles in this form, and some file names
+    replace the apostrophe with a dot or space ("The.Devil.s.Hour").
+    """
     return " ".join(
         re.findall(r"[^\W_]+", unicodedata.normalize("NFKC", value).casefold())
     )
+
+
+# Titles are compared in both forms, so everything that matched before still does.
+NAME_FORMS = (match_name, split_match_name)
+
+
+def same_name(first, second):
+    return any(form(first) == form(second) for form in NAME_FORMS)
+
+
+def name_forms(value):
+    return {form(value) for form in NAME_FORMS}
 
 
 VIDEO_RELEASE = (
@@ -92,14 +115,13 @@ def wikidata_movies(query, throttle):
             limit=12,
         ),
     )
-    wanted = match_name(query)
     matches = {
         row["id"]: row
         for row in data["search"]
         if re.fullmatch(r"Q[1-9]\d*", row.get("id", ""))
         and (
-            match_name(row.get("label", "")) == wanted
-            or match_name(row.get("match", {}).get("text", "")) == wanted
+            same_name(row.get("label", ""), query)
+            or same_name(row.get("match", {}).get("text", ""), query)
         )
     }
     if not matches:
@@ -274,7 +296,7 @@ def music_names(name, *, album=False):
         elif (
             not album
             and re.search("[~～]", name)
-            and len(match_name(parts[1]).split()) >= 3
+            and any(len(form(parts[1]).split()) >= 3 for form in NAME_FORMS)
         ):
             variants.append(parts[1])
     if album:
@@ -305,9 +327,10 @@ def music_names(name, *, album=False):
 
 
 def same_music_name(first, second, *, album=False):
-    return bool(
-        {match_name(name) for name in music_names(first, album=album)}
-        & {match_name(name) for name in music_names(second, album=album)}
+    return any(
+        {form(name) for name in music_names(first, album=album)}
+        & {form(name) for name in music_names(second, album=album)}
+        for form in NAME_FORMS
     )
 
 
@@ -332,20 +355,24 @@ def music_artists(credit):
 
 
 def same_music_credit(expected, item):
+    return any(same_credit_in_form(expected, item, form) for form in NAME_FORMS)
+
+
+def same_credit_in_form(expected, item, form):
     actual = item.get("artist", "")
-    if match_name(expected) == match_name(actual):
+    if form(expected) == form(actual):
         return True
     names = {
-        match_name(part) for part in (item.get("artist_names") or music_artists(actual))
+        form(part) for part in (item.get("artist_names") or music_artists(actual))
     }
-    if {match_name(part) for part in music_artists(expected)} == names:
+    if {form(part) for part in music_artists(expected)} == names:
         return bool(expected)
     # These separators can also be part of a band's name. Only split when the
     # recording actually credits multiple artists.
     return (
         len(names) > 1
         and {
-            match_name(part)
+            form(part)
             for credit in music_artists(expected)
             for part in re.split(r",\s*|\s+(?:&|x|and)\s+", credit, flags=re.I)
         }

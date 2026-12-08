@@ -34,6 +34,7 @@ from providers import (
     details,
     fingerprint,
     fingerprint_match,
+    NAME_FORMS,
     match_name,
     music_art,
     music_art_sources,
@@ -42,6 +43,8 @@ from providers import (
     music_title,
     musicbrainz_album,
     musicbrainz_match,
+    name_forms,
+    same_name,
     tmdb_details,
     tmdb_request,
     video_query,
@@ -63,7 +66,9 @@ def tv_rule_matches(rule, titles, year, provider_id, provider):
         return False
     if year and rule.get("year") and str(rule["year"]) != str(year):
         return False
-    return all(title in rule["titles"] for title in titles) if titles else rule.get("dedicated", False)
+    # Each title comes in both forms (see providers.NAME_FORMS): rules saved
+    # by v2.9 and earlier hold only the split form, newer rules hold both.
+    return all(forms & set(rule["titles"]) for forms in titles) if titles else rule.get("dedicated", False)
 
 
 def plan_update(entry, episode, total, rewatch, phase, kept_status):
@@ -1355,7 +1360,7 @@ class Worker:
                 rule = dict(
                     provider=provider, hit=selected, year=hit.get("year") or year,
                     dedicated=job["scope"]=="tv-dedicated",
-                    titles=sorted({match_name(title), match_name(hit["name"])}),
+                    titles=sorted(name_forms(title) | name_forms(hit["name"])),
                 )
                 with self.transaction():
                     self.context(job, True)
@@ -1667,7 +1672,7 @@ class Worker:
                 title, year, episode, airdate = filename
             sidecar_allowed = p.get("recognition_options", {}).get("sidecar_metadata")
             if source == "auto" and p.get("folder_title") and (
-                not title or match_name(title) == match_name(filename[0])
+                not title or same_name(title, filename[0])
             ):
                 # A bare episode needs a season from the filename or folder to
                 # query the TV catalog. AniList already handled absolute numbers.
@@ -1726,7 +1731,7 @@ class Worker:
                 and (episode or airdate) and not p.get("sidecar_selected")):
                 filename_title = filename[0]
                 embedded = video_query(p.get("embedded_title", ""))[0]
-                titles = {match_name(t) for t in (filename_title, embedded) if t}
+                titles = [name_forms(t) for t in (filename_title, embedded) if t]
                 folder = "folder:" + os.path.dirname(path).replace("\\", "/")
                 rules = [(rule["provider"], rule["hit"]) for rule in self.get("tv-rule", folder).values()
                          if tv_rule_matches(rule, titles, year, p.get("tmdb", ""), rule["provider"])]
@@ -1872,7 +1877,7 @@ class Worker:
                     exact = [
                         r
                         for r in rows
-                        if match_name(r.get("match", r["name"])) == match_name(title)
+                        if same_name(r.get("match", r["name"]), title)
                     ]
                     if provider == "tvmaze" and not exact and episode:
                         # TVmaze sometimes returns a longer official title. Only
@@ -1882,12 +1887,12 @@ class Worker:
                             p.get("filename", ""),
                             maxsplit=1,
                         )
-                        episode_label = match_name(names[-1]) if len(names) == 2 else ""
+                        episode_label = names[-1] if len(names) == 2 and match_name(names[-1]) else ""
                         if episode_label:
                             exact = [
                                 dict(r, episode_label=episode_label)
                                 for r in rows
-                                if match_name(r["name"]).startswith(match_name(title) + " ")
+                                if any(form(r["name"]).startswith(form(title) + " ") for form in NAME_FORMS)
                             ]
                     if year and (
                         provider in ("wikidata", "tvmaze", "tmdb-movie")
@@ -1913,7 +1918,7 @@ class Worker:
                     genres = movie.get("genre", "").casefold().split(", ")
                     if (
                         movie.get("year") == year
-                        and match_name(movie["name"]) == match_name(title)
+                        and same_name(movie["name"], title)
                         and genres != [""]
                         and "animation" not in genres
                     ):
@@ -1926,8 +1931,11 @@ class Worker:
                     if episode and provider.startswith(("tmdb-tv", "tvmaze")) and not show.get("numbering"):
                         return None
                     if label := row.get("episode_label"):
-                        name = match_name(show.get("episode_title", ""))
-                        if not name or not (label == name or label.startswith(name + " ")):
+                        title_of = show.get("episode_title", "")
+                        if not match_name(title_of) or not any(
+                            form(label) == form(title_of) or form(label).startswith(form(title_of) + " ")
+                            for form in NAME_FORMS
+                        ):
                             return None
                     return show
 
