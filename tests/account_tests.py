@@ -27,7 +27,7 @@ from account import (
     save_progress,
 )
 from backend import Worker, failure_message, step_targets
-from providers import candidate_by_id, details, fingerprint_match, music_art, music_art_sources, musicbrainz_match, video_query, match_name
+from providers import candidate_by_id, details, fingerprint_match, music_art, music_art_sources, musicbrainz_match, video_query, match_name, same_name, split_match_name
 from settings_transfer import export_settings, import_settings
 
 
@@ -368,6 +368,46 @@ class RecognitionTests(unittest.TestCase):
         for official in ("The Devil's Hour", "The Devil’s Hour"):
             self.assertEqual(match_name(official), match_name("The Devils Hour"))
         self.assertNotEqual(match_name("The Devil's Hour"), match_name("The Devil Hour"))
+
+    def test_every_apostrophe_style_is_ignored(self):
+        for mark in ("'", "’", "‘", "ʼ", "`", "＇"):
+            with self.subTest(mark=mark):
+                self.assertEqual(match_name(f"The Devil{mark}s Hour"), "the devils hour")
+                self.assertTrue(same_name(f"The Devil{mark}s Hour", "The Devil’s Hour"))
+
+    def test_titles_that_matched_before_still_match(self):
+        # A file that replaced the apostrophe with a dot matched in v2.9.
+        self.assertTrue(same_name("The Devil s Hour", "The Devil's Hour"))
+        names = ("The Devil's Hour", "The Devil s Hour", "The Devils Hour", "Grey's Anatomy",
+                 "Ocean's Eleven", "Schindler’s List", "Re:Zero", "Fate/Zero", "Steins;Gate")
+        for first in names:
+            for second in names:
+                if split_match_name(first) == split_match_name(second):
+                    self.assertTrue(same_name(first, second), (first, second))
+        self.assertFalse(same_name("The Devil's Hour", "The Devil Hour"))
+
+    def test_tv_folder_rule_saved_before_apostrophe_matching_still_applies(self):
+        with tempfile.TemporaryDirectory() as directory:
+            worker = Worker(":memory:", "window", {})
+            self.addCleanup(worker.db.close)
+            worker.db.execute("CREATE TABLE records(category TEXT,scope TEXT,value TEXT,PRIMARY KEY(category,scope))")
+            folder = Path(directory).as_posix()
+            # v2.9 saved this rule from "Grey's.Anatomy.S01E01.mkv".
+            worker.put("tv-rule", f"folder:{folder}", {"tvmaze:9": {
+                "provider":"tvmaze", "hit":{"id":9,"name":"Grey's Anatomy"},
+                "titles":["grey s anatomy"], "year":"", "dedicated":False,
+            }})
+            for session, name in enumerate(("Grey's.Anatomy.S01E02.mkv", "Grey’s Anatomy - S01E03.mkv"), 1):
+                sample = dict(session=session, source="tv", title=name, filename=name, video=True,
+                              allowed=True, path=f"{folder}/{name}", embedded_title="",
+                              recognition_options={"tv_rules":True})
+                worker.put("player","window",sample)
+                with (
+                    patch("backend.candidates", return_value=[]),
+                    patch("backend.details", side_effect=lambda p, h, s, t, ep, date: dict(h, numbering="S%02dE%02d" % tuple(map(int, ep)))),
+                ):
+                    worker.recognize(sample)
+                self.assertEqual(worker.get("auto","window")["hit"].get("numbering"), "S01E%02d" % (session + 1), name)
 
     def test_tvmaze_longer_title_requires_the_same_episode_title(self):
         with tempfile.TemporaryDirectory() as directory:
