@@ -31,6 +31,27 @@ test("TMDB relay accepts only public metadata requests and keeps the credential 
   assert.equal(upstream.mock.callCount(), 1);
 });
 
+test("TMDB relay searches titles with punctuation but still refuses links and paths", async t => {
+  const root = "https://login.example.org";
+  const env = { TMDB_READ_TOKEN: "test-token", TMDB_LIMIT: { limit: async () => ({ success: true }) } };
+  const searched = [];
+  t.mock.method(globalThis, "fetch", async target => {
+    searched.push(target.searchParams.get("query"));
+    return Response.json({ results: [] });
+  });
+  const titles = ["Re:Zero", "Fate/Zero", "Mission: Impossible", "Marley & Me", "#Alive", "What's Up, Doc?"];
+  for (const title of titles) {
+    const response = await relay.fetch(new Request(root + "/metadata/search/movie?query=" + encodeURIComponent(title)), env);
+    assert.equal(response.status, 200, title);
+  }
+  assert.deepEqual(searched, titles);
+  for (const query of ["https://example.com/x", "C:\\Videos\\a.mkv", "C:/Videos/a.mkv", "/private/path", "a\u0000b"]) {
+    const response = await relay.fetch(new Request(root + "/metadata/search/movie?query=" + encodeURIComponent(query)), env);
+    assert.equal(response.status, 400, query);
+  }
+  assert.equal(searched.length, titles.length);
+});
+
 test("the relay names missing setup and outages, and counts routes without titles", async t => {
   const root = "https://login.example.org";
   const points = [];

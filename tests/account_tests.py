@@ -27,7 +27,7 @@ from account import (
     save_progress,
 )
 from backend import Worker, failure_message, step_targets
-from providers import candidate_by_id, details, fingerprint_match, music_art, music_art_sources, musicbrainz_match, video_query, match_name, same_name, split_match_name
+from providers import candidate_by_id, details, fingerprint_match, music_art, music_art_sources, musicbrainz_match, video_query, match_name, same_name, split_match_name, public_query
 from settings_transfer import export_settings, import_settings
 
 
@@ -363,6 +363,30 @@ class RecognitionTests(unittest.TestCase):
         ):
             with self.subTest(name=name):
                 self.assertEqual(video_query(name), (title, year, None, None))
+
+    def test_titles_with_punctuation_are_searched_and_matched(self):
+        for name, title, year in (
+            ("Marley & Me (2008).mkv", "Marley & Me", "2008"),
+            ("#Alive (2020).mkv", "#Alive", "2020"),
+            ("Mission: Impossible (1996).mkv", "Mission: Impossible", "1996"),
+            ("What's Up, Doc? (1972).mkv", "What's Up, Doc?", "1972"),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(video_query(name), (title, year, None, None))
+        self.assertEqual(video_query("Fate/Zero")[0], "Fate/Zero")
+        for text in ("Re:Zero", "Fate/Zero", "Mission: Impossible", "Face/Off", "Marley & Me", "#Alive", "What's Up, Doc?"):
+            with self.subTest(text=text):
+                self.assertEqual(public_query(text), text)
+
+    def test_paths_links_and_control_characters_are_still_rejected(self):
+        for text in ("https://example.com/watch?v=1", "C:\\Videos\\file.mkv", "C:/Videos/file.mkv",
+                     "/home/user/file.mkv", "\\\\server\\share", "title\x00", "title\nnext"):
+            with self.subTest(text=text):
+                with self.assertRaises(AccountError):
+                    public_query(text)
+                self.assertEqual(video_query(text)[0], "")
+        with self.assertRaises(AccountError):
+            public_query("x" * 181)
 
     def test_title_matching_ignores_apostrophes(self):
         for official in ("The Devil's Hour", "The Devil’s Hour"):

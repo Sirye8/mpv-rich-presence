@@ -39,7 +39,8 @@ export async function metadata(request, url, env) {
     const yearKey = search[1] === "movie" ? "year" : "first_air_date_year";
     const query = url.searchParams.get("query")?.trim() ?? "";
     const year = url.searchParams.get(yearKey);
-    if (!query || query.length > 180 || /[\\/?&#\x00-\x1f]|:\/\//u.test(query)
+    // Titles can contain ":", "/", "&", "#" and "?"; refuse only links, file paths and control characters.
+    if (!query || query.length > 180 || /[\\\x00-\x1f\x7f]|:\/\/|^(?:[A-Za-z]:[\\/]|\/)/u.test(query)
         || (year !== null && !/^(18|19|20)\d{2}$/.test(year))
         || Array.from(url.searchParams.keys()).some(key => key !== "query" && key !== yearKey)
         || url.searchParams.getAll("query").length !== 1

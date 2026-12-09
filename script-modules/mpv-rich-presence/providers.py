@@ -54,10 +54,14 @@ VIDEO_RELEASE = (
     r"theatrical(?:[ ._-]+cut)?|unrated|criterion|special[ ._-]+edition)"
 )
 
+# Titles can contain ":", "/", "&", "#" and "?" ("Re:Zero", "Fate/Zero", "Marley & Me").
+# Every request encodes them, so only links, file paths and control characters are refused.
+NOT_A_TITLE = re.compile(r"[\\\x00-\x1f\x7f]|://|^(?:[A-Za-z]:[\\/]|/)")
+
 
 def video_query(label):
     """Extract a public title and common episode/year markers from a basename."""
-    if not label or re.search(r"[/\\?&#\x00-\x1f]|://", label):
+    if not label or NOT_A_TITLE.search(label):
         return "", "", None, None
     title = re.sub(
         r"\.(mkv|mp4|avi|mov|webm|m4v|ts|mpg|mpeg|wmv|m2ts|flv)$", "", label, flags=re.I
@@ -230,7 +234,7 @@ def tvmaze_still(episode):
 
 def public_query(text):
     text = text.strip()
-    if not text or len(text) > 180 or re.search(r"[/\\:?&#\x00-\x1f]", text):
+    if not text or len(text) > 180 or NOT_A_TITLE.search(text):
         raise AccountError(
             "Enter a title or provider ID without paths or URL parameters."
         )
