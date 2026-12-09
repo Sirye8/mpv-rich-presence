@@ -53,18 +53,20 @@ Compiled binaries will be generated in `build/Release/rich-presence.dll` (or `bu
 
 ## Test the package in CI
 
-The **package** job builds the Windows and Linux packages and runs the packaged panel tests on pushes to `main` and on manual runs. It downloads a trimmed Discord Social SDK from the private repository `Sirye8/discord-social-sdk-ci` and checks it against the `DISCORD_SDK_ARCHIVE_SHA256` repository variable. The `DISCORD_SDK_TOKEN` secret must hold a fine-grained token with read-only access to that repository's contents. Pull requests and forks skip the job.
+The **package** job builds the Windows and Linux packages, checks the recorded Discord SDK calls and runs the packaged panel tests on pushes to `main` and on manual runs. Its steps live in `.github/actions/package`, which the release workflow uses too. It downloads a trimmed Discord Social SDK from the private repository `Sirye8/discord-social-sdk-ci` and checks it against the `DISCORD_SDK_ARCHIVE_SHA256` repository variable. The `DISCORD_SDK_TOKEN` secret must hold a fine-grained token with read-only access to that repository's contents. Pull requests and forks skip the job.
 
 To replace the SDK, upload the new archive to the `sdk` release of that repository and update the variable with its SHA-256.
 
 ## Release a version
 
-Every release, including one that only fixes bugs, increases the second version number: `v2.3`, then `v2.4`.
+Every release, including one that only fixes bugs, increases the second version number: `v2.10`, then `v2.11`.
 
-1. Update `project(... VERSION 2.3)` in `CMakeLists.txt`, `"version": "2.3.0"` in `vcpkg.json` and any version lines in the docs. Commit only these changes as `chore(release): set version to 2.3`.
-2. Run `python tools/package.py dist/mpv-rich-presence-windows-x64.zip`. Copy the ZIP and its `.sha256` file to `dist/v2.3/`, and check that `build-info.json` names the release commit.
+1. Update `project(... VERSION 2.10)` in `CMakeLists.txt`, `"version": "2.10.0"` in `vcpkg.json` and any version lines in the docs. Commit only these changes as `chore(release): set version to 2.10`.
+2. Add the release text as `docs/release-notes/v2.10.md`, with **What's new**, **What's fixed** and **Upgrade**, and a link to that version's section of the [changelog](changelog.md).
 3. Push `main` and wait for the Regressions workflow to pass.
-4. Run `gh release create v2.3 -R Sirye8/mpv-rich-presence --target main --title v2.3 --notes-file <notes>` with the ZIP and its `.sha256` file. Keep `-R`: a clone that also has the original project as its `upstream` remote can make `gh` target that project instead. The notes list what changed and how to upgrade, and link the tag's user guide and build guide.
+4. Tag the release commit and push the tag: `git tag v2.10` then `git push origin v2.10`. The **Release** workflow builds and tests both packages, checks their `.sha256` files and creates the release titled `v2.10` with `mpv-rich-presence-windows-x64.zip`, `mpv-rich-presence-linux-x64.zip` and both checksums. Running it again for the same tag replaces the files.
+
+To release by hand, run `python tools/package.py dist/<name>.zip` on each platform, then `gh release create v2.10 -R Sirye8/mpv-rich-presence --verify-tag --title v2.10 --notes-file docs/release-notes/v2.10.md` with the ZIPs and `.sha256` files. Keep `-R`: a clone that also has the original project as its `upstream` remote can make `gh` target that project instead.
 
 ## License
 

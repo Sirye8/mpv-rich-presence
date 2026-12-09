@@ -2,7 +2,7 @@
 
 <p align="center">
   <b>Discord Rich Presence for mpv</b> that recognizes anime, movies, TV and music,<br>
-  tracks your anime on AniList and scrobbles your music to Last.fm.
+  tracks your anime on AniList and MyAnimeList, and scrobbles your music to Last.fm.
 </p>
 
 <p align="center">
@@ -27,14 +27,15 @@
 
 - **Knows what you're playing.** Anime is matched on AniList, including seasons, sequels and absolute episode numbers. Movies and TV are matched on TMDB, with Wikidata and TVmaze as fallbacks. Music is matched on MusicBrainz, with optional AcoustID fingerprinting. Kodi, Jellyfin and Plex `.nfo` files are read too.
 - **Cards that look right.** Each card shows cover art, the episode or year, a progress bar and up to two buttons, such as **View on AniList**, **View on TMDB**, **View on Last.fm** or a link to your own profile.
-- **AniList tracking.** Counts real watch time and updates your list manually, after asking, or automatically. A jump from episode 1 to 5 is sent one episode at a time, so your activity lists every episode.
+- **AniList tracking.** Counts real watch time and updates your list manually, after asking, or automatically. A jump from episode 1 to 5 is sent one episode at a time, so your activity lists every episode. Start and finish dates and a score are optional.
+- **MyAnimeList sync.** Connect MyAnimeList and every AniList update is copied there too. Updates made offline are sent later.
 - **Last.fm scrobbling.** Scrobbles with Now Playing updates, an offline queue and **Love**.
 - **An in-player panel.** Press **Alt+p** to see and change everything, with a live preview of the Discord card while you edit.
 - **Private when you want.** Hide a file or folder, filter folders, hide Discord for an hour or start a private session that stops lookups and tracking.
 
 ## Install
 
-1. Download `mpv-rich-presence-windows-x64.zip` from the [latest release](https://github.com/Sirye8/mpv-rich-presence/releases/latest). On Linux, [build from source](#build-from-source).
+1. Download `mpv-rich-presence-windows-x64.zip` or `mpv-rich-presence-linux-x64.zip` from the [latest release](https://github.com/Sirye8/mpv-rich-presence/releases/latest). The Linux ZIP uses your system's Python 3.9 or newer.
 2. Close mpv. Copy the ZIP's `scripts` and `script-opts` folders into your mpv config directory: `%APPDATA%\mpv` on Windows, `~/.config/mpv` on Linux.
 3. Start the Discord desktop app, then open any video or song in mpv. The card appears on your profile.
 4. Press **Alt+p** to open the panel.
@@ -59,12 +60,12 @@ Choose the buttons in **Appearance → Buttons**: the matched site, a fixed site
 
 ## The panel
 
-Press **Alt+p** in mpv. Use the mouse, or the arrow keys with Enter and Escape. Hover over any setting to see what it does and what each option means.
+Press **Alt+p** in mpv. Use the mouse, or the arrow keys with Enter and Escape. Tab moves between the section list and the page. Hover over a setting, or stop on it with the keyboard, to see what it does and what each option means.
 
 | Section | What it's for |
 | --- | --- |
 | **Now playing** | The live card and its preview, AniList progress, Last.fm status, **Why this match?** and **Hide Discord for 1 hour**. |
-| **AniList** | Connect your account, see watch time, edit progress, choose a tracking mode and review **Pending updates**. |
+| **AniList** | Connect your account, see watch time, edit progress, choose a tracking mode, review **Pending updates** and connect MyAnimeList. |
 | **Last.fm** | Connect, scrobble, love tracks and review queued plays. |
 | **Appearance** | Card text, artwork, buttons, timers and presets, with a live preview. The panel's theme and position are here too. |
 | **Recognition & folders** | Choose providers for a file or folder, pin a match, fix episode numbering and read `.nfo` files. |
@@ -89,7 +90,7 @@ Press **Alt+p** in mpv. Use the mouse, or the arrow keys with Enter and Escape. 
 
 More screens are in the [user guide](docs/user-guide.md#use-the-panel).
 
-## AniList and Last.fm
+## AniList, MyAnimeList and Last.fm
 
 **AniList:** open **Alt+p → AniList → Connect account** and approve in your browser. No developer app or API key is needed. Then choose a **Tracking** mode:
 
@@ -100,9 +101,11 @@ More screens are in the [user guide](docs/user-guide.md#use-the-panel).
 | Ask | A small prompt offers the update at the threshold, at the end of the episode or before you leave. **Later** keeps it in **Pending updates**. |
 | Automatic | Consecutive episodes are updated on their own, and anything unusual is asked about first. |
 
+**MyAnimeList:** open **Alt+p → AniList → Connect MyAnimeList** and approve in your browser. From then on, every AniList update the plugin confirms is copied to MyAnimeList. Progress there is never lowered, except when a rewatch starts.
+
 **Last.fm:** open **Alt+p → Last.fm → Connect Last.fm**, approve, and turn on **Scrobbling**. Tracks scrobble after half their length or four minutes. Plays made offline are sent later.
 
-Details: [tracking guide](docs/user-guide.md#track-episodes-and-rewatches) · [Ask and pending updates](docs/user-guide.md#review-ask-updates) · [Last.fm](docs/user-guide.md#scrobble-to-lastfm)
+Details: [tracking guide](docs/user-guide.md#track-episodes-and-rewatches) · [Ask and pending updates](docs/user-guide.md#review-ask-updates) · [MyAnimeList](docs/user-guide.md#sync-to-myanimelist) · [Last.fm](docs/user-guide.md#scrobble-to-lastfm)
 
 ## Configuration
 
@@ -129,7 +132,7 @@ cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-The [build guide](docs/build.md) covers extracting the SDK, the Windows and Linux packages and releasing.
+The [build guide](docs/build.md) covers extracting the SDK, the Windows and Linux packages and releasing from a version tag.
 
 ## Documentation
 
@@ -140,6 +143,7 @@ The [build guide](docs/build.md) covers extracting the SDK, the Windows and Linu
 | [Verification](docs/verification.md) | Test suites and release checks |
 | [AniList sign-in service](docs/anilist-exchange.md) | How the public sign-in works and how to host your own |
 | [Shared TMDB service](docs/tmdb-metadata.md) | The metadata relay and TMDB credits |
+| [Changelog](docs/changelog.md) | Every change in each version |
 
 ## License
 

@@ -8,7 +8,7 @@ Everything mpv-rich-presence can do, page by page. For a quick overview, start w
 | [Use the panel](#use-the-panel) | [Review Ask updates](#review-ask-updates) | [Discord, folders and recognition](#discord-folders-and-recognition) |
 | [Recognize media](#recognize-media) | [Scrobble to Last.fm](#scrobble-to-lastfm) | [Appearance and panel](#appearance-and-panel) |
 | [Connect AniList](#connect-anilist) | [Manage privacy and saved data](#manage-privacy-and-saved-data) | [Account helper and provider access](#account-helper-and-provider-access) |
-| | [Transfer panel settings](#transfer-panel-settings) | |
+| [Sync to MyAnimeList](#sync-to-myanimelist) | [Transfer panel settings](#transfer-panel-settings) | |
 
 ## Install or upgrade
 
@@ -32,13 +32,13 @@ mpv/
     rich-presence.conf
 ```
 
-On upgrade, keep your existing `rich-presence.conf` and `scripts/mpv-rich-presence/data.sqlite3` to preserve preferences and history. If you still have `scripts/rich-presence-conf.lua`, remove that old script so only the bundled bridge loads. The plugin can migrate saved settings and history from `rich-presence/data.sqlite3` when it first creates the new database.
+On upgrade, keep your existing `rich-presence.conf` and `scripts/mpv-rich-presence/data.sqlite3` to preserve preferences and history. Since v2.10 the database uses WAL journaling, so while mpv runs you may also see `data.sqlite3-wal` and `data.sqlite3-shm` beside it. They hold recent changes until SQLite writes them into the database. Close mpv before you copy or back up the database, and copy all three files if they're there. Versions from v2.0 on open the same database as it is, so you can still go back to an older release. If you still have `scripts/rich-presence-conf.lua`, remove that old script so only the bundled bridge loads. The plugin can migrate saved settings and history from `rich-presence/data.sqlite3` when it first creates the new database.
 
 The Windows x64 ZIP includes Python and Chromaprint. The Linux ZIP includes Chromaprint and uses Python 3.9 or newer from your system. Source installs can use `fpcalc` on PATH. Run the Discord desktop app and allow activity sharing to publish a card. The bundled config and public services are ready to use.
 
 ## Use the panel
 
-Press **Alt+p**. Use Up and Down to move, Enter to select, Left and Right to change a choice, and Escape to go back. The wheel and touchpad scroll the list independently of keyboard selection. Drag the scrollbar or click its track to move through long lists. Hover over a row for help and the full value. Long values scroll on hover. If a hovered tooltip has more text, the wheel scrolls that tooltip. Click a row marked ↗ or press Enter to open its link. Pressing **Alt+p** again later reopens the section you last used, with the same row selected.
+Press **Alt+p**. Up and Down move between the rows you can use, Enter selects, and Left and Right change a choice. On other rows, Left or Backspace goes back, or to the section list when it's shown beside the page. Tab moves between the section list and the page. Escape goes back, and on a section's first page it closes the panel. Stop on a row for a moment and its help appears, the same as on hover. The wheel and touchpad scroll the list independently of keyboard selection. Drag the scrollbar or click its track to move through long lists. Hover over a row for help and the full value. Long values scroll on hover. If a hovered tooltip has more text, the wheel scrolls that tooltip. Click a row marked ↗ or press Enter to open its link. Pressing **Alt+p** again later reopens the section you last used, with the same row selected.
 
 ![The panel on Now playing, with the drawn Discord card beside it](../screenshots/panel-now-playing.png)
 
@@ -52,6 +52,8 @@ Press **Alt+p**. Use Up and Down to move, Enter to select, Left and Right to cha
 | Privacy & windows | Hide a card or folder, choose a publishing window or start a private session. |
 | Saved data | Find saved profiles, matches, caches, timers and proposals. Review what a clear operation removes. |
 | Diagnostics | See the installed release, permission, active provider, rule source, tracking, service health and Discord publishing status. |
+
+Rows look like what they do. A chevron opens a page, a down arrow opens a list of choices and an outward arrow opens a link. Tinted rows run an action, and rows with no fill only show a value. Small grey labels split longer pages into groups such as **Status** and **Saved settings**. Status rows on **Privacy & windows** and **Diagnostics** carry a green, amber or red dot.
 
 While **Now playing**, **Appearance** or a card editing page is open, a drawn copy of the Discord card appears beside the panel when the window has room. It shows the artwork and badge, the text lines, the elapsed time or progress bar, and the buttons, and it follows unapplied edits and updates every second. Music cards use Discord's listening layout, with larger album art and a wider text column. It is drawn by mpv, so the font differs from Discord's and Discord may shorten long lines differently. The panel downloads the card's artwork from the same public links it sends to Discord.
 
@@ -91,9 +93,9 @@ Click a dropdown row or press Enter to open a popup beside it. The settings and 
 
 To open a page from the mpv console, use `script-message-to mpv_rich_presence menu Appearance`.
 
-**Diagnostics** shows the installed release and the state of each part: Discord sharing, the SDK, the Python helper, the TMDB relay and the AniList sign-in service.
+**Diagnostics** shows the installed release and the state of each part, each with a colored dot: the Discord connection, settings, the SDK, the Python helper, the TMDB relay, the AniList sign-in service and MyAnimeList. Under **This file**, **Recognition set by**, **Match set by** and **Appearance set by** say whether the playing file uses a rule for this file, this folder, all media or `rich-presence.conf`.
 
-![Diagnostics with the release, sharing, SDK and service rows](../screenshots/panel-diagnostics.png)
+![Diagnostics with the release, status rows with colored dots, and the services including MyAnimeList](../screenshots/panel-diagnostics.png)
 
 ## Recognize media
 
@@ -163,6 +165,18 @@ The project uses a Cloudflare relay and a Netlify function for the authorization
 
 To use a personal app, register a separate client in [AniList developer settings](https://anilist.co/settings/developer) with the redirect `http://127.0.0.1:47653/callback`. Set `anilist_personal_client=yes` and `anilist_client_id` to its public ID. Enter the secret on the local callback page. Keep secrets and access tokens out of the conf file. The bundled client ID uses the public callback.
 
+## Sync to MyAnimeList
+
+MyAnimeList follows AniList. Once you connect an account, every AniList update the plugin confirms is copied to your MyAnimeList list: the episode count, the status and, with **Fill in start and finish dates** on, the dates. Nothing is sent until you connect.
+
+Open **Alt+p → AniList**, go down to **MyAnimeList** and choose **Connect MyAnimeList**. Approve mpv-rich-presence on MyAnimeList in your browser. The browser comes back to `http://localhost:47654/callback`, and mpv keeps the sign-in in the operating system's credential store, the same as AniList's. No client secret is involved.
+
+- Progress on MyAnimeList is never lowered, except when a rewatch starts. Completing the rewatch on AniList ends it on MyAnimeList too.
+- Dates are filled only where MyAnimeList has none.
+- When MyAnimeList can't be reached, updates wait under **Waiting MyAnimeList updates** and are tried again every few minutes. Select the row to send them now. They survive restarts and an expired sign-in: choose **Reconnect MyAnimeList** and they go out.
+- If an anime has no MyAnimeList entry, it's skipped and the AniList message says so.
+- **Disconnect MyAnimeList** removes the sign-in from this device and drops updates that are still waiting. AniList isn't affected. To revoke access completely, remove the app in your MyAnimeList account settings.
+
 ## Scrobble to Last.fm
 
 Open **Alt+p → Last.fm → Connect Last.fm** and approve mpv-rich-presence in your browser. The session is kept in the operating system's credential store. Choose **Connect for this session** to clear it when mpv closes. Scrobbling starts **Off**. Turn on **Scrobbling** for all files, a folder or a file with **Save for**.
@@ -196,6 +210,8 @@ Recognition is unchanged. Last.fm receives the artist, title and album that Musi
 - **Resume unfinished time** is on by default and continues from a saved counter when you reopen an episode. Windows playing the same episode for the same account share that record.
 - **Measure unique footage** is off by default. Turn it on to see how much distinct footage you watched in this cycle. Replaying a scene counts once in this measure. Elapsed watch time and the AniList threshold continue to count real playback time.
 - **Keep offline proposals** is off by default. Turn it on to save eligible updates locally while AniList is unreachable and review them after refreshing the list entry.
+- **Fill in start and finish dates** is off by default. With it on, the first update that records an episode sets today as the start date, and completing the anime sets today as the finish date. Only empty dates are filled. A date already on AniList is never changed.
+- **Ask for a score when completed** is off by default. With it on, completing an anime that has no score adds a reminder to the update message. Completed entries get a **Score** choice from 1 to 10 on the AniList page either way, and AniList shows the score in your account's own format.
 
 Use the minus and plus buttons around **Episodes watched**, or Left and Right on that row, to adjust the proposed count. **Apply progress** opens a confirmation with the account, title and proposed change. The worker rechecks the entry before saving. Ordinary progress edits preserve status, score, notes and repeat count. **Status on Apply** lets you choose a status for a manual edit.
 
@@ -226,7 +242,7 @@ You can also apply a pending update without playing its episode. Select **Review
 
 ![Pending updates with the two settings, a Checked update ready to apply and one waiting for playback](../screenshots/panel-pending.png)
 
-**Step through episodes** on the AniList page is on by default. When progress moves up by more than one episode, for example from 1 to 5, each episode is sent in turn so your AniList activity lists every episode you watched. Each takes about 4 seconds to stay within AniList's rate limit. A final status such as Completed is set with the last episode. If a step fails, the episodes already sent stay saved and the update keeps the rest for review. Turn it off to send the final number in one update. While it runs, **Now playing** and the AniList page show **Updating AniList** with the episode in progress, and **Cancel update** stops after that episode. If AniList asks to slow down, the plugin waits as long as AniList requests, up to a minute, and continues. **Now playing** also shows **Pending updates** with a count when updates are waiting.
+**Step through episodes** on the AniList page is on by default. When progress moves up by more than one episode, for example from 1 to 5, each episode is sent in turn so your AniList activity lists every episode you watched. Each takes about 4 seconds to stay within AniList's rate limit. A final status such as Completed is set with the last episode. If a step fails, the episodes already sent stay saved and the update keeps the rest for review. Turn it off to send the final number in one update. While it runs, **Now playing** and the AniList page show **Updating AniList** with the episode in progress, and **Cancel update** stops after that episode. If AniList asks to slow down, every open mpv window waits as long as AniList asks, up to a minute, and then carries on. Requests are also spaced out when AniList reports that only a few are left for the minute. **Now playing** also shows **Pending updates** with a count when updates are waiting.
 
 - **Ask prompt position** controls **At threshold** and **End of episode**. It defaults to the upper right.
 - **Before leaving position** controls that timing in Ask and all Auto reviews. It defaults to the center, with six other positions available.
@@ -247,15 +263,15 @@ Ctrl+q script-message-to mpv_rich_presence review-before "quit-watch-later"
 
 **Privacy & windows** can hide only the card, switch to a generic card, or start a private session that stops both lookups and tracking. Folder exclusions and private sessions take precedence. **Track while hidden** lets AniList continue when Discord sharing is off and the file is otherwise eligible. A new or resumed file can claim Discord unless another player is pinned. The **Discord status** row names the rule that decides sharing, for example **Hidden by privacy for this folder**, **Blocked by an exclusion** or **Hidden for 45 more min**. If another mpv window briefly locks saved data, the status shows **Saved data busy · retrying** and recovers on its own.
 
-![Privacy & windows with the Discord status, folder filters and save scope](../screenshots/panel-privacy.png)
+![Privacy & windows with the Status group, saved settings and This window actions](../screenshots/panel-privacy.png)
 
 **Hide Discord** hides this window's card for 15 minutes, an hour, three hours, a custom number of minutes, or until the window closes. While it is hidden, **Hidden until** shows when sharing returns and **Resume Discord now** ends it early.
 
 Open **Folder filters** from **Privacy & windows**. Review whether the current file passes, choose a filter mode, and add or remove folders. These edits apply across mpv windows and override the conf. **Restore conf filter** returns both settings to their file values. An exception can allow just the open file or all local files in the current window until it closes. Exceptions still honor private sessions and separate exclusions.
 
-![Saved data with counts for profiles, matches, caches and AniList and Last.fm records](../screenshots/panel-saved-data.png)
+![Saved data with counts for profiles, matches, caches and AniList, Last.fm and MyAnimeList records](../screenshots/panel-saved-data.png)
 
-**Saved data** groups profiles, matches, caches and the current account's AniList records. Open a category to search or clear its entries. Metadata cache rows show their provider and expiry rather than the internal key. Hover for the key and the effect of clearing the record.
+**Saved data** groups profiles, matches, caches, the current account's AniList records, Last.fm scrobbles and waiting MyAnimeList updates. Open a category to search or clear its entries. Metadata cache rows show their provider and expiry rather than the internal key. Hover for the key and the effect of clearing the record.
 
 **Watch data retention** defaults to three 30-day months since the last activity in each cycle. The helper removes expired timers, cycles, history and pending or skipped updates while mpv is running. Enter `0` to keep inactive cycles indefinitely. Completion cleanup still applies. Older records with usable timestamps keep those dates. Undated records start their retention period when the helper first checks them.
 
