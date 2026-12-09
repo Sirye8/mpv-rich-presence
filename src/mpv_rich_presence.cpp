@@ -1890,7 +1890,8 @@ auto mpv_open_cplugin_impl(mpv_handle* ctx) -> int
         }
         if (now_steady >= next_ask_check && (watch_episode || !episode_review.empty() || !state.ask_offer.empty()))
         {
-            next_ask_check = now_steady + chrono::milliseconds(250);
+            // Each check reads four rows from the shared store; once a second is quick enough for a prompt.
+            next_ask_check = now_steady + chrono::seconds(1);
             publish_ask_offer(state, current_ask_proposal(state));
         }
         auto options = state.appearance;
