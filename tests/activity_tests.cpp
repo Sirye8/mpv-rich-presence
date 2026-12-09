@@ -6,6 +6,7 @@
 #include "mpv_rich_presence/string_utils.hpp"
 #include "mpv_rich_presence/profiles.hpp"
 #include "mpv_rich_presence/settings_rules.hpp"
+#include "mpv_rich_presence/anime_recognition.hpp"
 #include <sqlite3.h>
 
 using namespace mpvrp;
@@ -155,9 +156,37 @@ static bool every_privacy_check_blocks_sharing()
     return true;
 }
 
+// Characters outside the Basic Multilingual Plane (emoji, rare CJK) take two UTF-16 units on Windows.
+static bool names_outside_the_bmp_are_parsed()
+{
+    const std::string tent = "\xF0\x9F\x8F\x95", rare = "\xF0\xA0\x80\x8B";
+    std::string asked;
+    anime_catalog catalog{
+        [&](const std::string& query, bool&) { asked += query + "\n"; return std::vector<anilist_media>{}; },
+        [](int) { return std::optional<anilist_media>{}; }};
+    bool confirmed = false;
+    try
+    {
+        recognize_anime("[Group] Camp " + tent + " " + rare + " - 03 [1080p].mkv", {{"automatic", true}},
+            catalog, [] { return false; }, confirmed);
+    }
+    catch (const std::exception& error)
+    {
+        std::cerr << "a file name with an emoji failed: " << error.what() << std::endl;
+        return false;
+    }
+    if (asked.find(tent) == std::string::npos || asked.find(rare) == std::string::npos)
+    {
+        std::cerr << "the emoji was lost from the search: " << asked << std::endl;
+        return false;
+    }
+    return true;
+}
+
 int main(int argc, char** argv)
 {
     if (argc != 3) return 1;
+    if (!names_outside_the_bmp_are_parsed()) return 1;
     if (!failed_profile_reads_block_sharing()) return 1;
     if (!store_saves_names_that_are_not_utf8()) return 1;
     if (!closing_a_window_leaves_no_rows()) return 1;

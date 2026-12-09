@@ -6,7 +6,6 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
-#include <codecvt>
 #include <format>
 #include <locale>
 #include <regex>
@@ -16,16 +15,85 @@
 
 namespace mpvrp
 {
+// UTF-8 to wide text for anitomy and back. wchar_t is UTF-16 on Windows and UTF-32 elsewhere, so
+// characters outside the Basic Multilingual Plane (emoji, rare CJK) become surrogate pairs on
+// Windows. codecvt_utf8 handled only single 16-bit units. Bad bytes become U+FFFD instead of throwing.
 static std::wstring s2ws(const std::string& str)
 {
-    std::wstring_convert<std::codecvt_utf8<wchar_t>> myconv;
-    return myconv.from_bytes(str);
+    std::wstring out;
+    out.reserve(str.size());
+    for (size_t i = 0; i < str.size();)
+    {
+        const auto lead = static_cast<unsigned char>(str[i]);
+        const size_t length = lead < 0x80 ? 1 : (lead >> 5) == 0x6 ? 2 : (lead >> 4) == 0xE ? 3 : (lead >> 3) == 0x1E ? 4 : 0;
+        char32_t point = length == 1 ? lead : length == 2 ? lead & 0x1F : length == 3 ? lead & 0x0F : lead & 0x07;
+        bool valid = length != 0 && i + length <= str.size();
+        for (size_t k = 1; valid && k < length; ++k)
+        {
+            const auto next = static_cast<unsigned char>(str[i + k]);
+            valid = (next >> 6) == 0x2;
+            point = (point << 6) | (next & 0x3F);
+        }
+        static constexpr char32_t shortest[] = {0, 0, 0x80, 0x800, 0x10000};
+        if (!valid || point < shortest[length] || point > 0x10FFFF || (point >= 0xD800 && point <= 0xDFFF))
+        {
+            out.push_back(static_cast<wchar_t>(0xFFFD));
+            ++i;
+            continue;
+        }
+        i += length;
+        if constexpr (sizeof(wchar_t) == 2)
+        {
+            if (point >= 0x10000)
+            {
+                point -= 0x10000;
+                out.push_back(static_cast<wchar_t>(0xD800 + (point >> 10)));
+                out.push_back(static_cast<wchar_t>(0xDC00 + (point & 0x3FF)));
+                continue;
+            }
+        }
+        out.push_back(static_cast<wchar_t>(point));
+    }
+    return out;
 }
 
 static std::string ws2s(const std::wstring& str)
 {
-    std::wstring_convert<std::codecvt_utf8<wchar_t>> myconv;
-    return myconv.to_bytes(str);
+    std::string out;
+    out.reserve(str.size());
+    for (size_t i = 0; i < str.size(); ++i)
+    {
+        auto point = static_cast<char32_t>(str[i]);
+        if constexpr (sizeof(wchar_t) == 2)
+        {
+            if (point >= 0xD800 && point <= 0xDBFF && i + 1 < str.size()
+                && str[i + 1] >= 0xDC00 && str[i + 1] <= 0xDFFF)
+                point = 0x10000 + ((point - 0xD800) << 10) + (static_cast<char32_t>(str[++i]) - 0xDC00);
+        }
+        if (point > 0x10FFFF || (point >= 0xD800 && point <= 0xDFFF))
+            point = 0xFFFD;
+        if (point < 0x80)
+            out.push_back(static_cast<char>(point));
+        else if (point < 0x800)
+        {
+            out.push_back(static_cast<char>(0xC0 | (point >> 6)));
+            out.push_back(static_cast<char>(0x80 | (point & 0x3F)));
+        }
+        else if (point < 0x10000)
+        {
+            out.push_back(static_cast<char>(0xE0 | (point >> 12)));
+            out.push_back(static_cast<char>(0x80 | ((point >> 6) & 0x3F)));
+            out.push_back(static_cast<char>(0x80 | (point & 0x3F)));
+        }
+        else
+        {
+            out.push_back(static_cast<char>(0xF0 | (point >> 18)));
+            out.push_back(static_cast<char>(0x80 | ((point >> 12) & 0x3F)));
+            out.push_back(static_cast<char>(0x80 | ((point >> 6) & 0x3F)));
+            out.push_back(static_cast<char>(0x80 | (point & 0x3F)));
+        }
+    }
+    return out;
 }
 
 static std::string get_ordinal_string(int n)

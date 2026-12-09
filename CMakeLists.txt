@@ -261,10 +261,11 @@ if(mpv-rich-presence_BUILD_TESTS)
     target_include_directories(recording-sdk PRIVATE "${DISCORD_SOCIAL_SDK_DIR}/include")
     target_link_libraries(recording-sdk PRIVATE nlohmann_json::nlohmann_json)
     add_executable(activity-tests tests/activity_tests.cpp src/activity.cpp src/string_utils.cpp
-        src/store.cpp src/discord_utils.cpp src/publish_activity.cpp src/profiles.cpp src/settings_rules.cpp)
+        src/store.cpp src/discord_utils.cpp src/publish_activity.cpp src/profiles.cpp src/settings_rules.cpp
+        src/anime_recognition.cpp src/anilist_parser.cpp)
     target_compile_features(activity-tests PRIVATE cxx_std_20)
     target_include_directories(activity-tests PRIVATE include thirdparty/mpv/include "${DISCORD_SOCIAL_SDK_DIR}/include")
-    target_link_libraries(activity-tests PRIVATE Boost::dll unofficial::sqlite3::sqlite3 nlohmann_json::nlohmann_json)
+    target_link_libraries(activity-tests PRIVATE anitomy Boost::dll unofficial::sqlite3::sqlite3 nlohmann_json::nlohmann_json)
     add_test(NAME original-sdk-calls COMMAND activity-tests $<TARGET_FILE:recording-sdk>
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/original-calls.json")
 endif()
