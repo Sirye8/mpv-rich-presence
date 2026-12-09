@@ -1596,6 +1596,23 @@ class TrackingTests(unittest.TestCase):
             )
         )
 
+
+    def test_pending_updates_survive_reconnecting_the_same_user(self):
+        self.worker.settings = {"broker": "https://login.example.org"}
+        mine = dict(key="1/195604/5", media=195604, episode=5, account="fixture")
+        theirs = dict(key="2/195604/5", media=195604, episode=5, account="someone-else")
+        self.worker.put("pending", mine["key"], mine)
+        self.worker.put("pending", theirs["key"], theirs)
+
+        def sign_in(client_id, valid, **kw):
+            kw["connect"]("token", {"id": 1, "name": "Viewer"})
+
+        with patch("backend.authorize", side_effect=sign_in):
+            self.worker.handle(dict(op="connect", account="fixture", session=0, session_only=True))
+        generation = self.worker.get("account", "current")["generation"]
+        self.assertNotEqual(generation, "fixture")
+        self.assertEqual(self.worker.get("pending", mine["key"])["account"], generation)
+        self.assertEqual(self.worker.get("pending", theirs["key"])["account"], "someone-else")
     def test_clear_watch_rearms_ask_for_same_episode_and_session(self):
         self.player["tracking"]["mode"] = "ask"
         first = self.propose()

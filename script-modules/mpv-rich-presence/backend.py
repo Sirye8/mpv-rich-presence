@@ -1035,6 +1035,13 @@ class Worker:
                                 id=viewer["id"], name=viewer["name"], avatar=viewer.get("avatar"),
                                 generation=generation, persistent=persistent, window=self.window,
                             ))
+                            # Pending updates are stored under the AniList user ID. Keep the same
+                            # user's updates when they sign in again; other users' stay hidden.
+                            self.db.execute(
+                                "UPDATE records SET value=json_set(value,'$.account',?) "
+                                "WHERE category='pending' AND scope LIKE ?",
+                                (generation, f"{viewer['id']}/%"),
+                            )
                     except Exception:
                         self.vault.forget(generation, persistent)
                         raise
