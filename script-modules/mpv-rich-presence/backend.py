@@ -2464,7 +2464,13 @@ class Worker:
                     if current.get("identity") == state["identity"]:
                         self.put("listen", self.window, dict(current, now_playing=True))
             if live and p.get("lastfm_info") and not state.get("info"):
-                info = lastfm.track_info(account["name"], state["track"])
+                try:
+                    info = lastfm.track_info(account["name"], state["track"])
+                except lastfm.LastfmError as exc:
+                    # A track Last.fm doesn't know has no play count. That must not hold up scrobbling.
+                    if exc.retry or exc.code in lastfm.INVALID_SESSION:
+                        raise
+                    info = {}
                 with self.transaction():
                     self.put("lastfm-track", self.window, dict(info, session=p["session"]))
                     current = self.get("listen", self.window)

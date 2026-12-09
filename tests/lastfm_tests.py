@@ -191,6 +191,20 @@ class ScrobbleQueueTests(unittest.TestCase):
         self.assertEqual(send.call_count, 1)
         self.assertEqual(self.count(), 0)
 
+    def test_an_unknown_track_does_not_stop_scrobbling(self):
+        self.base["lastfm_info"] = True
+        self.play(1)
+        self.play(110)
+        with patch("lastfm.now_playing"), \
+                patch("lastfm.track_info", side_effect=lastfm.LastfmError("Track not found", 6)) as info, \
+                patch("lastfm.scrobble", return_value=(1, 0)) as send:
+            self.worker.lastfm_tick(self.base)
+            self.worker.lastfm_tick(self.base)
+        self.assertEqual(send.call_count, 1)
+        self.assertEqual(info.call_count, 1)
+        self.assertEqual(self.worker.lastfm_backoff, 0)
+        self.assertEqual(self.count(), 0)
+
     def test_now_playing_and_track_info_are_sent_once(self):
         self.base["lastfm_info"] = True
         self.play(2)
