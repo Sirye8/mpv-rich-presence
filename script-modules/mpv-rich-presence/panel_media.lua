@@ -46,8 +46,11 @@ return function(options, modules, interpreter, utils)
     -- One overlay slot per image. Each decodes its URL once through avatar.py and is redrawn when it moves.
     local slots={}
     local function image_slot(id,mode,decode,allowed)
-        local s={file=utils.join_path(os.getenv("TEMP") or os.getenv("TMPDIR") or "/tmp",
-            "mpv-rich-presence-"..mode.."-"..mp.get_property("pid")..".bgra")}
+        -- Windows keeps these in the per-user TEMP folder. Elsewhere /tmp is shared, so a guessable
+        -- name could be a link planted by another user; os.tmpname makes a new private file there.
+        local windows=package.config:sub(1,1)=="\\"
+        local s={file=windows and utils.join_path(os.getenv("TEMP") or ".",
+            "mpv-rich-presence-"..mode.."-"..mp.get_property("pid")..".bgra") or os.tmpname()}
         slots[#slots+1]=s
         local function remove()
             if s.displayed then mp.commandv("overlay-remove",id); s.displayed=nil end

@@ -851,6 +851,17 @@ local function verify()
     mouse_bindings[3][3]()
     mouse_bindings[3][4]()
     assert(closed_popup and not compact.open and not mouse_enabled)
+    -- Outside Windows the panel images go to private files made by os.tmpname, not guessable /tmp names.
+    local made,real_config,real_tmpname=0,package.config,os.tmpname
+    package.config="/"..real_config:sub(2)
+    os.tmpname=function() made=made+1; return "/tmp/lua_private"..made end
+    mp.register_event=function() end
+    local loaded,failure=pcall(function()
+        dofile(modules.."/panel_media.lua")({},modules,"python3",{join_path=function(a,b) return a.."/"..b end})
+    end)
+    package.config,os.tmpname=real_config,real_tmpname
+    assert(loaded,failure)
+    assert(made==3,"Panel images on Linux used a guessable temp file name")
 end
 local ok,err=pcall(verify)
 mp=original
