@@ -310,6 +310,8 @@ return function(model)
                 draw_cell(ass,item,item.display,x+5+offset,y+5+rise,item.r-9,15,theme.text,content)
             elseif item.primary or is_pressed then
                 box(ass,x,y,r,b,theme.accent,(is_pressed and .81 or .96)*content)
+                -- The fill is the accent itself, so the focus outline sits just outside the row.
+                if item.focused and focus>0 then box(ass,x-3,y-3,r+3,b+3,theme.accent,0,10,focus*.9*content,theme.accent) end
             else
                 -- Read-only rows carry no fill. Actions get an accent-tinted fill so they read as buttons.
                 if item.disabled then box(ass,x,y,r,b,theme.row,.22*content)
