@@ -13,6 +13,7 @@ import sqlite3
 import sys
 import threading
 import time
+from types import SimpleNamespace
 import urllib.error
 
 # mpv starts Python in isolated mode. Load siblings only from this installation.
@@ -1699,94 +1700,18 @@ class Worker:
             return
         title, year, episode, airdate = raw, "", None, None
         if p["video"] and not p.get("remote"):
-            title, year, episode, airdate = video_query(raw)
-            filename = video_query(p.get("filename", ""))
-            missing_tv_season = False
-            if (
-                filename[2]
-                or filename[3]
-                or not title
-                or (filename[1] and (verify_movie or not year or year == filename[1]))
-            ):
-                title, year, episode, airdate = filename
-            sidecar_allowed = p.get("recognition_options", {}).get("sidecar_metadata")
-            if source == "auto" and p.get("folder_title") and (
-                not title or same_name(title, filename[0])
-            ):
-                # A bare episode needs a season from the filename or folder to
-                # query the TV catalog. AniList already handled absolute numbers.
-                if p.get("folder_has_episode") and not p.get("folder_episode"):
-                    missing_tv_season = True
-                    if not sidecar_allowed:
-                        publish(None)
-                        return
-                # A movie folder needs a unique TMDB title. Never fall
-                # through to TV with a bare feature label.
-                if not p.get("folder_has_episode"):
-                    source = "tmdb-movie"
-                title = p["folder_title"]
-                year = p.get("folder_year", "")
-                episode = p.get("folder_episode") or episode
-                airdate = None
-            options = p.get("recognition_options", {})
-            path = p.get("path")
-            if path and options.get("sidecar_metadata") and profile_source in ("auto", "movie-tv", "movie", "tv", "verify-tv", "verify-movie"):
-                try:
-                    with Path(path).with_suffix(".mpv-rp.json").open("rb") as sidecar:
-                        contents = sidecar.read(4097)
-                    metadata = json.loads(contents) if len(contents)<=4096 else {}
-                    if not isinstance(metadata, dict):
-                        metadata = {}
-                    kind, identifier = metadata.get("kind"), metadata.get("tmdb")
-                    if kind in ("movie", "tv") and type(identifier) is int and 0 < identifier < 2**31 and (
-                        profile_source in ("auto", "movie-tv", kind, f"verify-{kind}")
-                    ):
-                        if kind == "tv" and all(type(metadata.get(k)) is int and 0 <= metadata[k] <= 999 for k in ("season", "episode")) and metadata["episode"] > 0:
-                            episode = (str(metadata["season"]), str(metadata["episode"]))
-                        p = dict(p, tmdb=str(identifier), sidecar_selected=True)
-                        source = "tmdb-" + kind
-                        video_profile = False
-                except (OSError, ValueError):
-                    pass
-            if path and options.get("sidecar_metadata") and profile_source in ("auto", "movie-tv", "movie", "tv", "verify-tv", "verify-movie")                     and not p.get("sidecar_selected"):
-                # Library .nfo files: a TMDB ID selects the entry, other fields guide the search.
-                nfo, origin = sidecars.find(path)
-                if nfo:
-                    p = dict(p, metadata_origin=origin)
-                    kind = nfo.get("kind")
-                    if "season" in nfo:
-                        episode = (str(nfo["season"]), str(nfo["episode"]))
-                        missing_tv_season = False
-                    if nfo.get("tmdb") and profile_source in ("auto", "movie-tv", kind, f"verify-{kind}"):
-                        p = dict(p, tmdb=str(nfo["tmdb"]), sidecar_selected=True)
-                        source = "tmdb-" + kind
-                        video_profile = False
-                    elif nfo.get("title"):
-                        title, year = nfo["title"], nfo.get("year", year)
+            found = self.local_evidence(p, raw, source, profile_source, verify_movie)
+            if found is None:
+                publish(None)
+                return
+            p, source, keep_profile, title, year, episode, airdate, filename, missing_tv_season = found
+            video_profile = video_profile and keep_profile
             if missing_tv_season and not p.get("sidecar_selected"):
                 publish(None)
                 return
-            if (path and options.get("tv_rules") and profile_source in ("auto", "tv", "movie-tv", "verify-tv")
-                and (episode or airdate) and not p.get("sidecar_selected")):
-                filename_title = filename[0]
-                embedded = video_query(p.get("embedded_title", ""))[0]
-                titles = [name_forms(t) for t in (filename_title, embedded) if t]
-                folder = "folder:" + os.path.dirname(path).replace("\\", "/")
-                rules = [(rule["provider"], rule["hit"]) for rule in self.get("tv-rule", folder).values()
-                         if tv_rule_matches(rule, titles, year, p.get("tmdb", ""), rule["provider"])]
-                if len(rules) == 1:
-                    provider, selected = rules[0]
-                    try:
-                        hit = self.cached_fetch(
-                            # Refresh match starts a new cache entry, as video_details does.
-                            f"tv-rule/{provider}/{selected['id']}/{episode or airdate}/{(refresh or {}).get('id', '')}", "hit",
-                            lambda: self.video_details(provider, selected, episode, airdate, valid, refresh), valid,
-                        )
-                        if hit and hit.get("numbering"):
-                            publish(hit)
-                            return
-                    except (AccountError, OSError, ValueError, KeyError):
-                        valid()
+            if hit := self.tv_rule_hit(p, profile_source, filename[0], year, episode, airdate, refresh, valid):
+                publish(hit)
+                return
         if (
             source == "auto"
             and p["video"]
@@ -1886,201 +1811,14 @@ class Worker:
                 ).hexdigest()
             )
 
-            def fetch_hit():
-                nonlocal ambiguous
-                if (
-                    (not verify_movie or p.get("sidecar_selected"))
-                    and source.startswith("tmdb-")
-                    and p.get("tmdb", "").isdigit()
-                ):
-                    chosen = dict(
-                        id=int(p["tmdb"]),
-                        kind=source.split("-")[1],
-                        name=title,
-                        title=title,
-                    )
-                    return self.video_details(source,chosen,episode,airdate,valid,refresh)
-
-                def matching(provider):
-                    nonlocal ambiguous
-                    valid()
-                    query = title.replace(":", " ")
-                    if provider.startswith("tmdb-") and year:
-                        query += f" ({year})"
-                    def search():
-                        return candidates(provider,query,self.settings,self.throttle,artist=artist,album=album)
-                    if provider in ("tmdb-tv","tvmaze"):
-                        digest = hashlib.sha256(json.dumps([provider,query,refresh]).encode()).hexdigest()
-                        rows = self.cached_fetch(f"tv-catalog/search/{digest}","results",search,valid,catalog=True)
-                    else:
-                        rows = search()
-                    exact = [
-                        r
-                        for r in rows
-                        if same_name(r.get("match", r["name"]), title)
-                    ]
-                    if provider == "tvmaze" and not exact and episode:
-                        # TVmaze sometimes returns a longer official title. Only
-                        # accept it when the requested episode title agrees too.
-                        names = re.split(
-                            r"(?i)(?<!\w)(?:s\d{1,2}[ ._-]*e\d{1,3}|\d{1,2}x\d{2,3})(?!\d)",
-                            p.get("filename", ""),
-                            maxsplit=1,
-                        )
-                        episode_label = names[-1] if len(names) == 2 and match_name(names[-1]) else ""
-                        if episode_label:
-                            exact = [
-                                dict(r, episode_label=episode_label)
-                                for r in rows
-                                if any(form(r["name"]).startswith(form(title) + " ") for form in NAME_FORMS)
-                            ]
-                    if year and (
-                        provider in ("wikidata", "tvmaze", "tmdb-movie")
-                        or verify_movie
-                        or verify_tv
-                    ):
-                        exact = [
-                            r for r in exact if year in r.get("years", [r.get("year")])
-                        ]
-                    ambiguous = ambiguous or len({str(row.get("id")) for row in exact})>1
-                    return exact
-
-                if verify_movie:
-                    if not title or not year or episode or airdate:
-                        return None
-                    movies = matching("tmdb-movie")
-                    if len(movies) != 1:
-                        return None
-                    valid()
-                    movie = details(
-                        "tmdb-movie", movies[0], self.settings, self.throttle, None
-                    )
-                    genres = movie.get("genre", "").casefold().split(", ")
-                    if (
-                        movie.get("year") == year
-                        and same_name(movie["name"], title)
-                        and genres != [""]
-                        and "animation" not in genres
-                    ):
-                        return movie
-                    return None
-
-                def describe(provider, row):
-                    valid()
-                    show = self.video_details(provider, row, episode, airdate, valid,refresh)
-                    if episode and provider.startswith(("tmdb-tv", "tvmaze")) and not show.get("numbering"):
-                        return None
-                    if label := row.get("episode_label"):
-                        title_of = show.get("episode_title", "")
-                        if not match_name(title_of) or not any(
-                            form(label) == form(title_of) or form(label).startswith(form(title_of) + " ")
-                            for form in NAME_FORMS
-                        ):
-                            return None
-                    return show
-
-                def tv_match(provider, hits, eligible=lambda _: True):
-                    if len(hits) > 3 or (len(hits) != 1 and any(not row.get("episode_label") for row in hits)):
-                        return None
-                    matches = []
-                    for row in hits:
-                        try:
-                            show = describe(provider, row)
-                        except (AccountError, OSError, ValueError):
-                            if not row.get("episode_label"):
-                                raise
-                            continue
-                        if show and eligible(show):
-                            matches.append(show)
-                    return matches[0] if len(matches) == 1 else None
-
-                if verify_tv:
-                    if not title or not episode:
-                        return None
-                    failure = None
-                    for provider in ("tmdb-tv", "tvmaze"):
-                        def eligible(show):
-                            if p.get("anime_runtime_conflict"):
-                                return True
-                            if provider == "tmdb-tv":
-                                return bool(show.get("genre")) and "animation" not in show["genre"].casefold()
-                            return show.get("show_type") in ("Scripted", "Reality", "Talk Show")
-
-                        try:
-                            if show := tv_match(provider, matching(provider), eligible):
-                                return show
-                        except (AccountError, OSError, ValueError) as error:
-                            failure = error
-                    if failure:
-                        raise failure
-                    return None
-
-                failure = None
-
-                def preferred_tmdb(fallback):
-                    nonlocal failure
-                    preferred = "tmdb-movie" if fallback == "wikidata" else "tmdb-tv"
-                    if not mixed_title and p.get("tmdb", "").isdigit():
-                        tmdb_hits = [
-                            dict(
-                                id=int(p["tmdb"]),
-                                kind=preferred.split("-")[1],
-                                name=title,
-                            )
-                        ]
-                    else:
-                        try:
-                            tmdb_hits = matching(preferred)
-                        except (AccountError, OSError, ValueError) as error:
-                            failure = error
-                            tmdb_hits = []
-                    if len(tmdb_hits) == 1:
-                        valid()
-                        try:
-                            return describe(preferred, tmdb_hits[0])
-                        except (AccountError, OSError, ValueError) as error:
-                            failure = error
-                    return None
-
-                if (
-                    (profile_source == "auto" or video_profile)
-                    and source in ("wikidata", "tvmaze")
-                    and (not airdate or profile_source == "movie")
-                ):
-                    preferred = preferred_tmdb(source)
-                    if preferred:
-                        return preferred
-
-                provider = source
-                try:
-                    exact = matching(provider)
-                except (AccountError, OSError, ValueError) as error:
-                    if not mixed_title:
-                        raise
-                    failure = error
-                    exact = []
-                if not exact and (
-                    (profile_source == "auto" and provider == "wikidata") or mixed_title
-                ):
-                    provider = "tvmaze"
-                    if mixed_title:
-                        preferred = preferred_tmdb(provider)
-                        if preferred:
-                            return preferred
-                    exact = matching(provider)
-                if provider == "tvmaze" and episode:
-                    if show := tv_match(provider, exact):
-                        return show
-                elif len(exact) == 1:
-                    if hit := describe(provider, exact[0]):
-                        return hit
-                if failure:
-                    raise failure
-                return None
-
             try:
                 def resolve_video():
-                    result = fetch_hit()
+                    nonlocal ambiguous
+                    result, ambiguous = self.lookup_video(SimpleNamespace(
+                        p=p, title=title, year=year, episode=episode, airdate=airdate, source=source,
+                        profile_source=profile_source, refresh=refresh, artist=artist, album=album,
+                        verify_movie=verify_movie, verify_tv=verify_tv, mixed_title=mixed_title,
+                        video_profile=video_profile), valid)
                     return {"hit":result, "ambiguous":True} if ambiguous and not result else result
 
                 hit = self.cached_fetch(cache_key, "hit", resolve_video, valid)
@@ -2095,6 +1833,302 @@ class Worker:
                     self.video_attempts += 1
                 return
         publish(hit)
+
+    def local_evidence(self, p, raw, source, profile_source, verify_movie):
+        """Title, year and episode from the file name, the folder and any sidecar files.
+
+        Returns None when the file must not be looked up: a bare episode number with no season.
+        """
+        video_profile = True
+        title, year, episode, airdate = video_query(raw)
+        filename = video_query(p.get("filename", ""))
+        missing_tv_season = False
+        if (
+            filename[2]
+            or filename[3]
+            or not title
+            or (filename[1] and (verify_movie or not year or year == filename[1]))
+        ):
+            title, year, episode, airdate = filename
+        sidecar_allowed = p.get("recognition_options", {}).get("sidecar_metadata")
+        if source == "auto" and p.get("folder_title") and (
+            not title or same_name(title, filename[0])
+        ):
+            # A bare episode needs a season from the filename or folder to
+            # query the TV catalog. AniList already handled absolute numbers.
+            if p.get("folder_has_episode") and not p.get("folder_episode"):
+                missing_tv_season = True
+                if not sidecar_allowed:
+                    return None
+            # A movie folder needs a unique TMDB title. Never fall
+            # through to TV with a bare feature label.
+            if not p.get("folder_has_episode"):
+                source = "tmdb-movie"
+            title = p["folder_title"]
+            year = p.get("folder_year", "")
+            episode = p.get("folder_episode") or episode
+            airdate = None
+        options = p.get("recognition_options", {})
+        path = p.get("path")
+        if path and options.get("sidecar_metadata") and profile_source in ("auto", "movie-tv", "movie", "tv", "verify-tv", "verify-movie"):
+            try:
+                with Path(path).with_suffix(".mpv-rp.json").open("rb") as sidecar:
+                    contents = sidecar.read(4097)
+                metadata = json.loads(contents) if len(contents)<=4096 else {}
+                if not isinstance(metadata, dict):
+                    metadata = {}
+                kind, identifier = metadata.get("kind"), metadata.get("tmdb")
+                if kind in ("movie", "tv") and type(identifier) is int and 0 < identifier < 2**31 and (
+                    profile_source in ("auto", "movie-tv", kind, f"verify-{kind}")
+                ):
+                    if kind == "tv" and all(type(metadata.get(k)) is int and 0 <= metadata[k] <= 999 for k in ("season", "episode")) and metadata["episode"] > 0:
+                        episode = (str(metadata["season"]), str(metadata["episode"]))
+                    p = dict(p, tmdb=str(identifier), sidecar_selected=True)
+                    source = "tmdb-" + kind
+                    video_profile = False
+            except (OSError, ValueError):
+                pass
+        if path and options.get("sidecar_metadata") and profile_source in ("auto", "movie-tv", "movie", "tv", "verify-tv", "verify-movie")                     and not p.get("sidecar_selected"):
+            # Library .nfo files: a TMDB ID selects the entry, other fields guide the search.
+            nfo, origin = sidecars.find(path)
+            if nfo:
+                p = dict(p, metadata_origin=origin)
+                kind = nfo.get("kind")
+                if "season" in nfo:
+                    episode = (str(nfo["season"]), str(nfo["episode"]))
+                    missing_tv_season = False
+                if nfo.get("tmdb") and profile_source in ("auto", "movie-tv", kind, f"verify-{kind}"):
+                    p = dict(p, tmdb=str(nfo["tmdb"]), sidecar_selected=True)
+                    source = "tmdb-" + kind
+                    video_profile = False
+                elif nfo.get("title"):
+                    title, year = nfo["title"], nfo.get("year", year)
+        return p, source, video_profile, title, year, episode, airdate, filename, missing_tv_season
+
+    def tv_rule_hit(self, p, profile_source, filename_title, year, episode, airdate, refresh, valid):
+        """The show a saved TV folder rule picks for this file, or None."""
+        path = p.get("path")
+        options = p.get("recognition_options", {})
+        if (path and options.get("tv_rules") and profile_source in ("auto", "tv", "movie-tv", "verify-tv")
+            and (episode or airdate) and not p.get("sidecar_selected")):
+            embedded = video_query(p.get("embedded_title", ""))[0]
+            titles = [name_forms(t) for t in (filename_title, embedded) if t]
+            folder = "folder:" + os.path.dirname(path).replace("\\", "/")
+            rules = [(rule["provider"], rule["hit"]) for rule in self.get("tv-rule", folder).values()
+                     if tv_rule_matches(rule, titles, year, p.get("tmdb", ""), rule["provider"])]
+            if len(rules) == 1:
+                provider, selected = rules[0]
+                try:
+                    hit = self.cached_fetch(
+                        # Refresh match starts a new cache entry, as video_details does.
+                        f"tv-rule/{provider}/{selected['id']}/{episode or airdate}/{(refresh or {}).get('id', '')}", "hit",
+                        lambda: self.video_details(provider, selected, episode, airdate, valid, refresh), valid,
+                    )
+                    if hit and hit.get("numbering"):
+                        return hit
+                except (AccountError, OSError, ValueError, KeyError):
+                    valid()
+        return None
+
+    def lookup_video(self, q, valid):
+        """Find the movie or show for a local video. Returns the hit and whether several titles matched."""
+        p, title, year, episode, airdate = q.p, q.title, q.year, q.episode, q.airdate
+        source, profile_source, refresh, artist, album = q.source, q.profile_source, q.refresh, q.artist, q.album
+        verify_movie, verify_tv, mixed_title, video_profile = q.verify_movie, q.verify_tv, q.mixed_title, q.video_profile
+        ambiguous = False
+
+        def found():
+            if (
+                (not verify_movie or p.get("sidecar_selected"))
+                and source.startswith("tmdb-")
+                and p.get("tmdb", "").isdigit()
+            ):
+                chosen = dict(
+                    id=int(p["tmdb"]),
+                    kind=source.split("-")[1],
+                    name=title,
+                    title=title,
+                )
+                return self.video_details(source,chosen,episode,airdate,valid,refresh)
+
+            def matching(provider):
+                nonlocal ambiguous
+                valid()
+                query = title.replace(":", " ")
+                if provider.startswith("tmdb-") and year:
+                    query += f" ({year})"
+                def search():
+                    return candidates(provider,query,self.settings,self.throttle,artist=artist,album=album)
+                if provider in ("tmdb-tv","tvmaze"):
+                    digest = hashlib.sha256(json.dumps([provider,query,refresh]).encode()).hexdigest()
+                    rows = self.cached_fetch(f"tv-catalog/search/{digest}","results",search,valid,catalog=True)
+                else:
+                    rows = search()
+                exact = [
+                    r
+                    for r in rows
+                    if same_name(r.get("match", r["name"]), title)
+                ]
+                if provider == "tvmaze" and not exact and episode:
+                    # TVmaze sometimes returns a longer official title. Only
+                    # accept it when the requested episode title agrees too.
+                    names = re.split(
+                        r"(?i)(?<!\w)(?:s\d{1,2}[ ._-]*e\d{1,3}|\d{1,2}x\d{2,3})(?!\d)",
+                        p.get("filename", ""),
+                        maxsplit=1,
+                    )
+                    episode_label = names[-1] if len(names) == 2 and match_name(names[-1]) else ""
+                    if episode_label:
+                        exact = [
+                            dict(r, episode_label=episode_label)
+                            for r in rows
+                            if any(form(r["name"]).startswith(form(title) + " ") for form in NAME_FORMS)
+                        ]
+                if year and (
+                    provider in ("wikidata", "tvmaze", "tmdb-movie")
+                    or verify_movie
+                    or verify_tv
+                ):
+                    exact = [
+                        r for r in exact if year in r.get("years", [r.get("year")])
+                    ]
+                ambiguous = ambiguous or len({str(row.get("id")) for row in exact})>1
+                return exact
+
+            if verify_movie:
+                if not title or not year or episode or airdate:
+                    return None
+                movies = matching("tmdb-movie")
+                if len(movies) != 1:
+                    return None
+                valid()
+                movie = details(
+                    "tmdb-movie", movies[0], self.settings, self.throttle, None
+                )
+                genres = movie.get("genre", "").casefold().split(", ")
+                if (
+                    movie.get("year") == year
+                    and same_name(movie["name"], title)
+                    and genres != [""]
+                    and "animation" not in genres
+                ):
+                    return movie
+                return None
+
+            def describe(provider, row):
+                valid()
+                show = self.video_details(provider, row, episode, airdate, valid,refresh)
+                if episode and provider.startswith(("tmdb-tv", "tvmaze")) and not show.get("numbering"):
+                    return None
+                if label := row.get("episode_label"):
+                    title_of = show.get("episode_title", "")
+                    if not match_name(title_of) or not any(
+                        form(label) == form(title_of) or form(label).startswith(form(title_of) + " ")
+                        for form in NAME_FORMS
+                    ):
+                        return None
+                return show
+
+            def tv_match(provider, hits, eligible=lambda _: True):
+                if len(hits) > 3 or (len(hits) != 1 and any(not row.get("episode_label") for row in hits)):
+                    return None
+                matches = []
+                for row in hits:
+                    try:
+                        show = describe(provider, row)
+                    except (AccountError, OSError, ValueError):
+                        if not row.get("episode_label"):
+                            raise
+                        continue
+                    if show and eligible(show):
+                        matches.append(show)
+                return matches[0] if len(matches) == 1 else None
+
+            if verify_tv:
+                if not title or not episode:
+                    return None
+                failure = None
+                for provider in ("tmdb-tv", "tvmaze"):
+                    def eligible(show):
+                        if p.get("anime_runtime_conflict"):
+                            return True
+                        if provider == "tmdb-tv":
+                            return bool(show.get("genre")) and "animation" not in show["genre"].casefold()
+                        return show.get("show_type") in ("Scripted", "Reality", "Talk Show")
+
+                    try:
+                        if show := tv_match(provider, matching(provider), eligible):
+                            return show
+                    except (AccountError, OSError, ValueError) as error:
+                        failure = error
+                if failure:
+                    raise failure
+                return None
+
+            failure = None
+
+            def preferred_tmdb(fallback):
+                nonlocal failure
+                preferred = "tmdb-movie" if fallback == "wikidata" else "tmdb-tv"
+                if not mixed_title and p.get("tmdb", "").isdigit():
+                    tmdb_hits = [
+                        dict(
+                            id=int(p["tmdb"]),
+                            kind=preferred.split("-")[1],
+                            name=title,
+                        )
+                    ]
+                else:
+                    try:
+                        tmdb_hits = matching(preferred)
+                    except (AccountError, OSError, ValueError) as error:
+                        failure = error
+                        tmdb_hits = []
+                if len(tmdb_hits) == 1:
+                    valid()
+                    try:
+                        return describe(preferred, tmdb_hits[0])
+                    except (AccountError, OSError, ValueError) as error:
+                        failure = error
+                return None
+
+            if (
+                (profile_source == "auto" or video_profile)
+                and source in ("wikidata", "tvmaze")
+                and (not airdate or profile_source == "movie")
+            ):
+                preferred = preferred_tmdb(source)
+                if preferred:
+                    return preferred
+
+            provider = source
+            try:
+                exact = matching(provider)
+            except (AccountError, OSError, ValueError) as error:
+                if not mixed_title:
+                    raise
+                failure = error
+                exact = []
+            if not exact and (
+                (profile_source == "auto" and provider == "wikidata") or mixed_title
+            ):
+                provider = "tvmaze"
+                if mixed_title:
+                    preferred = preferred_tmdb(provider)
+                    if preferred:
+                        return preferred
+                exact = matching(provider)
+            if provider == "tvmaze" and episode:
+                if show := tv_match(provider, exact):
+                    return show
+            elif len(exact) == 1:
+                if hit := describe(provider, exact[0]):
+                    return hit
+            if failure:
+                raise failure
+            return None
+
+        return found(), ambiguous
 
     def sample(self, credit_only=False):
         epoch = self.get("generation", "data")
