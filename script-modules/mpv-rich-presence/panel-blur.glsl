@@ -34,33 +34,19 @@ vec4 hook() {
     if (rp_radius <= 0.0 || edge >= 0.0)
         return original;
 
-    vec2 step = HOOKED_pt * clamp(rp_strength, 2.0, 32.0);
-    vec4 effect;
-    if (rp_method >= 1.5) {
-        vec2 offset = step * 0.65;
-        effect = (HOOKED_tex(HOOKED_pos + offset) + HOOKED_tex(HOOKED_pos - offset)
-                + HOOKED_tex(HOOKED_pos + vec2(offset.x, -offset.y))
-                + HOOKED_tex(HOOKED_pos + vec2(-offset.x, offset.y))) * 0.25;
-    } else if (rp_method >= 0.5) {
-        effect = vec4(0.0);
-        for (int y = -2; y <= 2; ++y) {
-            for (int x = -2; x <= 2; ++x) {
-                float weight = (3.0 - abs(float(x))) * (3.0 - abs(float(y)));
-                effect += weight * HOOKED_tex(HOOKED_pos + vec2(x, y) * step * 0.5);
-            }
-        }
-        effect /= 81.0;
-    } else {
-        vec4 blur = original * 4.0;
-        blur += HOOKED_tex(HOOKED_pos + vec2(step.x, 0.0)) * 2.0;
-        blur += HOOKED_tex(HOOKED_pos - vec2(step.x, 0.0)) * 2.0;
-        blur += HOOKED_tex(HOOKED_pos + vec2(0.0, step.y)) * 2.0;
-        blur += HOOKED_tex(HOOKED_pos - vec2(0.0, step.y)) * 2.0;
-        blur += HOOKED_tex(HOOKED_pos + step);
-        blur += HOOKED_tex(HOOKED_pos - step);
-        blur += HOOKED_tex(HOOKED_pos + vec2(step.x, -step.y));
-        blur += HOOKED_tex(HOOKED_pos + vec2(-step.x, step.y));
-        effect = blur / 16.0;
+    // Samples spread over a disk along a golden-angle spiral. A fixed grid stretched to a large
+    // radius showed separate copies of the picture; the spiral leaves no repeated offsets.
+    // Classic weights the centre most, Gaussian falls off smoothly, Box weights all samples equally.
+    float radius = clamp(rp_strength, 2.0, 32.0);
+    vec4 effect = vec4(0.0);
+    float total = 0.0;
+    for (int i = 0; i < 32; ++i) {
+        float r = sqrt((float(i) + 0.5) / 32.0);
+        float angle = float(i) * 2.39996323;
+        float weight = rp_method >= 1.5 ? 1.0 : rp_method >= 0.5 ? exp(-4.5 * r * r) : 1.0 - 0.75 * r;
+        effect += weight * HOOKED_tex(HOOKED_pos + vec2(cos(angle), sin(angle)) * r * radius * HOOKED_pt);
+        total += weight;
     }
+    effect /= total;
     return mix(original, effect, smoothstep(0.0, 2.0, -edge));
 }
