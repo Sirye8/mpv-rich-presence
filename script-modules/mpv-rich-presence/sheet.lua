@@ -68,10 +68,10 @@ local function alpha(opacity)
     return string.format("%02X", math.floor(255*(1-opacity)+.5))
 end
 
-local function box(ass, x,y,r,b, color, opacity, radius, rim)
+local function box(ass, x,y,r,b, color, opacity, radius, rim, rim_color)
     ass:new_event(); ass:an(7); ass:pos(0,0)
     ass:append("{\\shad0\\bord"..(rim and 1 or 0).."\\1c&H"..color.."&\\1a&H"..alpha(opacity).."&"..
-        (rim and "\\3c&H"..default_theme.rim.."&\\3a&H"..alpha(rim).."&" or "").."}")
+        (rim and "\\3c&H"..(rim_color or default_theme.rim).."&\\3a&H"..alpha(rim).."&" or "").."}")
     ass:draw_start(); ass:round_rect_cw(x,y,r,b,radius or 8); ass:draw_stop()
 end
 
@@ -232,7 +232,7 @@ return function(model)
         local offset = layout.direction*math.floor(6*(1-motion.page)+.5)
         local rise = math.floor(4*(1-shell)+.5)
         box(ass,left+1,top+4,right+1,bottom+5,theme.rail,.34*shell,16)
-        box(ass,left,top,right,bottom,theme.black,(theme.opacity or .87)*shell,16,.34*shell)
+        box(ass,left,top,right,bottom,theme.black,(theme.opacity or .87)*shell,16,.34*shell,theme.rim)
         if layout.wide then
             box(ass,left+5,top+5,pane-5,bottom-5,theme.rail,.34*shell,12)
             label(ass,left+14,top+13,"Rich Presence",16,theme.accent,shell,nil,true)
@@ -270,7 +270,7 @@ return function(model)
             end
             local color = (item.primary or is_pressed) and theme.ink or (item.disabled and theme.muted or theme.text)
             if item.editor and editing then
-                box(ass,x+2,y+2,r-2,b-2,theme.hover,content,7,.65)
+                box(ass,x+2,y+2,r-2,b-2,theme.hover,content,7,.65,theme.rim)
                 local value=editing.selected and editing.value or editing.value:sub(1,editing.cursor).."│"..editing.value:sub(editing.cursor+1)
                 local left=x+12
                 local right=r-12
@@ -344,7 +344,7 @@ return function(model)
             local y_offset=math.floor((1-open)*(popup.above and 4 or -4)+.5)
             local opacity=shell*open
             box(ass,popup.x+1,popup.y+3+y_offset,popup.r+1,popup.b+4+y_offset,theme.black,.45*opacity,11)
-            box(ass,popup.x,popup.y+y_offset,popup.r,popup.b+y_offset,theme.hint,.99*opacity,11,.65*opacity)
+            box(ass,popup.x,popup.y+y_offset,popup.r,popup.b+y_offset,theme.hint,.99*opacity,11,.65*opacity,theme.rim)
             for _,item in ipairs(popup.rows) do
                 local emphasis=item.focused and .95 or hovered==item.key and .65 or item.selected and .34 or 0
                 if emphasis>0 then box(ass,item.x,item.y+y_offset,item.r,item.b+y_offset,theme.focus,emphasis*opacity,7) end
@@ -363,7 +363,7 @@ return function(model)
             local tip = tooltip
             local opacity = shell*motion.hint
             local y = tip.y + math.floor(4*(1-motion.hint)+.5)
-            box(ass,tip.x,y,tip.x+tip.width,y+tip.height,theme.hint,.97*opacity,12,.45*opacity)
+            box(ass,tip.x,y,tip.x+tip.width,y+tip.height,theme.hint,.97*opacity,12,.45*opacity,theme.rim)
             for _,line in ipairs(tip.lines) do
                 local line_y=line.y-tip.scroll
                 if line_y>=8 and line_y+line.size+3<=tip.height-(tip.max_scroll>0 and 25 or 4) then
@@ -1231,7 +1231,7 @@ return function(model)
         local res=math.floor(w*720/h)
         local right=res-16
         local left=math.max(8,right-460)
-        box(ass,left,644,right,704,theme.black,.92,12,.34)
+        box(ass,left,644,right,704,theme.black,.92,12,.34,theme.rim)
         label(ass,left+16,662,fit(message,18,right-left-32),18,theme.text,1)
         paint(ass,res,720)
         toast_timer=mp.add_timeout(4,function()

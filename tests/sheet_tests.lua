@@ -425,6 +425,13 @@ local function verify()
     find("Confirm","Confirm").run()
     assert(job.op=="reset-watch" and job.notice_page=="Saved data")
     assert(model.theme().opacity==.87 and model.theme().blur)
+    -- The panel edge follows the theme instead of one fixed color.
+    local glass_rim=model.theme().rim
+    initial.panel_theme={preset="custom",background="F4F1EA",accent="2A5DB0"}
+    menu.update(initial)
+    assert(model.theme().rim~=glass_rim,"The rim color ignored the theme")
+    initial.panel_theme=nil
+    menu.update(initial)
     find("Panel look","Background blur").run()
     assert(applied.values.preset=="custom" and applied.values.blur==false)
     find("Panel look","Panel theme preset").run()

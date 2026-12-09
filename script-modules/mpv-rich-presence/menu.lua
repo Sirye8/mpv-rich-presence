@@ -227,7 +227,7 @@ return function(make_sheet, send, options, help)
         cached_theme={black=bgr(background),rail=bgr(background),row=tint(background,"FFFFFF",.08),
             focus=tint(background,accent,.31),hover=tint(background,accent,.18),
             text=readable,muted=light(background) and "35302C" or "C2B8AD",
-            accent=bgr(accent),ink=light(accent) and "1B1008" or "F7F3EF",rim="ABA096",
+            accent=bgr(accent),ink=light(accent) and "1B1008" or "F7F3EF",rim=tint(background,readable,.68),
             switch=tint(background,accent,.42),hint=tint(background,"202835",.65),
             opacity=config.opacity/100,blur=config.blur,strength=config.strength,method=config.method}
         if config.contrast then
