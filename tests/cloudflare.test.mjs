@@ -183,6 +183,28 @@ test("the relay forwards only sign-in routes without following the callback", as
   assert.equal((await relay.fetch(new Request(origin + "/health"))).status, 503);
 });
 
+test("sign-in steps are rate limited per address, but health checks are not", async t => {
+  const origin = "https://mpv-anilist-login.si-based.workers.dev";
+  const keys = [];
+  let allowed = true;
+  const env = { LOGIN_LIMIT: { limit: async ({ key }) => { keys.push(key); return { success: allowed }; } } };
+  const provider = t.mock.method(globalThis, "fetch", async () => Response.json({ ok: true }));
+  const send = (path, ip = "203.0.113.7") => relay.fetch(new Request(origin + path, {
+    method: path === "/start" || path === "/redeem" ? "POST" : "GET", body: path === "/start" || path === "/redeem" ? "{}" : undefined,
+    headers: { "CF-Connecting-IP": ip, "Content-Length": "2" },
+  }), env);
+  for (const path of ["/start", "/callback?state=x", "/redeem"]) assert.equal((await send(path)).status, 200);
+  assert.deepEqual(keys, ["203.0.113.7", "203.0.113.7", "203.0.113.7"]);
+  allowed = false;
+  const limited = await send("/redeem");
+  assert.equal(limited.status, 429);
+  assert.equal(limited.headers.get("Retry-After"), "60");
+  assert.match((await limited.json()).error, /Wait a minute/);
+  assert.equal((await send("/health")).status, 200);
+  assert.equal(keys.length, 4);
+  assert.equal(provider.mock.callCount(), 4);
+});
+
 test("the exchange uses its public relay origin for authorization and health", async () => {
   const env = { ANILIST_CLIENT_ID: "55822", ANILIST_CLIENT_SECRET: "test-only",
     ANILIST_PUBLIC_ORIGIN: "https://relay.example.org" };

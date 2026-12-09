@@ -33,6 +33,13 @@ async function answer(request, env) {
     if (routes[url.pathname] !== request.method) return new Response(null, {status:404});
     if (Number(request.headers.get("Content-Length")) > 8192 || url.search.length > 8192)
       return new Response(null, {status:413});
+    // One sign-in makes one call to each step; health is polled while the service wakes, so it is not limited.
+    // The address is only a counter key and is never stored or logged.
+    if (url.pathname !== "/health" && env.LOGIN_LIMIT) {
+      const { success } = await env.LOGIN_LIMIT.limit({ key: request.headers.get("CF-Connecting-IP") || "unknown" });
+      if (!success) return Response.json({error:"Too many sign-in attempts. Wait a minute, then select Connect again."},
+        {status:429,headers:{"Cache-Control":"no-store","Retry-After":"60"}});
+    }
     try {
       const target = new URL(url.pathname + url.search, upstream);
       const headers = new Headers({"User-Agent":"mpv-rich-presence/1.0",Accept:"application/json"});

@@ -506,7 +506,7 @@ def authorize(
             service_status.record("anilist-signin", *service_status.classify(
                 exc, message if isinstance(message, str) else ""))
             if isinstance(message, str) and message.startswith(
-                ("AniList code exchange failed (HTTP ", "Sign-in failed at ")
+                ("AniList code exchange failed (HTTP ", "Sign-in failed at ", "Too many sign-in attempts")
             ):
                 raise AccountError(message[:180]) from None
             raise AccountError(

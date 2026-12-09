@@ -11,5 +11,9 @@
     "name": "TMDB_LIMIT",
     "namespace_id": "5582201",
     "simple": { "limit": 30, "period": 60 }
+  }, {
+    "name": "LOGIN_LIMIT",
+    "namespace_id": "5582202",
+    "simple": { "limit": 20, "period": 60 }
   }]
 }
