@@ -113,7 +113,8 @@ namespace mpvrp
     void profile_store::close_window(const std::string& owner)
     {
         execute(db, "DELETE FROM records WHERE (category='pin' AND json_extract(value,'$.owner')=?) OR "
-                    "(category IN ('player','response','auto','cancel','refresh','search-request','signin-request','signin-cancel') AND scope=?) OR "
+                    "(category IN ('player','response','auto','cancel','refresh','search-request','signin-request','signin-cancel',"
+                    "'listen','lastfm-track','lastfm-cancel','step-cancel','step-progress') AND scope=?) OR "
                     "(category='job' AND json_extract(value,'$.window')=?) OR "
                     "(category='account' AND json_extract(value,'$.persistent')=0 AND json_extract(value,'$.window')=?)",
                     {owner,owner,owner,owner});

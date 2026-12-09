@@ -83,11 +83,38 @@ static bool store_saves_names_that_are_not_utf8()
     return passed;
 }
 
+// Closing a window removes every row kept only for that window, and nothing of the other windows.
+static bool closing_a_window_leaves_no_rows()
+{
+    const auto directory = std::filesystem::temp_directory_path() /
+        ("mpvrp-close-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(directory);
+    bool passed = true;
+    {
+        profile_store store(directory / "close.sqlite3");
+        const char* categories[] = {"player","listen","lastfm-track","lastfm-cancel","step-cancel","step-progress"};
+        for (const auto* category : categories)
+        {
+            store.put(category,"closing",{{"x",1}});
+            store.put(category,"open",{{"x",1}});
+        }
+        store.close_window("closing");
+        for (const auto* category : categories)
+        {
+            if (!store.get(category,"closing").empty()) { std::cerr << "left behind: " << category << "\n"; passed = false; }
+            if (store.get(category,"open").empty()) { std::cerr << "removed another window's " << category << "\n"; passed = false; }
+        }
+    }
+    std::filesystem::remove_all(directory);
+    return passed;
+}
+
 int main(int argc, char** argv)
 {
     if (argc != 3) return 1;
     if (!failed_profile_reads_block_sharing()) return 1;
     if (!store_saves_names_that_are_not_utf8()) return 1;
+    if (!closing_a_window_leaves_no_rows()) return 1;
     // Customizing High contrast saves the whole theme, contrast flag included.
     if (!valid_settings("panel-theme", {{"preset","custom"},{"background","000000"},{"accent","FF8800"},
         {"opacity",100},{"blur",false},{"strength",6},{"contrast",true}})) { std::cerr << "contrast theme refused\n"; return 1; }
