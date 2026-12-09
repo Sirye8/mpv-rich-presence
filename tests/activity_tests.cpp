@@ -84,6 +84,52 @@ static bool store_saves_names_that_are_not_utf8()
     return passed;
 }
 
+// A database from an older version switches to WAL on open and keeps its rows, while a connection
+// like an older window's stays open and can still read and write.
+static bool older_databases_switch_to_wal()
+{
+    const auto directory = std::filesystem::temp_directory_path() /
+        ("mpvrp-wal-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(directory);
+    const auto path = directory / "data.sqlite3";
+    const auto utf8 = path.u8string();
+    sqlite3* old = nullptr;
+    bool passed = sqlite3_open(reinterpret_cast<const char*>(utf8.c_str()), &old) == SQLITE_OK
+        && sqlite3_exec(old, "CREATE TABLE records(category TEXT, scope TEXT, value TEXT NOT NULL, PRIMARY KEY(category,scope));"
+            "INSERT INTO records VALUES('watch','1/2','{\"seconds\":5}'); PRAGMA user_version=1;", nullptr, nullptr, nullptr) == SQLITE_OK;
+    const auto mode = [](sqlite3* db) {
+        sqlite3_stmt* stmt = nullptr;
+        std::string value;
+        if (sqlite3_prepare_v2(db, "PRAGMA journal_mode", -1, &stmt, nullptr) == SQLITE_OK && sqlite3_step(stmt) == SQLITE_ROW)
+            value = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
+        sqlite3_finalize(stmt);
+        return value;
+    };
+    try
+    {
+        profile_store store(path);
+        sqlite3* fresh = nullptr;
+        sqlite3_open(reinterpret_cast<const char*>(utf8.c_str()), &fresh);
+        const auto saved = mode(fresh);
+        sqlite3_close(fresh);
+        if (saved != "wal") { std::cerr << "the store stayed in journal mode " << saved << std::endl; passed = false; }
+        if (store.get("watch","1/2").value("seconds",0) != 5) { std::cerr << "a row was lost switching to WAL" << std::endl; passed = false; }
+        if (sqlite3_exec(old, "INSERT INTO records VALUES('watch','3/4','{\"seconds\":7}')", nullptr, nullptr, nullptr) != SQLITE_OK
+            || store.get("watch","3/4").value("seconds",0) != 7)
+        { std::cerr << "the older connection could not write in WAL mode" << std::endl; passed = false; }
+        store.put("watch","5/6",{{"seconds",9}});
+        sqlite3_stmt* stmt = nullptr;
+        if (sqlite3_prepare_v2(old, "SELECT count(*) FROM records WHERE category='watch'", -1, &stmt, nullptr) != SQLITE_OK
+            || sqlite3_step(stmt) != SQLITE_ROW || sqlite3_column_int(stmt, 0) != 3)
+        { std::cerr << "the older connection did not see the new write" << std::endl; passed = false; }
+        sqlite3_finalize(stmt);
+    }
+    catch (const std::exception& e) { std::cerr << "wal: " << e.what() << std::endl; passed = false; }
+    sqlite3_close(old);
+    std::filesystem::remove_all(directory);
+    return passed;
+}
+
 // Closing a window removes every row kept only for that window, and nothing of the other windows.
 static bool closing_a_window_leaves_no_rows()
 {
@@ -187,6 +233,7 @@ int main(int argc, char** argv)
 {
     if (argc != 3) return 1;
     if (!names_outside_the_bmp_are_parsed()) return 1;
+    if (!older_databases_switch_to_wal()) return 1;
     if (!failed_profile_reads_block_sharing()) return 1;
     if (!store_saves_names_that_are_not_utf8()) return 1;
     if (!closing_a_window_leaves_no_rows()) return 1;

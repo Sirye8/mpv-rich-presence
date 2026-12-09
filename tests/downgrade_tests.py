@@ -1,0 +1,113 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Move one mpv config between this build and an older release, and back.
+
+Usage: python downgrade_tests.py <new package dir> <old package dir> <mpv>
+
+The older release creates the database, then the new build switches it to WAL. The older release must
+still load it, read every row and save changes, also while a new window has
+it open. Then the new build must load what the older one saved.
+"""
+
+import contextlib
+import json
+import os
+from pathlib import Path
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+
+new, old, mpv = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), sys.argv[3]
+actions = Path(__file__).with_name("menu_actions.lua").resolve()
+# Recent activity keeps these rows out of the watch-retention cleanup in every version.
+NOW = int(time.time())
+SENTINELS = {("watch", "7/8/1/0"): {"seconds": 41, "activity": NOW},
+             ("history", "7/8/1/0"): {"episodes": [1, 2], "activity": NOW}}
+
+
+def install(config, package):
+    # Swap the program files and keep the saved data, as an upgrade or downgrade does.
+    data = config / "scripts/mpv-rich-presence"
+    kept = {p.name: p.read_bytes() for p in data.glob("data.sqlite3*")} if data.is_dir() else {}
+    shutil.rmtree(config / "scripts", ignore_errors=True)
+    shutil.copytree(package / "scripts", config / "scripts")
+    shutil.copytree(package / "script-opts", config / "script-opts", dirs_exist_ok=True)
+    for name, content in kept.items():
+        (data / name).write_bytes(content)
+
+
+def run(config, mode, label, wait=None):
+    log = config.parent / f"{label}.log"
+    command = [mpv, "--config-dir=" + str(config), "--idle=yes", "--no-terminal", "--vo=null", "--ao=null",
+               "--log-file=" + str(log)]
+    if mode:
+        command.append("--script=" + str(actions))
+    process = subprocess.Popen(command, env=dict(os.environ, MPVRP_MENU_TEST=mode or ""))
+    if wait:
+        wait()
+        process.terminate()
+    process.wait(timeout=20)
+    text = log.read_text(encoding="utf-8", errors="replace")
+    assert "Configuration complete received from bridge" in text, f"{label}: the plugin did not start\n{text[-4000:]}"
+    assert "stack traceback" not in text, f"{label}: a script failed\n{text[-4000:]}"
+    for problem in ("database is locked", "Unsupported saved data version", "malformed", "Could not open saved data"):
+        assert problem not in text, f"{label}: {problem}\n{text[-4000:]}"
+
+
+def check(database, label, journal="wal"):
+    with contextlib.closing(sqlite3.connect(database)) as db:
+        assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok", f"{label}: integrity check failed"
+        assert db.execute("PRAGMA journal_mode").fetchone()[0] == journal, f"{label}: journal mode changed"
+        for (category, scope), value in SENTINELS.items():
+            row = db.execute("SELECT value FROM records WHERE category=? AND scope=?", (category, scope)).fetchone()
+            assert row and json.loads(row[0]) == value, f"{label}: {category} row lost"
+        rows = dict(db.execute("SELECT category, value FROM records WHERE scope='global' AND category IN ('appearance','panel')"))
+    return {key: json.loads(value) for key, value in rows.items()}
+
+
+with tempfile.TemporaryDirectory() as directory:
+    config = Path(directory) / "mpv"
+    database = config / "scripts/mpv-rich-presence/data.sqlite3"
+
+    # The older release creates the database, as on a real upgrade.
+    install(config, old)
+    run(config, "cancel", "old-first")
+    with contextlib.closing(sqlite3.connect(database)) as db, db:
+        for (category, scope), value in SENTINELS.items():
+            db.execute("INSERT INTO records VALUES(?,?,?)", (category, scope, json.dumps(value)))
+    check(database, "old first", journal="delete")
+
+    install(config, new)
+    run(config, "apply", "new-first")
+    assert check(database, "new")["appearance"]["preset"] == "clean"
+
+    install(config, old)
+    run(config, "position", "old")
+    assert check(database, "old")["panel"]["position"] == "bottom-right", "The older release did not save"
+
+    # A new window keeps the database open while the older release's Python writes to it.
+    install(config, new)
+    runtime = old / "scripts/mpv-rich-presence/runtime/python.exe"
+    writer = (
+        "import sqlite3,sys,json\n"
+        "db=sqlite3.connect(sys.argv[1],isolation_level=None,timeout=4)\n"
+        "for i in range(200):\n"
+        "    db.execute(\"INSERT INTO records VALUES('watch',?,?) ON CONFLICT(category,scope) DO UPDATE SET value=excluded.value\","
+        "('mixed/%d'%(i%10),json.dumps({'seconds':i})))\n"
+        "    db.execute('SELECT count(*) FROM records').fetchone()\n"
+    )
+
+    def write_from_old():
+        time.sleep(2)
+        subprocess.run([str(runtime) if runtime.is_file() else sys.executable, "-I", "-c", writer, str(database)],
+                       check=True, timeout=60)
+
+    run(config, None, "mixed", wait=write_from_old)
+    check(database, "mixed")
+
+    run(config, "apply", "new-again")
+    saved = check(database, "new again")
+    assert saved["panel"]["position"] == "bottom-right", "The new build lost the older release's change"
+    print("Upgrade, downgrade, mixed windows and upgrade again kept every row in WAL mode.")

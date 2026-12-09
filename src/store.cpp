@@ -51,6 +51,10 @@ namespace mpvrp
                                       SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nullptr);
             check(db, opened);
             sqlite3_busy_timeout(db, 1500);
+            // WAL lets one window read while another writes, which removes most "database busy" waits.
+            // The mode is saved in the file, and older versions open it as is. Switching needs a
+            // moment with no reader; if another window is busy, keep the current mode until next start.
+            sqlite3_exec(db, "PRAGMA journal_mode=WAL", nullptr, nullptr, nullptr);
             auto existing_version = prepare(db, "PRAGMA main.user_version");
             const bool uninitialized = sqlite3_step(existing_version.get()) == SQLITE_ROW
                 && sqlite3_column_int(existing_version.get(), 0) == 0;
