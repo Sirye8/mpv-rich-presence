@@ -1,0 +1,89 @@
+name: Build and test the package
+description: Builds the plugin for one platform, packages it with its .sha256 file, and tests the installed package in mpv.
+inputs:
+  triplet:
+    description: vcpkg target triplet
+    required: true
+  output:
+    description: Path of the package ZIP to write
+    required: true
+  sdk-sha256:
+    description: Expected SHA-256 of the Discord Social SDK archive
+    required: true
+  sdk-token:
+    description: Token that can read Sirye8/discord-social-sdk-ci
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v7
+      with:
+        python-version: '3.13'
+    - name: Find the vcpkg commit
+      id: vcpkg
+      shell: bash
+      run: echo "commit=$(git rev-parse HEAD:thirdparty/vcpkg)" >> "$GITHUB_OUTPUT"
+    - name: Restore built vcpkg packages
+      uses: actions/cache@v6
+      with:
+        path: vcpkg-cache
+        key: vcpkg-${{ inputs.triplet }}-${{ steps.vcpkg.outputs.commit }}-${{ hashFiles('vcpkg.json') }}
+        restore-keys: vcpkg-${{ inputs.triplet }}-${{ steps.vcpkg.outputs.commit }}-
+    - name: Download the Discord Social SDK
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.sdk-token }}
+      run: |
+        if [ -z "$GH_TOKEN" ]; then
+          echo "::error::Set the DISCORD_SDK_TOKEN secret to a token that can read Sirye8/discord-social-sdk-ci."
+          exit 1
+        fi
+        mkdir -p vcpkg-cache
+        gh release download sdk -R Sirye8/discord-social-sdk-ci -p discord_social_sdk-ci.zip -O sdk.zip
+    - name: Install the Discord Social SDK
+      shell: python {0}
+      env:
+        SDK_ARCHIVE_SHA256: ${{ inputs.sdk-sha256 }}
+      run: |
+        import hashlib, os, zipfile
+        data = open("sdk.zip", "rb").read()
+        if hashlib.sha256(data).hexdigest() != os.environ["SDK_ARCHIVE_SHA256"]:
+            raise SystemExit("Unexpected Discord SDK checksum")
+        with zipfile.ZipFile("sdk.zip") as archive:
+            archive.extractall("thirdparty/discord_social_sdk")
+        os.remove("sdk.zip")
+    - name: Bootstrap vcpkg on Windows
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: .\thirdparty\vcpkg\bootstrap-vcpkg.bat
+    - name: Bootstrap vcpkg on Linux
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y g++-14 mpv
+        thirdparty/vcpkg/bootstrap-vcpkg.sh
+        echo "CXX=g++-14" >> "$GITHUB_ENV"
+    - name: Configure and package
+      shell: bash
+      env:
+        VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/vcpkg-cache
+        TRIPLET: ${{ inputs.triplet }}
+        OUTPUT: ${{ inputs.output }}
+      run: |
+        cmake --preset default -DCMAKE_BUILD_TYPE=Release -DVCPKG_TARGET_TRIPLET="$TRIPLET"
+        python tools/package.py "$OUTPUT"
+        python -m zipfile -e "$OUTPUT" build/test-package
+    - name: Check the Discord calls against the recorded ones
+      shell: bash
+      run: ctest --test-dir build -C Release -R original-sdk-calls --output-on-failure
+    - name: Test installed plugin on Linux
+      if: runner.os == 'Linux'
+      shell: bash
+      run: python -B tests/package_tests.py build/test-package /usr/bin/mpv
+    - name: Test installed plugin on Windows
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        choco install mpv -y --no-progress
+        python -B tests/package_tests.py build/test-package (Get-Command mpv.exe -ErrorAction Stop).Source

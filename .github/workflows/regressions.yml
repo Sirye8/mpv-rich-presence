@@ -55,67 +55,13 @@ jobs:
           - os: ubuntu-24.04
             triplet: x64-linux
     runs-on: ${{ matrix.os }}
-    env:
-      SDK_ARCHIVE_SHA256: ${{ vars.DISCORD_SDK_ARCHIVE_SHA256 }}
-      VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/vcpkg-cache
     steps:
       - uses: actions/checkout@v7
         with:
           submodules: recursive
-      - uses: actions/setup-python@v7
+      - uses: ./.github/actions/package
         with:
-          python-version: '3.13'
-      - name: Find the vcpkg commit
-        id: vcpkg
-        shell: bash
-        run: echo "commit=$(git rev-parse HEAD:thirdparty/vcpkg)" >> "$GITHUB_OUTPUT"
-      - name: Restore built vcpkg packages
-        uses: actions/cache@v6
-        with:
-          path: vcpkg-cache
-          key: vcpkg-${{ matrix.triplet }}-${{ steps.vcpkg.outputs.commit }}-${{ hashFiles('vcpkg.json') }}
-          restore-keys: vcpkg-${{ matrix.triplet }}-${{ steps.vcpkg.outputs.commit }}-
-      - name: Download the Discord Social SDK
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.DISCORD_SDK_TOKEN }}
-        run: |
-          if [ -z "$GH_TOKEN" ]; then
-            echo "::error::Set the DISCORD_SDK_TOKEN secret to a token that can read Sirye8/discord-social-sdk-ci."
-            exit 1
-          fi
-          mkdir -p vcpkg-cache
-          gh release download sdk -R Sirye8/discord-social-sdk-ci -p discord_social_sdk-ci.zip -O sdk.zip
-      - name: Install the Discord Social SDK
-        shell: python {0}
-        run: |
-          import hashlib, os, zipfile
-          data = open("sdk.zip", "rb").read()
-          if hashlib.sha256(data).hexdigest() != os.environ["SDK_ARCHIVE_SHA256"]:
-              raise SystemExit("Unexpected Discord SDK checksum")
-          with zipfile.ZipFile("sdk.zip") as archive:
-              archive.extractall("thirdparty/discord_social_sdk")
-          os.remove("sdk.zip")
-      - name: Bootstrap vcpkg on Windows
-        if: runner.os == 'Windows'
-        run: .\thirdparty\vcpkg\bootstrap-vcpkg.bat
-      - name: Bootstrap vcpkg on Linux
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y g++-14 mpv
-          thirdparty/vcpkg/bootstrap-vcpkg.sh
-          echo "CXX=g++-14" >> "$GITHUB_ENV"
-      - name: Configure and package
-        run: |
-          cmake --preset default -DCMAKE_BUILD_TYPE=Release -DVCPKG_TARGET_TRIPLET=${{ matrix.triplet }}
-          python tools/package.py build/test-package.zip
-          python -m zipfile -e build/test-package.zip build/test-package
-      - name: Test installed plugin on Linux
-        if: runner.os == 'Linux'
-        run: python -B tests/package_tests.py build/test-package /usr/bin/mpv
-      - name: Test installed plugin on Windows
-        if: runner.os == 'Windows'
-        run: |
-          choco install mpv -y --no-progress
-          python -B tests/package_tests.py build/test-package (Get-Command mpv.exe -ErrorAction Stop).Source
+          triplet: ${{ matrix.triplet }}
+          output: build/test-package.zip
+          sdk-sha256: ${{ vars.DISCORD_SDK_ARCHIVE_SHA256 }}
+          sdk-token: ${{ secrets.DISCORD_SDK_TOKEN }}

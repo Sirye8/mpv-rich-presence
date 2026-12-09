@@ -1,0 +1,69 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            triplet: x64-windows-static-md
+            asset: mpv-rich-presence-windows-x64.zip
+          - os: ubuntu-24.04
+            triplet: x64-linux
+            asset: mpv-rich-presence-linux-x64.zip
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - uses: ./.github/actions/package
+        with:
+          triplet: ${{ matrix.triplet }}
+          output: dist/${{ matrix.asset }}
+          sdk-sha256: ${{ vars.DISCORD_SDK_ARCHIVE_SHA256 }}
+          sdk-token: ${{ secrets.DISCORD_SDK_TOKEN }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.asset }}
+          path: |
+            dist/${{ matrix.asset }}
+            dist/${{ matrix.asset }}.sha256
+          if-no-files-found: error
+
+  publish:
+    needs: package
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Check the checksums
+        working-directory: dist
+        run: sha256sum -c *.sha256
+      - name: Create the release or add the files to it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          notes="docs/release-notes/$TAG.md"
+          if [ ! -f "$notes" ]; then
+            echo "::error::Add $notes before tagging. It becomes the release body."
+            exit 1
+          fi
+          if gh release view "$TAG" -R Sirye8/mpv-rich-presence > /dev/null 2>&1; then
+            gh release upload "$TAG" -R Sirye8/mpv-rich-presence --clobber dist/*
+          else
+            gh release create "$TAG" -R Sirye8/mpv-rich-presence --verify-tag --title "$TAG" \
+              --notes-file "$notes" dist/*
+          fi
