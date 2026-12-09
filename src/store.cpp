@@ -269,11 +269,17 @@ namespace mpvrp
         return json::object();
     }
 
+    // Linux file names need not be UTF-8. Replace bad bytes instead of throwing, so saving never stops the plugin.
+    static std::string text(const json& value)
+    {
+        return value.dump(-1, ' ', false, json::error_handler_t::replace);
+    }
+
     void profile_store::put(const std::string& category, const std::string& scope, const json& value)
     {
         execute(db, "INSERT INTO records VALUES(?,?,?) ON CONFLICT(category,scope) "
                     "DO UPDATE SET value=excluded.value WHERE records.value<>excluded.value",
-                {category,scope,value.dump()});
+                {category,scope,text(value)});
     }
 
     void profile_store::put_catalog(const std::string& key, const json& value, int64_t expires, const json& epoch)
@@ -281,7 +287,7 @@ namespace mpvrp
         execute(db, "INSERT INTO records SELECT 'cache',?,? WHERE "
                     "json(COALESCE((SELECT value FROM records WHERE category='generation' AND scope='cache'),'{}'))=json(?) "
                     "ON CONFLICT(category,scope) DO UPDATE SET value=excluded.value",
-                {key,json{{"catalog",value},{"expires",expires},{"fetched",std::time(nullptr)}}.dump(),epoch.dump()});
+                {key,text(json{{"catalog",value},{"expires",expires},{"fetched",std::time(nullptr)}}),text(epoch)});
         if (key.starts_with("anilist-page/"))
             execute(db, "DELETE FROM records WHERE category='cache' AND scope IN ("
                         "SELECT scope FROM records WHERE category='cache' AND scope GLOB 'anilist-*/*' "
@@ -314,7 +320,7 @@ namespace mpvrp
         }
         const auto sql = "INSERT INTO records VALUES(?,?,?) ON CONFLICT(category,scope) DO UPDATE "
                         "SET value=json_patch(" + base + ",excluded.value)";
-        execute(db, sql.c_str(), {category,scope,patch.dump()});
+        execute(db, sql.c_str(), {category,scope,text(patch)});
     }
 
     void profile_store::clear(const std::string& category, const std::string& scope)

@@ -59,10 +59,34 @@ static bool failed_profile_reads_block_sharing()
     return passed;
 }
 
+// Linux file names need not be UTF-8. Saving one must not stop the plugin.
+static bool store_saves_names_that_are_not_utf8()
+{
+    const auto directory = std::filesystem::temp_directory_path() /
+        ("mpvrp-utf8-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(directory);
+    bool passed = false;
+    {
+        profile_store store(directory / "names.sqlite3");
+        const std::string name = "/media/caf\xe9.mkv";
+        try
+        {
+            store.put("exclude","file:"+name,{{"blocked",true},{"title",name}});
+            store.save("privacy","file:"+name,{{"note",name}});
+            store.put_catalog("anilist-id/1",{{"title",name}},1,json::object());
+            passed = store.blocked(name) && !store.get("privacy","file:"+name).empty();
+        }
+        catch (const std::exception& e) { std::cerr << "utf8: " << e.what() << "\n"; }
+    }
+    std::filesystem::remove_all(directory);
+    return passed;
+}
+
 int main(int argc, char** argv)
 {
     if (argc != 3) return 1;
     if (!failed_profile_reads_block_sharing()) return 1;
+    if (!store_saves_names_that_are_not_utf8()) return 1;
     auto expected = json::parse(std::ifstream(argv[2]));
     boost::dll::shared_library sdk{std::string(argv[1])};
     auto& take_calls = sdk.get<const char*()>("take_calls");
