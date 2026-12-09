@@ -34,6 +34,7 @@ from account import (
     save_progress,
 )
 from backend import Worker, failure_message, step_targets
+import mal
 from providers import candidate_by_id, details, fingerprint_match, music_art, music_art_sources, musicbrainz_match, video_query, match_name, same_name, split_match_name, public_query
 from settings_transfer import export_settings, import_settings
 
@@ -2478,6 +2479,120 @@ class FailureMessageTests(unittest.TestCase):
             finally:
                 release.set()
                 thread.join(5)
+
+
+class MyAnimeListTests(unittest.TestCase):
+    def test_plan_follows_anilist_without_lowering_progress(self):
+        day = datetime.date(2026, 12, 9)
+        self.assertEqual(mal.plan("CURRENT", 4, {}), {"num_watched_episodes": 4, "status": "watching"})
+        self.assertIsNone(mal.plan("CURRENT", 4, {"num_episodes_watched": 4, "status": "watching"}))
+        # MyAnimeList is ahead: leave it.
+        self.assertIsNone(mal.plan("CURRENT", 3, {"num_episodes_watched": 6, "status": "watching"}))
+        self.assertEqual(mal.plan("COMPLETED", 12, {"num_episodes_watched": 11, "status": "watching"}),
+                         {"num_watched_episodes": 12, "status": "completed"})
+        # A rewatch restarts the count, and completing it again ends the rewatch.
+        self.assertEqual(mal.plan("REPEATING", 1, {"num_episodes_watched": 12, "status": "completed"}),
+                         {"is_rewatching": "true", "num_watched_episodes": 1})
+        self.assertEqual(mal.plan("COMPLETED", 12, {"num_episodes_watched": 11, "status": "completed", "is_rewatching": True}),
+                         {"num_watched_episodes": 12, "status": "completed", "is_rewatching": "false"})
+        self.assertEqual(mal.plan("PAUSED", 5, {"num_episodes_watched": 5, "status": "watching"}), {"status": "on_hold"})
+        self.assertEqual(mal.plan("CURRENT", 1, {}, day, dates=True),
+                         {"num_watched_episodes": 1, "status": "watching", "start_date": "2026-12-09"})
+        self.assertNotIn("start_date", mal.plan("COMPLETED", 12, {"start_date": "2020-01-01"}, day, dates=True))
+
+    def test_sign_in_uses_pkce_on_the_loopback_port(self):
+        sent = []
+
+        def opener(request, timeout):
+            sent.append(urllib.parse.parse_qs(request.data.decode()))
+            return io.BytesIO(json.dumps({"access_token": "a", "refresh_token": "r", "expires_in": 100}).encode())
+
+        def browser(url):
+            query = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+            self.assertEqual(query["code_challenge_method"], ["plain"])
+            self.assertEqual(query["redirect_uri"], [mal.REDIRECT])
+            self.verifier = query["code_challenge"][0]
+            callback = f"http://127.0.0.1:{mal.PORT}/callback?code=xyz&state={query['state'][0]}"
+            threading.Thread(target=lambda: urllib.request.urlopen(callback, timeout=5).read(), daemon=True).start()
+            return True
+
+        saved = mal.sign_in(lambda: None, browser, opener, timeout=10)
+        self.assertEqual((saved["access"], saved["refresh"]), ("a", "r"))
+        self.assertEqual(sent[0]["code"], ["xyz"])
+        self.assertEqual(sent[0]["code_verifier"], [self.verifier])
+        self.assertTrue(43 <= len(self.verifier) <= 128)
+
+    def test_a_wrong_state_never_completes_sign_in(self):
+        def browser(url):
+            callback = f"http://127.0.0.1:{mal.PORT}/callback?code=xyz&state=forged"
+            def visit():
+                try:
+                    urllib.request.urlopen(callback, timeout=5)
+                except urllib.error.HTTPError:
+                    pass
+            threading.Thread(target=visit, daemon=True).start()
+            return True
+
+        with self.assertRaises(mal.MalError):
+            mal.sign_in(lambda: None, browser, timeout=1.5)
+
+
+class MyAnimeListSyncTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.worker = Worker(Path(directory.name) / "db", "window", {})
+        self.addCleanup(self.worker.db.close)
+        self.worker.db.execute("CREATE TABLE records(category TEXT,scope TEXT,value TEXT,PRIMARY KEY(category,scope))")
+        self.worker.put("mal-account", "current", {"generation": "g1", "name": "Viewer", "persistent": False})
+        self.worker.put("player", "window", {"media": 195604, "mal": 52991})
+        self.worker.vault.write("mal-g1", json.dumps({"access": "a", "refresh": "r", "expires": time.time() + 9e5}), False)
+        self.remote = {}
+        self.sent = []
+        self.offline = False
+        for name, fake in (("read_status", self.read), ("update", self.update)):
+            mock = patch("backend.mal." + name, side_effect=fake)
+            mock.start()
+            self.addCleanup(mock.stop)
+
+    def read(self, token, mal_id):
+        if self.offline:
+            raise mal.MalError("MyAnimeList is offline or timed out.", retry=True)
+        return dict(self.remote)
+
+    def update(self, token, mal_id, fields):
+        self.sent.append((mal_id, fields))
+        return {}
+
+    def test_a_confirmed_anilist_update_is_copied(self):
+        note = self.worker.mal_follow({"media": 195604, "status": "CURRENT", "progress": 4}, False)
+        self.assertEqual(note, "")
+        self.assertEqual(self.sent, [(52991, {"num_watched_episodes": 4, "status": "watching"})])
+        self.assertFalse(self.worker.get("mal-queue", "52991"))
+
+    def test_offline_updates_wait_and_go_out_later(self):
+        self.offline = True
+        note = self.worker.mal_follow({"media": 195604, "status": "CURRENT", "progress": 4}, False)
+        self.assertIn("waits to be sent", note)
+        self.worker.mal_follow({"media": 195604, "status": "CURRENT", "progress": 5}, False)
+        self.assertEqual(self.worker.get("mal-queue", "52991")["progress"], 5)
+        self.offline = False
+        self.worker.mal_next = 0
+        self.worker.mal_tick()
+        self.assertEqual(self.sent, [(52991, {"num_watched_episodes": 5, "status": "watching"})])
+        self.assertFalse(self.worker.get("mal-queue", "52991"))
+
+    def test_an_expired_sign_in_keeps_the_update(self):
+        with patch("backend.mal.read_status", side_effect=mal.MalExpired("expired")):
+            note = self.worker.mal_follow({"media": 195604, "status": "CURRENT", "progress": 4}, False)
+        self.assertIn("waits to be sent", note)
+        self.assertTrue(self.worker.get("mal-account", "current")["expired"])
+        self.assertTrue(self.worker.get("mal-queue", "52991"))
+
+    def test_nothing_happens_without_a_myanimelist_account(self):
+        self.worker.delete("mal-account", "current")
+        self.assertEqual(self.worker.mal_follow({"media": 195604, "status": "CURRENT", "progress": 4}, False), "")
+        self.assertEqual(self.sent, [])
 
 
 if __name__ == "__main__":

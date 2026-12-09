@@ -57,6 +57,7 @@ from providers import (
 from settings_transfer import export_settings, import_settings, summary as import_summary
 import account
 import lastfm
+import mal
 import service_status
 import sidecars
 
@@ -783,9 +784,9 @@ class Worker:
         Returns the entry as AniList now has it and a note for the reply. Progress is already saved, so a
         failure here only adds a note."""
         options = self.update_options()
+        note = self.mal_follow(result, options["dates"])
         if not (options["dates"] or options["score_prompt"]) or not result.get("id"):
-            return result, ""
-        note = ""
+            return result, note
         try:
             extras = read_extras(token, result["id"])
             changes = plan_dates(result, extras, datetime.date.today()) if options["dates"] else {}
@@ -999,6 +1000,27 @@ class Worker:
             self.reply(message=message)
         elif op == "lastfm-connect":
             self.lastfm_connect(job)
+        elif op == "mal-connect":
+            self.mal_connect(job)
+        elif op == "mal-disconnect":
+            with serialized(self.directory):
+                current = self.get("mal-account", "current")
+                if current.get("generation"):
+                    self.vault.forget("mal-" + current["generation"], current.get("persistent"))
+                with self.transaction():
+                    self.delete("mal-account", "current")
+                    if job.get("forget_queue"):
+                        self.db.execute("DELETE FROM records WHERE category='mal-queue'")
+            self.reply(message="Disconnected MyAnimeList.")
+        elif op == "mal-send":
+            current = self.get("mal-account", "current")
+            if not current.get("generation"):
+                raise AccountError("Connect MyAnimeList first.")
+            try:
+                self.mal_flush(current)
+            except mal.MalError as exc:
+                raise AccountError(f"Waiting MyAnimeList updates stay saved. {exc}") from None
+            self.reply(message="Sent waiting MyAnimeList updates.")
         elif op == "lastfm-disconnect":
             with serialized(self.directory):
                 current = self.get("lastfm-account", "current")
@@ -2648,6 +2670,128 @@ class Worker:
             self.delete("lastfm-queue", scope)
             self.put("lastfm-queue", generation + scope[scope.find("/"):], dict(entry, account=generation, user=name))
 
+    def mal_token(self, current):
+        """A current MyAnimeList access token, refreshed and saved again when it is about to expire."""
+        saved = self.vault.read("mal-" + current.get("generation", ""))
+        if current.get("expired") or not saved:
+            raise mal.MalExpired("Connect MyAnimeList again in this window.")
+        saved = json.loads(saved)
+        fresh = mal.refresh(saved)
+        if fresh:
+            self.vault.write("mal-" + current["generation"], json.dumps(fresh), remember=bool(current.get("persistent")))
+            saved = fresh
+        return saved["access"]
+
+    def mal_id(self, media):
+        """The MyAnimeList id of an AniList anime, from playback, the cache, or AniList itself."""
+        player = self.get("player", self.window)
+        found = player.get("mal") if player.get("media") == media else None
+        if not found:
+            found = self.get("mal-id", str(media)).get("id")
+        if not found:
+            data = graphql("query($id:Int){Media(id:$id){idMal}}", {"id": media}, None)
+            found = (data.get("Media") or {}).get("idMal")
+        if type(found) is not int or found <= 0:
+            return None
+        with self.transaction():
+            self.put("mal-id", str(media), {"id": found, "activity": time.time()})
+        return found
+
+    def mal_follow(self, entry, dates):
+        """Queue the AniList entry's progress and status for MyAnimeList, then try to send it."""
+        current = self.get("mal-account", "current")
+        if not current.get("generation") or not entry.get("media"):
+            return ""
+        try:
+            found = self.mal_id(entry["media"])
+            if not found:
+                return " MyAnimeList has no entry for this anime."
+            with self.transaction():
+                # The latest AniList state replaces any older one still waiting for the same anime.
+                self.put("mal-queue", str(found), dict(
+                    mal=found, media=entry["media"], status=entry["status"], progress=entry["progress"],
+                    dates=dates, time=time.time(), account=current["generation"]))
+            self.mal_flush(current)
+            return ""
+        except (mal.MalError, AccountError) as exc:
+            return f" MyAnimeList update waits to be sent. {exc}"
+
+    def mal_flush(self, current):
+        rows = self.db.execute("SELECT scope,value FROM records WHERE category='mal-queue' ORDER BY scope").fetchall()
+        waiting = [(scope, json.loads(value)) for scope, value in rows]
+        waiting = [(scope, item) for scope, item in waiting if item.get("account") == current["generation"]]
+        if not waiting:
+            return
+        try:
+            token = self.mal_token(current)
+            for scope, item in waiting:
+                remote = mal.read_status(token, item["mal"])
+                fields = mal.plan(item["status"], item["progress"], remote,
+                                  datetime.date.fromtimestamp(item["time"]), item.get("dates"))
+                if fields:
+                    mal.update(token, item["mal"], fields)
+                with self.transaction():
+                    if self.get("mal-queue", scope) == item:
+                        self.delete("mal-queue", scope)
+            self.mal_retry = 0
+        except mal.MalExpired:
+            with self.transaction():
+                latest = self.get("mal-account", "current")
+                if latest.get("generation") == current["generation"]:
+                    self.put("mal-account", "current", dict(latest, expired=True))
+            raise
+        except mal.MalError:
+            self.mal_retry = min(getattr(self, "mal_retry", 0) + 1, 6)
+            self.mal_next = time.monotonic() + 60 * 2 ** self.mal_retry
+            raise
+
+    def mal_tick(self):
+        """Retry waiting MyAnimeList updates now and then, backing off while it stays unreachable."""
+        if time.monotonic() < getattr(self, "mal_next", 0):
+            return
+        self.mal_next = time.monotonic() + 60
+        current = self.get("mal-account", "current")
+        if not current.get("generation") or current.get("expired"):
+            return
+        try:
+            self.mal_flush(current)
+        except mal.MalError:
+            pass
+
+    def mal_connect(self, job):
+        started = time.time()
+
+        def valid():
+            if self.get("mal-cancel", self.window).get("time", 0) >= started:
+                raise AccountError("MyAnimeList sign-in cancelled.")
+
+        import webbrowser
+        self.reply(mal_signin=True, message="Approve mpv-rich-presence on MyAnimeList in your browser.")
+        try:
+            try:
+                saved = mal.sign_in(valid, webbrowser.open)
+                details = mal.profile(saved["access"])
+            except mal.MalError as exc:
+                raise AccountError(str(exc)) from None
+            with serialized(self.directory):
+                previous = self.get("mal-account", "current")
+                generation = secrets.token_hex(16)
+                persistent = self.vault.write("mal-" + generation, json.dumps(saved),
+                                              remember=not job.get("session_only"))
+                with self.transaction():
+                    self.put("mal-account", "current", dict(details, generation=generation, persistent=persistent))
+                    # Updates queued for the same user are still theirs to send.
+                    if previous.get("name") == details["name"]:
+                        self.db.execute("UPDATE records SET value=json_set(value,'$.account',?) "
+                                        "WHERE category='mal-queue'", (generation,))
+                if previous.get("generation"):
+                    self.vault.forget("mal-" + previous["generation"], previous.get("persistent"))
+            self.mal_next = 0
+            self.reply(message=f"Connected MyAnimeList as {details['name']}." if persistent else
+                       f"Connected MyAnimeList as {details['name']} for this session.")
+        finally:
+            self.reply(mal_signin=None)
+
     def lastfm_connect(self, job):
         started = time.time()
 
@@ -2835,6 +2979,7 @@ class Worker:
                     a = self.get("account", "current")
                     self.propose(a, p)
                     self.lastfm_tick(p)
+                    self.mal_tick()
                     if time.monotonic() >= getattr(self,"next_completion_check",0):
                         self.next_completion_check=time.monotonic()+5
                         self.finish_watched_episode()

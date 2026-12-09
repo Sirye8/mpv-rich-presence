@@ -712,6 +712,11 @@ static void handle_client_message(rich_presence_state& state, mpv_event_client_m
                 state.store->put("lastfm-cancel",state.instance_id,{{"time",static_cast<double>(std::time(nullptr))}});
                 return;
             }
+            if (action=="mal_cancel" && state.store)
+            {
+                state.store->put("mal-cancel",state.instance_id,{{"time",static_cast<double>(std::time(nullptr))}});
+                return;
+            }
             if (action=="cancel_steps" && state.store)
             {
                 state.store->put("step-cancel",state.instance_id,{{"time",static_cast<double>(std::time(nullptr))}});
@@ -1806,7 +1811,7 @@ auto mpv_open_cplugin_impl(mpv_handle* ctx) -> int
                 {"watch_episode",watch_episode},{"total",media.total},{"pos",media.position},{"seek",last_seek},
                 {"scope_path",state.scope_path},{"path",allowed ? state.scope_path : ""},{"speed",media.speed},{"active",advancing},
                 {"allowed",allowed},{"watch",watch},{"tracking",state.tracking},{"time",seconds},{"wall",media.now},
-                {"match_title",media.anime_title}};
+                {"match_title",media.anime_title},{"mal",media.mal_id}};
             sample["source"] = source;
             sample["scrobble"] = scrobble;
             sample["scrobbling"] = state.scrobbling;
@@ -1991,6 +1996,8 @@ auto mpv_open_cplugin_impl(mpv_handle* ctx) -> int
                         {"status",state.store->get("lastfm-status","global")},
                         {"queued",state.store->record_counts().value("lastfm-queue",0)}}
                     : nlohmann::json{{"account",state.store ? state.store->get("lastfm-account","current") : nlohmann::json::object()}}},
+                {"mal",nlohmann::json{{"account",state.store ? state.store->get("mal-account","current") : nlohmann::json::object()},
+                    {"queued",state.store && state.panel_page=="AniList" ? state.store->record_counts().value("mal-queue",0) : 0}}},
                 {"record_counts",state.store && (state.panel_page.starts_with("Saved ") || !state.panel_records.empty()) ?
                     state.store->record_counts() : nlohmann::json::object()},
                 {"records",state.store && !state.panel_records.empty() ? state.store->records(state.panel_records) : nlohmann::json::array()},

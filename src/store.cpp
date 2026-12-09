@@ -119,7 +119,7 @@ namespace mpvrp
     {
         execute(db, "DELETE FROM records WHERE (category='pin' AND json_extract(value,'$.owner')=?) OR "
                     "(category IN ('player','response','auto','cancel','refresh','search-request','signin-request','signin-cancel',"
-                    "'listen','lastfm-track','lastfm-cancel','step-cancel','step-progress') AND scope=?) OR "
+                    "'listen','lastfm-track','lastfm-cancel','mal-cancel','step-cancel','step-progress') AND scope=?) OR "
                     "(category='job' AND json_extract(value,'$.window')=?) OR "
                     "(category='account' AND json_extract(value,'$.persistent')=0 AND json_extract(value,'$.window')=?)",
                     {owner,owner,owner,owner});
@@ -163,7 +163,7 @@ namespace mpvrp
     }
 
     static constexpr auto saved_records = " FROM records WHERE (category IN "
-        "('appearance','exclude','privacy','match','tracking','sources','provider','panel','panel-theme','folder-filter','cache','tv-rule','recognition-options','save-scopes','watch-retention','anilist-updates','scrobbling','lastfm-queue','lastfm-history') "
+        "('appearance','exclude','privacy','match','tracking','sources','provider','panel','panel-theme','folder-filter','cache','tv-rule','recognition-options','save-scopes','watch-retention','anilist-updates','scrobbling','lastfm-queue','lastfm-history','mal-queue') "
         "OR (category IN ('watch','pending','history','skipped','entry') AND substr(scope,1,instr(scope,'/')-1)="
         "CAST((SELECT json_extract(value,'$.id') FROM records WHERE category='account' AND scope='current') AS TEXT))) ";
 

@@ -29,7 +29,7 @@ def player_path(pid):
         kernel.CloseHandle(ctypes.c_void_p(handle))
 
 
-HOSTS = {"s4.anilist.co", "lastfm-img.freetls.fastly.net"}
+HOSTS = {"s4.anilist.co", "lastfm-img.freetls.fastly.net", "cdn.myanimelist.net"}
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):

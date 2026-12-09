@@ -143,6 +143,7 @@ return function(make_sheet, send, options, help)
         {"Saved caches",{"cache"}},
         {"Saved AniList data",{"watch","pending","skipped","history","entry"}},
         {"Saved Last.fm data",{"lastfm-queue","lastfm-history"}},
+        {"Saved MyAnimeList data",{"mal-queue"}},
     }
     local saved_categories={
         appearance={"Appearance profiles","Card appearance saved for all files, a folder, or a file. Removing a profile restores the inherited layout."},
@@ -166,6 +167,7 @@ return function(make_sheet, send, options, help)
         skipped={"Skipped episodes","Local decisions to skip an episode's update. Clearing a skip lets the episode qualify again."},
         history={"Completed updates","Local records of progress already accounted for. Your remote AniList progress is stored separately."},
         scrobbling={"Scrobbling preferences","Last.fm scrobbling choices saved for all files, a folder or a file."},
+        ["mal-queue"]={"Waiting MyAnimeList updates","Progress waiting to reach MyAnimeList, for example while offline. Clearing it means those updates are never sent."},
         ["lastfm-queue"]={"Queued scrobbles","Scrobbles waiting to reach Last.fm, for example while offline. Clearing them means those plays are never sent."},
         ["lastfm-history"]={"Recent scrobbles","The local list of the last 20 scrobbles and their status. Your Last.fm profile is not changed."},
         entry={"Cached list entries","The last local copy of AniList progress and status. The player refreshes it from AniList when needed."},
@@ -1305,6 +1307,36 @@ return function(make_sheet, send, options, help)
                 review_update(p)
                 row("Later",ui.back); row("Skip this episode",function() service("skip",{proposal=p.key}) end)
             end
+            -- MyAnimeList follows what AniList records, so it has no tracking settings of its own.
+            local mal=snap.mal or {}
+            local mal_account=mal.account or {}
+            heading("MyAnimeList")
+            if mal_account.name then
+                link("MyAnimeList account","https://myanimelist.net/profile/"..mal_account.name,
+                    "Open the connected MyAnimeList profile.",mal_account.name)
+                if mal_account.avatar and mal_account.avatar~="" then list[#list].avatar=mal_account.avatar end
+                local item=row("MyAnimeList connection   "..(mal_account.expired and "Needs reconnecting" or
+                    mal_account.persistent and "Saved on this device" or "This session only"))
+                item.tip="Read only. Saved connections use the operating system's credential store. Session-only connections end when mpv closes."
+            else
+                row("MyAnimeList   Not connected")
+            end
+            if answer.mal_signin then
+                row("Cancel MyAnimeList sign-in",function() request("mal_cancel"); refresh() end)
+            else
+                row(mal_account.name and (mal_account.expired and "Reconnect MyAnimeList" or "Switch MyAnimeList account")
+                    or "Connect MyAnimeList",function() service("mal-connect") end)
+            end
+            if mal_account.name then
+                if (mal.queued or 0)>0 then
+                    row("Waiting MyAnimeList updates   "..mal.queued,function() service("mal-send") end)
+                end
+                row("Disconnect MyAnimeList",function()
+                    confirm("Disconnect MyAnimeList "..mal_account.name.."? Updates still waiting are discarded.",function()
+                        service("mal-disconnect",{forget_queue=true,notice_page="AniList"})
+                    end)
+                end)
+            end
         elseif page=="Disconnect account" then
             if not account.name then row("Account   Not signed in"); return list end
             row("Account   "..account.name)
@@ -1475,7 +1507,7 @@ return function(make_sheet, send, options, help)
             end
             if shown==0 then row(count==0 and "No saved records" or filter=="" and "Loading records…" or "No matching records") end
         elseif page=="Saved profiles" or page=="Saved matches" or page=="Saved caches" or page=="Saved AniList data"
-            or page=="Saved Last.fm data" then
+            or page=="Saved Last.fm data" or page=="Saved MyAnimeList data" then
             local counts=snap.record_counts or {}
             for _,group in ipairs(saved_groups) do
                 if group[1]==page then
@@ -1515,7 +1547,7 @@ return function(make_sheet, send, options, help)
             if options.helper_status then row("Python helper   "..options.helper_status()) end
             -- Hosted services show their last outcome and when it happened.
             local hosted=snap.hosted or {}
-            for _,service in ipairs({{"tmdb-relay","TMDB relay"},{"anilist-signin","AniList sign-in service"}}) do
+            for _,service in ipairs({{"tmdb-relay","TMDB relay"},{"anilist-signin","AniList sign-in service"},{"myanimelist","MyAnimeList"}}) do
                 local entry=hosted[service[1]]
                 local value=entry and entry.state or "Not used yet"
                 if service[1]=="tmdb-relay" and options.tmdb_key~="" then value="Not used · personal TMDB token" end
