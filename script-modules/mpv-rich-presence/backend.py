@@ -2486,24 +2486,24 @@ class Worker:
             return
         session = self.lastfm_session(account)
         with serialized(self.directory):
-            # Claim the rows first so two windows never send the same scrobble.
-            with self.transaction():
-                claimed = [(scope, json.loads(value)) for scope, value in rows if self.get("lastfm-queue", scope)]
-                for scope, _ in claimed:
-                    self.delete("lastfm-queue", scope)
+            # The lock keeps other windows out while this one sends. Rows they already sent are gone.
+            claimed = [(scope, json.loads(value)) for scope, value in rows if self.get("lastfm-queue", scope)]
             if not claimed:
                 return
+            # Delete only after Last.fm answers, so quitting mid-send keeps the plays. Last.fm ignores
+            # a repeat with the same timestamp, so sending one twice is harmless.
             try:
                 accepted, ignored = lastfm.scrobble(session, [entry for _, entry in claimed])
             except lastfm.LastfmError as exc:
-                with self.transaction():
-                    for scope, entry in claimed:
-                        if exc.retry or exc.code in lastfm.INVALID_SESSION:
-                            self.put("lastfm-queue", scope, entry)
-                        else:
+                if not (exc.retry or exc.code in lastfm.INVALID_SESSION):
+                    with self.transaction():
+                        for scope, entry in claimed:
+                            self.delete("lastfm-queue", scope)
                             self.lastfm_history(entry, "rejected")
                 raise
             with self.transaction():
+                for scope, _ in claimed:
+                    self.delete("lastfm-queue", scope)
                 for _, entry in claimed:
                     self.lastfm_history(entry, "sent" if not ignored else "sent or ignored")
                 self.put("lastfm-status", "global", {"sent": time.time(), "accepted": accepted, "ignored": ignored})

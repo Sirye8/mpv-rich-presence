@@ -177,6 +177,20 @@ class ScrobbleQueueTests(unittest.TestCase):
         self.assertTrue(self.worker.get("lastfm-account", "current")["expired"])
         self.assertEqual(self.count(), 1)
 
+    def test_a_send_cut_off_midway_keeps_the_queue(self):
+        # mpv quitting during the request ends the send with no answer from Last.fm.
+        self.play(1)
+        self.play(110)
+        account = self.worker.get("lastfm-account", "current")
+        with patch("lastfm.scrobble", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.worker.lastfm_flush(account)
+        self.assertEqual(self.count(), 1)
+        with patch("lastfm.scrobble", return_value=(1, 0)) as send:
+            self.worker.lastfm_flush(account)
+        self.assertEqual(send.call_count, 1)
+        self.assertEqual(self.count(), 0)
+
     def test_now_playing_and_track_info_are_sent_once(self):
         self.base["lastfm_info"] = True
         self.play(2)
