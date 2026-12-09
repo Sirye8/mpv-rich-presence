@@ -365,6 +365,16 @@ local function verify()
     bindings.ENTER()
     assert(chosen==3,"Rows with the same title moved focus to another result")
     same_ui.close()
+    -- The menu key on an open panel closes it only when the model allows.
+    local may_close=false
+    local guarded=sheet({sections={},animate=false,rows=same_titles,refresh=function() end,closed=function() end,
+        before_close=function(close) return may_close end})
+    guarded.show("Results")
+    guarded.show()
+    assert(guarded.open,"The menu key closed the panel without asking")
+    may_close=true
+    guarded.show()
+    assert(not guarded.open,"The menu key did not close the panel")
     local model,job,opened,applied,choices,select_choice,typed,last_request
     local menu=dofile(modules.."/menu.lua")(function(value)
         model=value
@@ -436,6 +446,13 @@ local function verify()
     model.before_leave("Appearance",function() left="applied" end)
     find("Unapplied changes","Apply and leave").run()
     assert(left=="applied" and applied.category=="appearance" and applied.values.episode==false,"Apply and leave did not save the draft")
+    -- Closing with the menu key asks about edits made on any card page, not only Appearance itself.
+    assert(model.before_close and model.before_close(function() end)==true,"Closing with no edits should not ask")
+    find("Card text","Release group").run()
+    local closed_panel=false
+    assert(model.before_close(function() closed_panel=true end)==false,"The menu key discarded unapplied edits")
+    find("Unapplied changes","Discard changes").run()
+    assert(closed_panel and model.before_close(function() end)==true,"Discard did not close the panel")
     -- Last.fm: account, current scrobble, love, queue and scoped scrobbling settings.
     menu.update({session=8,scrobble_allowed=true,scrobbling={enabled=true},lastfm={
         account={name="listener",url="https://www.last.fm/user/listener",persistent=true},

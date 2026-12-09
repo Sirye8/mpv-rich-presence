@@ -1507,6 +1507,13 @@ return function(make_sheet, send, options, help)
             ui.push("Unapplied changes")
             return false
         end,
+        -- Card edits can be pending from any card page. A second press on the question closes anyway.
+        before_close=function(close)
+            if (next(draft)==nil and not replace) or ui.page=="Unapplied changes" then return true end
+            unapplied=close
+            ui.push("Unapplied changes")
+            return false
+        end,
         closed=function() draft={}; edit=nil; edit_base=nil; list_status=nil; pending=nil; clear_notice(); if ui.terminal then mp.set_property("term-status-msg",ui.old_term or "") end end})
     ui.update=function(value)
         if not ui.open then return end

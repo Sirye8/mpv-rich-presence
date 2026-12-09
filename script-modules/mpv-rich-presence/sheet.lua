@@ -1243,7 +1243,9 @@ return function(model)
     ui.measure=measure
     function ui.show(page)
         if ui.open then
-            if page then ui.stack={"Menu"}; show_page(page,1) else ui.close() end
+            if page then ui.stack={"Menu"}; show_page(page,1)
+            -- The menu key closes the panel. The model can hold it, for example to ask about unapplied edits.
+            elseif not model.before_close or model.before_close(ui.close)~=false then ui.close() end
             return
         end
         if toast_timer then toast_timer:kill(); toast_timer=nil; remove_overlay() end
