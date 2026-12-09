@@ -77,7 +77,7 @@ FIELDS = {
     "panel-theme": {
         "preset": {"glass", "midnight", "graphite", "contrast", "custom"},
         **dict.fromkeys(("background", "accent"), lambda value: isinstance(value, str) and bool(re.fullmatch("[0-9a-fA-F]{6}", value))),
-        "opacity": integer(40, 100), "strength": integer(2, 32), "blur": bool,
+        "opacity": integer(40, 100), "strength": integer(2, 32), "blur": bool, "contrast": bool,
         "method": {"classic", "gaussian", "box"},
     },
     "folder-filter": {"mode": {"disabled", "whitelist", "blacklist"}, "folders": strings},

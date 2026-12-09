@@ -2027,6 +2027,18 @@ class TrackingTests(unittest.TestCase):
         self.assertTrue(self.worker.get("watch","1/10/2/1"))
         self.assertTrue(self.worker.get("watch","1/12/1/0"))
 
+    def test_a_customized_high_contrast_theme_imports_whole(self):
+        theme={"preset":"custom","background":"000000","accent":"FF8800","opacity":100,"blur":False,
+               "strength":6,"contrast":True}
+        self.worker.put("panel-theme","global",theme)
+        path=self.worker.directory/"settings.json"
+        export_settings(self.worker.db,str(path))
+        self.worker.delete("panel-theme","global")
+        with self.worker.transaction():
+            count,notes=import_settings(self.worker.db,str(path))
+        self.assertEqual(notes,[])
+        self.assertEqual(self.worker.get("panel-theme","global"),theme)
+
     def test_settings_transfer_round_trips_through_v2_0(self):
         older=Worker(":memory:","legacy",{})
         self.addCleanup(older.db.close)

@@ -104,7 +104,9 @@ namespace mpvrp
                     (key=="opacity" && val.is_number_integer() && val>=40 && val<=100) ||
                     (key=="strength" && val.is_number_integer() && val>=2 && val<=32) ||
                     (key=="method" && (val=="classic" || val=="gaussian" || val=="box")) ||
-                    (key=="blur" && val.is_boolean()))) return false;
+                    (key=="blur" && val.is_boolean()) ||
+                    // Set by High contrast and kept when it is customized.
+                    (key=="contrast" && val.is_boolean()))) return false;
             }
             if (category == "match" && !((key == "id" && val.is_number_integer() && val > 0 && val <= INT32_MAX)
                 || (key == "offset" && val.is_number_integer() && val >= -9999 && val <= 9999)

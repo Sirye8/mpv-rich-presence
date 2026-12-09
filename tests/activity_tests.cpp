@@ -5,6 +5,7 @@
 #include <iostream>
 #include "mpv_rich_presence/string_utils.hpp"
 #include "mpv_rich_presence/profiles.hpp"
+#include "mpv_rich_presence/settings_rules.hpp"
 #include <sqlite3.h>
 
 using namespace mpvrp;
@@ -87,6 +88,10 @@ int main(int argc, char** argv)
     if (argc != 3) return 1;
     if (!failed_profile_reads_block_sharing()) return 1;
     if (!store_saves_names_that_are_not_utf8()) return 1;
+    // Customizing High contrast saves the whole theme, contrast flag included.
+    if (!valid_settings("panel-theme", {{"preset","custom"},{"background","000000"},{"accent","FF8800"},
+        {"opacity",100},{"blur",false},{"strength",6},{"contrast",true}})) { std::cerr << "contrast theme refused\n"; return 1; }
+    if (valid_settings("panel-theme", {{"contrast","yes"}})) return 1;
     auto expected = json::parse(std::ifstream(argv[2]));
     boost::dll::shared_library sdk{std::string(argv[1])};
     auto& take_calls = sdk.get<const char*()>("take_calls");
