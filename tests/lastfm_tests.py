@@ -202,6 +202,52 @@ class ScrobbleQueueTests(unittest.TestCase):
         self.assertEqual(self.worker.get("lastfm-account", "current"), {})
         self.assertIsNone(self.worker.vault.session.get("lastfm-" + account["generation"]))
 
+    def connect_as(self, name):
+        with patch("lastfm.request_token", return_value="tok"),                 patch("lastfm.session_for", return_value={"name": name, "key": "key-" + name}),                 patch("lastfm.profile", return_value={"name": name, "url": "", "avatar": ""}),                 patch("webbrowser.open", return_value=True), patch("time.sleep"):
+            self.worker.lastfm_connect({"session_only": True})
+        return self.worker.get("lastfm-account", "current")
+
+    def test_reconnecting_the_same_user_keeps_the_queued_scrobbles(self):
+        self.play(1)
+        self.play(110)
+        self.worker.put("lastfm-account", "current", dict(self.worker.get("lastfm-account", "current"), expired=True))
+        account = self.connect_as("listener")
+        self.assertNotEqual(account["generation"], "gen")
+        with patch("lastfm.scrobble", return_value=(1, 0)) as send:
+            self.worker.lastfm_flush(account)
+        self.assertEqual(send.call_count, 1)
+        self.assertEqual(send.call_args[0][1][0]["track"], "Bring Me to Life")
+        self.assertEqual(self.count(), 0)
+
+    def test_scrobbles_queued_on_an_older_version_are_kept_for_the_same_user(self):
+        # v2.9 entries carry no user name; a reconnect left them under a generation that no longer exists.
+        self.worker.put("lastfm-queue", "old-gen/1700000000/window",
+                        dict(artist="Evanescence", track="Bring Me to Life", timestamp=1700000000, account="old-gen"))
+        account = self.connect_as("listener")
+        with patch("lastfm.scrobble", return_value=(1, 0)) as send:
+            self.worker.lastfm_flush(account)
+        self.assertEqual(send.call_count, 1)
+        self.assertEqual(self.count(), 0)
+
+    def test_older_scrobbles_survive_disconnecting_and_reconnecting_the_same_user(self):
+        self.worker.put("lastfm-queue", "old-gen/1700000000/window",
+                        dict(artist="Evanescence", track="Bring Me to Life", timestamp=1700000000, account="old-gen"))
+        self.worker.handle(dict(op="lastfm-disconnect", account=None, session=0))
+        account = self.connect_as("listener")
+        with patch("lastfm.scrobble", return_value=(1, 0)) as send:
+            self.worker.lastfm_flush(account)
+        self.assertEqual(send.call_count, 1)
+        self.assertEqual(self.count(), 0)
+
+    def test_a_different_user_does_not_send_the_previous_users_scrobbles(self):
+        self.play(1)
+        self.play(110)
+        account = self.connect_as("someone-else")
+        with patch("lastfm.scrobble", return_value=(1, 0)) as send:
+            self.worker.lastfm_flush(account)
+        send.assert_not_called()
+        self.assertEqual(self.count(), 1)
+
     def test_saved_data_clears_queue_history_and_profiles(self):
         self.worker.put("lastfm-queue", "gen/1/window", dict(artist="A", track="T", timestamp=1))
         self.worker.put("lastfm-queue", "gen/2/window", dict(artist="B", track="U", timestamp=2))

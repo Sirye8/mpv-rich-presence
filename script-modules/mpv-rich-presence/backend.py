@@ -941,6 +941,11 @@ class Worker:
                     self.delete("lastfm-account", "current")
                     if job.get("forget_queue"):
                         self.db.execute("DELETE FROM records WHERE category IN ('lastfm-queue','lastfm-history')")
+                    elif current.get("name"):
+                        # Entries from v2.9 and earlier carry no user. Name it now, so they are still
+                        # sent if this user connects again.
+                        self.db.execute("UPDATE records SET value=json_set(value,'$.user',?) WHERE category='lastfm-queue' "
+                                        "AND json_extract(value,'$.user') IS NULL", (current["name"],))
             self.reply(message="Disconnected Last.fm.")
         elif op in ("lastfm-love", "lastfm-unlove"):
             current = self.get("lastfm-account", "current")
@@ -2412,7 +2417,8 @@ class Worker:
                 state["point"] = point
                 if point and state["credited"] >= point:
                     state["scrobbled"] = True
-                    entry = dict(state["track"], timestamp=int(state["start"]), account=account["generation"])
+                    entry = dict(state["track"], timestamp=int(state["start"]), account=account["generation"],
+                                 user=account["name"])
                     self.put("lastfm-queue", f"{account['generation']}/{int(state['start'])}/{self.window}", entry)
                     self.lastfm_history(entry, "queued")
             self.put("listen", self.window, state)
@@ -2502,6 +2508,20 @@ class Worker:
                     self.lastfm_history(entry, "sent" if not ignored else "sent or ignored")
                 self.put("lastfm-status", "global", {"sent": time.time(), "accepted": accepted, "ignored": ignored})
 
+    def adopt_lastfm_queue(self, name, generation, previous_name):
+        """Move scrobbles queued under an earlier sign-in of the same Last.fm user to this sign-in.
+
+        Entries queued by v2.9 and earlier carry no user, so they belong to the account being replaced.
+        """
+        rows = self.db.execute("SELECT scope,value FROM records WHERE category='lastfm-queue'").fetchall()
+        for scope, value in rows:
+            entry = json.loads(value)
+            owner = entry.get("user") or previous_name
+            if scope.startswith(generation + "/") or owner.casefold() != name.casefold():
+                continue
+            self.delete("lastfm-queue", scope)
+            self.put("lastfm-queue", generation + scope[scope.find("/"):], dict(entry, account=generation, user=name))
+
     def lastfm_connect(self, job):
         started = time.time()
 
@@ -2537,6 +2557,7 @@ class Worker:
                 persistent = self.vault.write("lastfm-" + generation, session["key"], remember=not job.get("session_only"))
                 with self.transaction():
                     self.put("lastfm-account", "current", dict(details, generation=generation, persistent=persistent))
+                    self.adopt_lastfm_queue(details["name"], generation, previous.get("name", ""))
                 if previous.get("generation"):
                     self.vault.forget("lastfm-" + previous["generation"], previous.get("persistent"))
             self.lastfm_backoff, self.lastfm_retry = 0, 0
