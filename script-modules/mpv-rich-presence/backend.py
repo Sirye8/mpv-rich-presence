@@ -46,7 +46,6 @@ from providers import (
     name_forms,
     same_name,
     tmdb_details,
-    tmdb_request,
     video_query,
     generic_clip,
 )

@@ -1511,7 +1511,6 @@ auto mpv_open_cplugin_impl(mpv_handle* ctx) -> int
 
         if (mpv_get_property(state.mpv, "speed", MPV_FORMAT_DOUBLE, &current_speed) < 0 || current_speed <= 0.01)
             current_speed = 1.0;
-        state.playback_speed = current_speed;
 
         if (mpv_get_property(state.mpv, "playtime-remaining", MPV_FORMAT_DOUBLE, &playtime_left_s) < 0 || playtime_left_s <= 0.0)
         {

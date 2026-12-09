@@ -123,11 +123,6 @@ def track_info(name, track, **kw):
     return {"plays": str(int(info.get("userplaycount") or 0)), "loved": str(info.get("userloved", "0")) == "1"}
 
 
-def track_page(track):
-    quote = lambda text: urllib.parse.quote_plus(text, safe="")
-    return f"https://www.last.fm/music/{quote(track['artist'])}/_/{quote(track['track'])}"
-
-
 def scrobble_point(duration, percent=None):
     """Seconds of real listening before a track counts, or None when it is too short to scrobble."""
     if not duration or duration <= 30:

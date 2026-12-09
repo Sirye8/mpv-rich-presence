@@ -57,7 +57,7 @@ namespace mpvrp
         // The last saved-data error in the main loop; passes retry until one succeeds.
         std::string store_error;
         std::chrono::steady_clock::time_point store_error_time{};
-        std::string cache_epoch, episode_label, scope_path, hidden_reason, last_sdk = "Waiting";
+        std::string cache_epoch, episode_label, scope_path, last_sdk = "Waiting";
         bool hard_block = false;
         // Saved rules could not all be read for this file; nothing is shared until they are.
         bool profiles_unread = false;
@@ -150,7 +150,6 @@ namespace mpvrp
         std::chrono::steady_clock::time_point last_error_time;
         int retry_backoff_ms = 0;
         std::chrono::steady_clock::time_point last_heartbeat;
-        double playback_speed = 1.0;
 
         // Background anime lookup worker
         std::mutex worker_mutex;

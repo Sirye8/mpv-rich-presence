@@ -85,9 +85,7 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(lastfm.scrobble_point(1200, 10), 240)
         self.assertEqual(lastfm.scrobble_point(200, 75), 150)
 
-    def test_track_page_and_info(self):
-        self.assertEqual(lastfm.track_page(dict(artist="AC/DC", track="T.N.T.")),
-                         "https://www.last.fm/music/AC%2FDC/_/T.N.T.")
+    def test_track_info(self):
         with patch("lastfm.call", return_value={"track": {"userplaycount": "12", "userloved": "1"}}):
             self.assertEqual(lastfm.track_info("me", dict(artist="A", track="T")), {"plays": "12", "loved": True})
 
