@@ -350,6 +350,21 @@ local function verify()
     sections_ui.show()
     assert(sections_ui.page=="Beta","Reopening did not return to the last section")
     sections_ui.close()
+    -- Search results can share a title. Each refresh builds new rows; focus must stay on the one picked.
+    local chosen
+    local function same_titles()
+        local list={}
+        for i=1,3 do list[i]={id="Yesterday · Help!",label="Yesterday · Help!",run=function() chosen=i end} end
+        return list
+    end
+    local same_ui=sheet({sections={},animate=false,rows=same_titles,refresh=function() end,closed=function() end})
+    same_ui.show("Results")
+    bindings.DOWN()
+    bindings.DOWN()
+    same_ui.draw()
+    bindings.ENTER()
+    assert(chosen==3,"Rows with the same title moved focus to another result")
+    same_ui.close()
     local model,job,opened,applied,choices,select_choice,typed,last_request
     local menu=dofile(modules.."/menu.lua")(function(value)
         model=value

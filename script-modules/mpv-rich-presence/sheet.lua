@@ -628,6 +628,17 @@ return function(model)
     function ui.draw()
         if not ui.open or (editing and editing.dialog) then return end
         local rows=model.rows(ui.page)
+        -- Rows can share an id, such as search results with the same title. Number the repeats
+        -- so focus returns to the row that was picked after the page is rebuilt.
+        local seen={}
+        for _,row in ipairs(rows) do
+            if row.id~=nil then
+                local id,n=row.id,1
+                while seen[id] do n=n+1; id=tostring(row.id).." #"..n end
+                row.id=id
+                seen[id]=true
+            end
+        end
         if editing then
             local found=false
             for i,row in ipairs(rows) do
