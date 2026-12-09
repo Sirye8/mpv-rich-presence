@@ -17,6 +17,10 @@ import service_status
 TMDB_RELAY = "https://mpv-anilist-login.si-based.workers.dev/metadata"
 # AcoustID identifies the application with this client key. Lookup does not use a user key.
 ACOUSTID_CLIENT = "wiBIFjWvX2"
+# MusicBrainz and the Cover Art Archive can take several seconds just to open a
+# secure connection. These lookups run in worker threads, so waiting longer only
+# delays that card's match or cover.
+MUSICBRAINZ_TIMEOUT = 10
 
 
 # A TMDB image path is one file name. Anything else could point the image link somewhere else.
@@ -428,7 +432,7 @@ def musicbrainz_album(artist, album, date, throttle):
             "fmt": "json",
             "limit": 8,
         },
-        timeout=4,
+        timeout=MUSICBRAINZ_TIMEOUT,
     )["releases"]
     matches = [
         music_edition(r)
@@ -549,7 +553,7 @@ def cover_art_image(source, deadline):
             address, method="HEAD", headers={"User-Agent": USER_AGENT}
         )
         try:
-            with opener.open(request, timeout=min(remaining, 2.5)) as response:
+            with opener.open(request, timeout=min(remaining, MUSICBRAINZ_TIMEOUT)) as response:
                 return (
                     address
                     if response.headers.get_content_type().startswith("image/")
@@ -582,7 +586,7 @@ def music_art(sources):
     # Probe a release and its album together. Only try additional editions
     # if neither of those has art, and preserve the preferred source order.
     failed = None
-    deadline = time.monotonic() + 4
+    deadline = time.monotonic() + 2 * MUSICBRAINZ_TIMEOUT
     pool = ThreadPoolExecutor(max_workers=2)
     try:
         for start in range(0, len(sources), 2):
@@ -713,7 +717,7 @@ def candidates(provider, query, settings, throttle, *, artist="", album=""):
                 "fmt": "json",
                 "limit": 20,
             },
-            timeout=4,
+            timeout=MUSICBRAINZ_TIMEOUT,
         )
         result = []
         for m in rows.get("recordings", []):
