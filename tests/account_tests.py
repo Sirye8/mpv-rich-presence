@@ -11,6 +11,7 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 import contextlib
+import os
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -597,9 +598,14 @@ class RecognitionTests(unittest.TestCase):
     def test_loopback_stream_ignores_a_stray_nfo_in_the_working_directory(self):
         with tempfile.TemporaryDirectory() as directory:
             (Path(directory) / "movie.nfo").write_text("<movie><uniqueid type=\"tmdb\">603</uniqueid></movie>")
-            with contextlib.chdir(directory):
+            # contextlib.chdir needs Python 3.11; the helper supports 3.9.
+            previous = os.getcwd()
+            os.chdir(directory)
+            try:
                 _, nfo = self.recognize_stream_sample(
                     directory, local_stream=True, recognition_options={"sidecar_metadata": True})
+            finally:
+                os.chdir(previous)
             nfo.assert_not_called()
 
     def test_fingerprint_fallback_keeps_tied_recordings_unresolved(self):
