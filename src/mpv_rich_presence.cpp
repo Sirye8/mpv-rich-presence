@@ -194,7 +194,7 @@ static void clear_anilist_cache()
     anilist_id_cache.clear();
 }
 
-static void record_anilist_rate_limit(const cpr::Response& response)
+static void record_anilist_rate_limit(const cpr::Response& response, profile_store* store)
 {
     if (response.status_code != 429) return;
     int seconds = 60;
@@ -203,9 +203,18 @@ static void record_anilist_rate_limit(const cpr::Response& response)
         const auto& value = header->second;
         std::from_chars(value.data(), value.data() + value.size(), seconds);
     }
+    // AniList limits requests per address, so other windows wait too.
+    if (store) try { store->hold_anilist(seconds); } catch (...) {}
     std::lock_guard lock(anilist_cache_mutex);
     anilist_rate_limited_until = (std::max)(anilist_rate_limited_until,
         chrono::steady_clock::now() + chrono::seconds(std::clamp(seconds, 1, 300)));
+}
+
+// Called with anilist_cache_mutex held.
+static bool anilist_rate_limited(const profile_store* store)
+{
+    if (anilist_rate_limited_until > chrono::steady_clock::now()) return true;
+    try { return store && store->anilist_held(); } catch (...) { return false; }
 }
 
 static nlohmann::json catalog_cached(profile_store* cache, const std::string& key, int hours)
@@ -265,7 +274,7 @@ static std::vector<anilist_media> search_anilist_page(const std::string& search,
             return it->second.value;
         if (auto saved = catalog_cached(cache,key,hours); !saved.is_null() && parse_anilist_page_response(saved,results))
             return results;
-        if (anilist_rate_limited_until > chrono::steady_clock::now())
+        if (anilist_rate_limited(cache))
         {
             confirmed = false;
             return {};
@@ -287,7 +296,7 @@ static std::vector<anilist_media> search_anilist_page(const std::string& search,
         cpr::Timeout { 3000 },
         cpr::ProgressCallback{[&](auto,auto,auto,auto,auto) { return !cancelled(); }});
 
-    record_anilist_rate_limit(r);
+    record_anilist_rate_limit(r, cache);
     if (cancelled()) { confirmed=false; return {}; }
     if (r.status_code == 200)
     {
@@ -340,7 +349,7 @@ static std::optional<anilist_media> fetch_anilist_by_id(int id, profile_store* c
             return it->second.value;
         if (auto saved = catalog_cached(cache,key,hours); saved.is_object())
             if (auto media = parse_anilist_media(saved)) return media;
-        if (anilist_rate_limited_until > chrono::steady_clock::now())
+        if (anilist_rate_limited(cache))
             return {};
     }
 
@@ -359,7 +368,7 @@ static std::optional<anilist_media> fetch_anilist_by_id(int id, profile_store* c
         cpr::Timeout { 3000 },
         cpr::ProgressCallback{[&](auto,auto,auto,auto,auto) { return !cancelled(); }});
 
-    record_anilist_rate_limit(r);
+    record_anilist_rate_limit(r, cache);
     if (cancelled()) return {};
     std::optional<anilist_media> result = std::nullopt;
     if (r.status_code == 200)

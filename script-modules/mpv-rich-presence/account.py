@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 import base64
+import contextlib
 import hashlib
 import html
 import json
@@ -7,6 +8,7 @@ import os
 import re
 import secrets
 import socket
+import sqlite3
 import time
 import urllib.error
 import urllib.parse
@@ -41,6 +43,62 @@ class EntryChanged(AccountError):
         self.entry = entry
 
 
+class SharedLimit:
+    """AniList limits requests per address, so every mpv window shares one wait in saved data.
+
+    until is a hard stop after a 429. pace is a short gap kept while few requests are left this
+    minute. The plugin reads until for its searches. Saved-data errors never block a request.
+    """
+
+    SHORT = 5
+
+    def __init__(self, db_path):
+        self.db_path = db_path
+
+    def _update(self, field, seconds):
+        try:
+            with contextlib.closing(sqlite3.connect(self.db_path, timeout=1)) as db, db:
+                # A shorter wait never replaces a longer one another window saved.
+                db.execute(
+                    "INSERT INTO records VALUES('rate-limit','anilist',json_object(?,?)) "
+                    "ON CONFLICT(category,scope) DO UPDATE SET value=json_set(value,'$.'||?,"
+                    "max(coalesce(json_extract(value,'$.'||?),0),?))",
+                    (field, time.time() + seconds, field, field, time.time() + seconds))
+        except sqlite3.Error:
+            pass
+
+    def hold(self, seconds):
+        self._update("until", min(max(seconds, 1), 300))
+
+    def pace(self, headers):
+        remaining, limit = headers.get("X-RateLimit-Remaining", ""), headers.get("X-RateLimit-Limit", "")
+        if remaining.isdigit() and limit.isdigit() and int(limit) > 0 and int(remaining) < 5:
+            # Spread what is left of the minute: one request per 60/limit seconds.
+            self._update("pace", 60 / int(limit))
+
+    def wait(self):
+        try:
+            with contextlib.closing(sqlite3.connect(self.db_path, timeout=1)) as db:
+                row = db.execute("SELECT value FROM records WHERE category='rate-limit' AND scope='anilist'").fetchone()
+            saved = json.loads(row[0]) if row else {}
+            until = max(float(saved.get("until", 0)), float(saved.get("pace", 0)))
+        except (sqlite3.Error, ValueError, TypeError, AttributeError):
+            return 0
+        # Clamp, so a wrong clock or a damaged row cannot hold requests for longer than five minutes.
+        return min(until - time.time(), 300)
+
+    def before(self):
+        wait = self.wait()
+        if wait > self.SHORT:
+            raise RateLimited(int(wait) + 1)
+        if wait > 0:
+            time.sleep(wait)
+
+
+# The helper sets this so its requests share AniList's wait with the other mpv windows.
+shared_limit = None
+
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args):
         return None
@@ -59,14 +117,21 @@ def graphql(query, variables, token=None):
         headers=headers,
         data=json.dumps({"query": query, "variables": variables}).encode(),
     )
+    limit = shared_limit
+    if limit:
+        limit.before()
     try:
         with urllib.request.build_opener(NoRedirect).open(req, timeout=8) as response:
+            if limit:
+                limit.pace(response.headers or {})
             result = json.load(response)
     except urllib.error.HTTPError as exc:
         if exc.code == 401:
             raise SessionExpired("Session expired. Reconnect to AniList.") from None
         if exc.code == 429:
             wait = (exc.headers or {}).get("Retry-After", "")
+            if limit:
+                limit.hold(int(wait) if wait.isdigit() else 60)
             raise RateLimited(int(wait) if wait.isdigit() else None) from None
         raise AccountError("AniList request failed (HTTP %d)." % exc.code) from None
     except (ValueError, OSError):

@@ -130,6 +130,30 @@ static bool older_databases_switch_to_wal()
     return passed;
 }
 
+// After a 429 in one window, every window waits, and a shorter wait never cuts a longer one.
+static bool anilist_waits_are_shared()
+{
+    const auto directory = std::filesystem::temp_directory_path() /
+        ("mpvrp-limit-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(directory);
+    bool passed = true;
+    try
+    {
+        profile_store first(directory / "data.sqlite3"), second(directory / "data.sqlite3");
+        if (second.anilist_held()) { std::cerr << "a new store started held" << std::endl; passed = false; }
+        first.hold_anilist(120);
+        second.hold_anilist(2);
+        if (!second.anilist_held()) { std::cerr << "another window's wait was not shared" << std::endl; passed = false; }
+        if (second.get("rate-limit","anilist").value("until",0.0) < static_cast<double>(std::time(nullptr)) + 100)
+        { std::cerr << "a shorter wait replaced a longer one" << std::endl; passed = false; }
+        second.put("rate-limit","anilist",{{"until",static_cast<double>(std::time(nullptr)) + 86400}});
+        if (first.anilist_held()) { std::cerr << "a wait a day away held requests" << std::endl; passed = false; }
+    }
+    catch (const std::exception& e) { std::cerr << "limit: " << e.what() << std::endl; passed = false; }
+    std::filesystem::remove_all(directory);
+    return passed;
+}
+
 // Closing a window removes every row kept only for that window, and nothing of the other windows.
 static bool closing_a_window_leaves_no_rows()
 {
@@ -234,6 +258,7 @@ int main(int argc, char** argv)
     if (argc != 3) return 1;
     if (!names_outside_the_bmp_are_parsed()) return 1;
     if (!older_databases_switch_to_wal()) return 1;
+    if (!anilist_waits_are_shared()) return 1;
     if (!failed_profile_reads_block_sharing()) return 1;
     if (!store_saves_names_that_are_not_utf8()) return 1;
     if (!closing_a_window_leaves_no_rows()) return 1;

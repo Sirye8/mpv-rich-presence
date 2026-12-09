@@ -51,6 +51,7 @@ from providers import (
     generic_clip,
 )
 from settings_transfer import export_settings, import_settings, summary as import_summary
+import account
 import lastfm
 import service_status
 import sidecars
@@ -204,6 +205,7 @@ class Worker:
     def __init__(self, db_path, window, settings):
         self.db_path = db_path
         self.db = sqlite3.connect(db_path, isolation_level=None, timeout=4)
+        account.shared_limit = account.SharedLimit(db_path)
         self.notice_page = ""
         self.directory = Path(db_path).parent
         self.window = window

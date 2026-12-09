@@ -36,5 +36,8 @@ namespace mpvrp
         nlohmann::json effective(const std::string& category, const std::string& path, std::string* winning_scope = nullptr) const;
         void save(const std::string& category, const std::string& scope, const nlohmann::json& patch);
         void clear(const std::string& category, const std::string& scope);
+        // AniList's rate-limit wait, shared by every window: hold after a 429, held while it lasts.
+        void hold_anilist(int seconds);
+        bool anilist_held() const;
     };
 }

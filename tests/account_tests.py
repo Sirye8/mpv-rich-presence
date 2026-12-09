@@ -19,9 +19,11 @@ import urllib.request
 sys.path.insert(
     0, str(Path(__file__).resolve().parents[1] / "script-modules/mpv-rich-presence")
 )
+import account
 from account import (
     AccountError,
     RateLimited,
+    SharedLimit,
     ClientSecretRequired,
     callback_server,
     read_entry,
@@ -2254,6 +2256,63 @@ class PanelImageTests(unittest.TestCase):
         request = urllib.request.Request("https://coverartarchive.org/release/x/front")
         self.assertIsNone(redirect.redirect_request(request, None, 307, "", {}, "http://archive.org/x.jpg"))
         self.assertIsNotNone(redirect.redirect_request(request, None, 307, "", {}, "https://archive.org/x.jpg"))
+
+
+class SharedLimitTests(unittest.TestCase):
+    """AniList limits requests per address, so every mpv window waits once one is limited."""
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.db_path = Path(self.directory.name) / "data.sqlite3"
+        with contextlib.closing(sqlite3.connect(self.db_path)) as db, db:
+            db.execute("CREATE TABLE records(category TEXT,scope TEXT,value TEXT,PRIMARY KEY(category,scope))")
+        self.addCleanup(self.directory.cleanup)
+        self.addCleanup(setattr, account, "shared_limit", None)
+
+    def response(self, remaining=None, limit="90"):
+        reply = Mock()
+        reply.__enter__ = Mock(return_value=io.BytesIO(b'{"data":{"Viewer":{"id":1}}}'))
+        reply.__exit__ = Mock(return_value=False)
+        reply.__enter__.return_value.headers = {} if remaining is None else {
+            "X-RateLimit-Remaining": str(remaining), "X-RateLimit-Limit": limit}
+        return reply
+
+    def test_a_429_in_one_window_holds_requests_in_another(self):
+        account.shared_limit = SharedLimit(self.db_path)
+        refused = urllib.error.HTTPError("https://graphql.anilist.co", 429, "Too Many Requests",
+                                         {"Retry-After": "40"}, None)
+        with patch("urllib.request.OpenerDirector.open", side_effect=refused):
+            with self.assertRaises(RateLimited):
+                account.graphql("query{Viewer{id}}", {}, "token")
+        # Another window has its own helper process and its own SharedLimit.
+        account.shared_limit = SharedLimit(self.db_path)
+        with patch("urllib.request.OpenerDirector.open") as send:
+            with self.assertRaises(RateLimited) as caught:
+                account.graphql("query{Viewer{id}}", {}, "token")
+        send.assert_not_called()
+        self.assertTrue(30 <= caught.exception.retry_after <= 40)
+
+    def test_a_short_wait_from_the_headers_is_slept_through(self):
+        account.shared_limit = SharedLimit(self.db_path)
+        with patch("urllib.request.OpenerDirector.open", return_value=self.response(remaining=2, limit="30")):
+            account.graphql("query{Viewer{id}}", {}, "token")
+        with patch("urllib.request.OpenerDirector.open", return_value=self.response()) as send,                 patch("account.time.sleep") as sleep:
+            self.assertEqual(account.graphql("query{Viewer{id}}", {}, "token"), {"Viewer": {"id": 1}})
+        send.assert_called_once()
+        self.assertTrue(0 < sleep.call_args[0][0] <= 2)
+
+    def test_a_damaged_wait_row_never_blocks_requests(self):
+        limit = SharedLimit(self.db_path)
+        for value in ("[1]", '{"until":"soon"}', "not json"):
+            with contextlib.closing(sqlite3.connect(self.db_path)) as db, db:
+                db.execute("INSERT OR REPLACE INTO records VALUES('rate-limit','anilist',?)", (value,))
+            self.assertEqual(limit.wait(), 0)
+
+    def test_a_shorter_wait_never_replaces_a_longer_one(self):
+        first, second = SharedLimit(self.db_path), SharedLimit(self.db_path)
+        first.hold(120)
+        second.hold(5)
+        self.assertGreater(first.wait(), 100)
 
 
 class ServiceStatusTests(unittest.TestCase):

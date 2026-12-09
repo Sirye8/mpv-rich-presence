@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "mpv_rich_presence/store.hpp"
+#include <algorithm>
 #include <ctime>
 #include "mpv_rich_presence/string_utils.hpp"
 #include <memory>
@@ -136,6 +137,23 @@ namespace mpvrp
         auto stmt = prepare(db, "PRAGMA data_version");
         if (sqlite3_step(stmt.get()) != SQLITE_ROW) throw std::runtime_error(sqlite3_errmsg(db));
         return sqlite3_column_int(stmt.get(), 0);
+    }
+
+    void profile_store::hold_anilist(int seconds)
+    {
+        // Seconds since the epoch, as the helper writes them. A shorter wait never replaces a longer one.
+        const auto until = std::to_string(std::time(nullptr) + std::clamp(seconds, 1, 300));
+        execute(db, "INSERT INTO records VALUES('rate-limit','anilist',json_object('until',CAST(? AS REAL))) "
+                    "ON CONFLICT(category,scope) DO UPDATE SET value=json_set(value,'$.until',"
+                    "max(coalesce(json_extract(value,'$.until'),0),CAST(? AS REAL)))", {until, until});
+    }
+
+    bool profile_store::anilist_held() const
+    {
+        const auto until = get("rate-limit", "anilist").value("until", 0.0);
+        const auto now = static_cast<double>(std::time(nullptr));
+        // A wait more than five minutes away came from a wrong clock or a damaged row.
+        return until > now && until - now <= 300;
     }
 
     int profile_store::settings_revision() const
