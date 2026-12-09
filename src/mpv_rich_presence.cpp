@@ -1409,7 +1409,9 @@ auto mpv_open_cplugin_impl(mpv_handle* ctx) -> int
                 }
             }
 
-            auto sdk = dll::shared_library { fs::absolute(temp_sdk_path).string() };
+            // The native path keeps every character. path::string() converts to the ANSI code page and
+            // throws for a temp folder it can't represent, such as one under a Japanese user name.
+            auto sdk = dll::shared_library { dll::fs::path(fs::absolute(temp_sdk_path).native()) };
             state.discord_api = std::make_shared<discord_api_importer>(sdk);
 
             state.discord = std::make_unique<discord_client>(state.discord_api);
