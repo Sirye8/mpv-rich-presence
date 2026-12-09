@@ -319,6 +319,18 @@ return function(make_sheet, send, options, help)
         folder_counts[folder]={math.min(count,1000),partial}
         return math.min(count,1000),partial
     end
+    -- Where the active setting came from, in plain words.
+    local function rule_from(scope)
+        return scope=="file override" and "This file" or scope=="folder profile" and "This folder"
+            or scope=="global" and "All media" or "rich-presence.conf"
+    end
+    -- Sharing works, needs fixing, or is waiting. Other reasons, such as a private session, are choices.
+    local function sharing_state(reason)
+        reason=reason or "Waiting"
+        if reason=="Sharing" then return "ok" end
+        if reason:match("^Saved data") or reason:match("application ID") then return "error" end
+        if reason:match("^Waiting") then return "warn" end
+    end
     local function pick(page) if page=="Appearance" then draft={}; replace=false end; ui.push(page) end
     local function rows(page)
         local list={}
@@ -334,6 +346,16 @@ return function(make_sheet, send, options, help)
             list[#list+1]={label=label,run=fn,primary=primary,adjust=adjust,disabled=not fn,
                 id=id or label:match("^(.-)   ") or label,tip=help(label,page,fn~=nil,nil,nil,id)}
             return list[#list]
+        end
+        -- Rows that open another page get a chevron. Other runnable rows read as actions.
+        local function opens(item) item.opens=true; return item end
+        -- A small group label. More space above it than between rows separates the groups.
+        local function heading(text) list[#list+1]={heading=true,label=text,disabled=true} end
+        -- Read-only values with a meaning get a colored dot: ok, warn or error.
+        local function state_row(label,value,state,id)
+            local item=row(label.."   "..value,nil,false,nil,id or label)
+            item.status=state
+            return item
         end
         local function link(label,url,description,detail,id)
             local item=row(label.."   "..(detail or url),function() options.open_url(url) end,false,nil,id)
@@ -373,6 +395,7 @@ return function(make_sheet, send, options, help)
             row("Cancel update",function() request("cancel_steps"); refresh() end)
         end
         local function scope_row()
+            heading("Saved settings")
             choice("Save for",{"global","folder","file"},scope,function(v)
                 scopes[page]=v
                 request("apply",{category="save-scopes",values={[page]=v},scope="global"})
@@ -447,7 +470,7 @@ return function(make_sheet, send, options, help)
             end
         end
         if page=="Menu" then
-            for _,title in ipairs(sections) do local dest=title; row(dest,function() pick(dest) end) end
+            for _,title in ipairs(sections) do local dest=title; opens(row(dest,function() pick(dest) end)) end
         elseif page=="Confirm" then
             -- Keep the entire target visible, including long folder names and titles.
             local text=pending and pending.label or "Action expired"
@@ -493,21 +516,21 @@ return function(make_sheet, send, options, help)
                 end
             end
             if #(snap.pending or {})>0 then
-                row("Pending updates   "..#snap.pending,function() pick("AniList"); ui.push("Pending updates") end)
+                opens(row("Pending updates   "..#snap.pending,function() pick("AniList"); ui.push("Pending updates") end))
             end
             local lastfm_now=snap.lastfm or {}
             local listen_now=lastfm_now.listen or {}
             if listen_now.track and (listen_now.identity or {})[1]==snap.session then
                 local progress=listen_now.scrobbled and "Scrobbled" or listen_now.point and
                     (duration(listen_now.credited or 0).." of "..duration(listen_now.point)) or "Too short to scrobble"
-                row("Last.fm   "..progress,function() pick("Last.fm") end,false,nil,"Last.fm status")
+                opens(row("Last.fm   "..progress,function() pick("Last.fm") end,false,nil,"Last.fm status"))
             end
-            row("Why this match?",function() ui.push("Match evidence") end)
+            opens(row("Why this match?",function() ui.push("Match evidence") end))
             if snap.fingerprint_available then
                 row("Fingerprint this file",function() start_search("acoustid") end)
             end
-            row("View outgoing card",function() draft={}; replace=false; ui.push("Card preview") end)
-            row("Correct match",function() pick("Recognition & folders") end)
+            opens(row("View outgoing card",function() draft={}; replace=false; ui.push("Card preview") end))
+            opens(row("Correct match",function() pick("Recognition & folders") end))
             if snap.allowed and (snap.match or 0)>0 then
                 row("Correct episode",function()
                     local id, session, total=snap.match, snap.session, snap.total or 0
@@ -539,12 +562,12 @@ return function(make_sheet, send, options, help)
             end
             row(snap.hidden_file and "Share this file" or "Hide this file",function() request("hide_file"); refresh() end)
             row("Use this window for Discord",function() request("claim"); refresh() end)
-            if snap.match and snap.match>0 then row(valid_entry and ("AniList progress   "..entry.progress) or "View AniList progress",function() pick("AniList") end) end
+            if snap.match and snap.match>0 then opens(row(valid_entry and ("AniList progress   "..entry.progress) or "View AniList progress",function() pick("AniList") end)) end
         elseif page=="Match evidence" then
             row("Recognition   "..(snap.recognition_status or "Waiting"))
             row("Provider   "..(snap.provider or "local"))
-            row("Recognition rule   "..(snap.source_scope or "configuration"))
-            row("Match rule   "..(snap.match_scope or "configuration"))
+            row("Recognition set by   "..rule_from(snap.source_scope))
+            row("Match set by   "..rule_from(snap.match_scope))
             if snap.episode_review and snap.episode_review~="" then row("Review reason   "..snap.episode_review) end
             local names={kind="Media kind",title="Title",year="Year",season="Season",episode="Episode",tmdb="TMDB ID",imdb="IMDb ID"}
             for _,key in ipairs({"kind","title","year","season","episode","tmdb","imdb"}) do
@@ -570,7 +593,7 @@ return function(make_sheet, send, options, help)
             local slots=button_slots(appearance_opts())
             for i=1,2 do
                 local n=i
-                row("Button "..n.."   "..button_summary(slots[n]),function() ui.push("Button "..n) end)
+                opens(row("Button "..n.."   "..button_summary(slots[n]),function() ui.push("Button "..n) end))
             end
             row("Restore default buttons",function()
                 appearance_edit("button_slots",false); refresh(); ui.back()
@@ -637,7 +660,7 @@ return function(make_sheet, send, options, help)
             end
         elseif page=="Appearance" then
             local opts=appearance_opts()
-            row("Preview   "..(card.name or "mpv").." · "..(card.state or card.details or ""),function() ui.push("Card preview") end)
+            opens(row("Preview   "..(card.name or "mpv").." · "..(card.state or card.details or ""),function() ui.push("Card preview") end))
             scope_row()
             choice("Media layout",{"all","anime","audio","video","movie","tv","recording","stream"},layout,function(v)
                 layout=v; draft={}; replace=false; refresh()
@@ -649,22 +672,22 @@ return function(make_sheet, send, options, help)
             local private=opts.preset=="private"
             local large=opts.large_image or ((opts.art==false or private) and "off" or "cover")
             local slots=button_slots(opts)
-            row("Text   "..(opts.headline or opts.details_template or opts.state_template or "Preset layout"),
-                function() ui.push("Card text") end,false,nil,"Text")
-            row("Artwork & badge   "..large_image_names[large],function() ui.push("Artwork & badge") end,false,nil,"Artwork & badge")
-            row("Buttons   "..button_summary(slots[1])..(slots[2] and (" · "..button_summary(slots[2])) or ""),
-                function() ui.push("Card buttons") end,false,nil,"Buttons")
-            row("Timer & pause   "..(timer_names[opts.timer or (private and "off" or "progress")] or opts.timer),
-                function() ui.push("Timer & pause") end,false,nil,"Timer & pause")
-            row("Links   "..((opts.large_url or opts.details_url or opts.state_url) and "Set" or "None"),
-                function() ui.push("Card links") end,false,nil,"Links")
+            opens(row("Text   "..(opts.headline or opts.details_template or opts.state_template or "Preset layout"),
+                function() ui.push("Card text") end,false,nil,"Text"))
+            opens(row("Artwork & badge   "..large_image_names[large],function() ui.push("Artwork & badge") end,false,nil,"Artwork & badge"))
+            opens(row("Buttons   "..button_summary(slots[1])..(slots[2] and (" · "..button_summary(slots[2])) or ""),
+                function() ui.push("Card buttons") end,false,nil,"Buttons"))
+            opens(row("Timer & pause   "..(timer_names[opts.timer or (private and "off" or "progress")] or opts.timer),
+                function() ui.push("Timer & pause") end,false,nil,"Timer & pause"))
+            opens(row("Links   "..((opts.large_url or opts.details_url or opts.state_url) and "Set" or "None"),
+                function() ui.push("Card links") end,false,nil,"Links"))
             row("Reset saved appearance",function()
                 if not require_scope(scope) then return end
                 confirm("Clear appearance overrides for "..scope.." and show the inherited card",function()
                     request("clear",{category="appearance",scope=scope}); draft={}; replace=false; refresh()
                 end)
             end)
-            row("Panel look",function() ui.push("Panel look") end)
+            opens(row("Panel look",function() ui.push("Panel look") end))
             row("Apply",function()
                 if apply("appearance",edits()) then draft={}; replace=false; ui.back() end
             end,true)
@@ -725,7 +748,7 @@ return function(make_sheet, send, options, help)
                 false,nil,"Queued scrobbles")
             local status=lastfm_state.status or {}
             if status.error then row("Last problem   "..status.error,nil,false,nil,"Last problem") end
-            row("Recent scrobbles",function() ui.push("Recent scrobbles") end)
+            opens(row("Recent scrobbles",function() ui.push("Recent scrobbles") end))
             scope_row()
             local settings=snap.scrobbling or {}
             switch("Scrobbling",settings.enabled==true,function() apply("scrobbling",{enabled=not settings.enabled}) end)
@@ -909,7 +932,7 @@ return function(make_sheet, send, options, help)
                     confirm("Use "..names[value].." for "..scope,function() apply("sources",{source=value}) end)
                 end
             end,snap.source_scope=="configuration" and ("Inherited · "..label) or label,names,nil,source_help)
-            row("Source rule   "..(snap.source_scope or "configuration"))
+            row("Recognition set by   "..rule_from(snap.source_scope))
             local recognition=snap.recognition_options or {}
             switch("TV folder rules",recognition.tv_rules==true,function()
                 apply("recognition-options",{tv_rules=not recognition.tv_rules},"global")
@@ -922,7 +945,7 @@ return function(make_sheet, send, options, help)
             choice("AcoustID fingerprinting",{"auto","ask","off"},fingerprint,function(v)
                 apply("recognition-options",{fingerprint=v,confirm_fingerprint=v=="ask"},"global")
             end,nil,{auto="Automatic",ask="Ask",off="Off"})
-            row("Provider settings and credits",function() ui.push("Providers") end)
+            opens(row("Provider settings and credits",function() ui.push("Providers") end))
             -- One search form for every provider, prefilled with the current title.
             local provider=search_provider or (({["tmdb-movie"]="tmdb-movie",["tmdb-tv"]="tmdb-tv",tvmaze="tvmaze",
                 musicbrainz="musicbrainz",acoustid="musicbrainz",wikidata="tmdb-movie"})[snap.provider or ""] or "anilist")
@@ -1013,27 +1036,27 @@ return function(make_sheet, send, options, help)
                 if #(result.results or {})==0 then row("No results") end
             end
         elseif page=="Privacy & windows" then
-            local status_row=row("Discord status   "..(snap.reason or "Waiting"))
+            heading("Status")
+            local status_row=state_row("Discord status",snap.reason or "Waiting",sharing_state(snap.reason))
             status_row.tip="Read only. Shows whether this window can publish a full or generic card, or why sharing is paused or hidden. Other windows may publish their own cards."
-            local lookup_row=row("Online metadata   "..(snap.allowed and "Allowed" or "Blocked"))
+            local lookup_row=state_row("Online metadata",snap.allowed and "Allowed" or "Blocked",snap.allowed and "ok" or nil)
             lookup_row.tip="Read only. When allowed, supported providers receive the search title and relevant tags or episode numbers. When blocked, new lookups and AniList requests for this file are stopped. Private sessions and folder exclusions take priority."
-            local tracking_row=row("AniList tracking   "..(snap.track_allowed and "Eligible" or "Off or blocked"))
+            local tracking_row=state_row("AniList tracking",snap.track_allowed and "Eligible" or "Off or blocked",snap.track_allowed and "ok" or nil)
             tracking_row.tip="Read only. Shows whether current permissions allow counting watch time. The AniList page also shows whether this particular episode is confirmed and can update the list."
-            row("Local watch history",function() ui.push("Saved AniList data") end)
-            switch("Release idle Discord pin",snap.yield_idle_pin==true,function()
-                request("idle_pin",{enabled=not snap.yield_idle_pin}); refresh()
-            end)
             scope_row()
-            row("Folder filters",function() ui.push("Folder filters") end)
+            local sharing_names={full="Full card",generic="Generic card",hidden="Hidden"}
             choice("Discord",{"full","generic","hidden"},(snap.privacy or {}).mode or "full",function(v)
-                confirm("Set "..scope.." sharing to "..v,function() apply("privacy",{mode=v}) end)
+                local target=scope=="file" and "this file" or scope=="folder" and "this folder" or "all media"
+                confirm(v=="hidden" and "Hide the Discord card for "..target.."?" or
+                    "Share a "..sharing_names[v]:lower().." for "..target.."?",function() apply("privacy",{mode=v}) end)
+            end,nil,sharing_names)
+            switch("Track while hidden",tracking.without_sharing==true,function()
+                apply("tracking",{without_sharing=not tracking.without_sharing})
             end)
+            heading("This window")
             row(snap.private and "End private session" or "Start private session",function()
                 request("private",{enabled=not snap.private}); refresh()
             end)
-            row("Exclude this folder",function() confirm("Block lookups, tracking and Discord for this folder?",function()
-                apply("exclude",{blocked=true},"folder")
-            end) end)
             -- Timed hiding shows when it ends, with one action to resume early.
             local left=tonumber(snap.hidden_seconds) or 0
             if left>0 or snap.hidden_until_exit then
@@ -1062,9 +1085,15 @@ return function(make_sheet, send, options, help)
             row(snap.pinned and "Return to last-resumed window" or "Pin this window for Discord",function()
                 request(snap.pinned and "unpin" or "pin"); refresh()
             end)
-            switch("Track while hidden",tracking.without_sharing==true,function()
-                apply("tracking",{without_sharing=not tracking.without_sharing})
+            switch("Release idle Discord pin",snap.yield_idle_pin==true,function()
+                request("idle_pin",{enabled=not snap.yield_idle_pin}); refresh()
             end)
+            heading("More")
+            opens(row("Local watch history",function() ui.push("Saved AniList data") end))
+            opens(row("Folder filters",function() ui.push("Folder filters") end))
+            row("Exclude this folder",function() confirm("Block lookups, tracking and Discord for this folder?",function()
+                apply("exclude",{blocked=true},"folder")
+            end) end)
         elseif page=="Folder filters" then
             local settings=snap.folder_filter or {}
             local folders=settings.folders or {}
@@ -1109,7 +1138,7 @@ return function(make_sheet, send, options, help)
                     end)
                 end
             end
-            row("Listed folders   "..#folders,function() ui.push("Listed folders") end)
+            opens(row("Listed folders   "..#folders,function() ui.push("Listed folders") end))
             row("Add folder path",function() ui.text("Absolute folder path","",add) end)
             if settings.inherited==false then
                 row("Restore conf filter",function()
@@ -1242,7 +1271,7 @@ return function(make_sheet, send, options, help)
             switch("Step through episodes",updates.step~=false,function()
                 request("apply",{category="anilist-updates",values={step=updates.step==false},scope="global"}); refresh()
             end)
-            row("Pending updates   "..#(snap.pending or {}),function() ui.push("Pending updates") end)
+            opens(row("Pending updates   "..#(snap.pending or {}),function() ui.push("Pending updates") end))
             switch("Rewatch tracking",tracking.rewatch==true,function() apply("tracking",{rewatch=not tracking.rewatch}) end)
             if tracking.rewatch then
                 row("Start new viewing cycle",function()
@@ -1349,9 +1378,9 @@ return function(make_sheet, send, options, help)
             for _,group in ipairs(saved_groups) do
                 local name,count=group[1],0
                 for _,category in ipairs(group[2]) do count=count+(counts[category] or 0) end
-                row(name.."   "..count,function() filter=""; ui.push(name) end)
+                opens(row(name.."   "..count,function() filter=""; ui.push(name) end))
             end
-            row("Settings transfer",function() ui.push("Settings transfer") end)
+            opens(row("Settings transfer",function() ui.push("Settings transfer") end))
             local months=(snap.watch_retention or {}).months or 3
             row("Watch data retention   "..(months==0 and "Never expire" or months..(months==1 and " month" or " months")),function()
                 ui.text("Keep local watch data for months (0 for no expiry)",tostring(months),function(value)
@@ -1424,10 +1453,12 @@ return function(make_sheet, send, options, help)
                             if media then title,value="AniList "..media,label end
                         end
                     end
-                    row(title.."   "..value,function()
+                    local record_row=row(title.."   "..value,function()
                         if cat=="match" then record=item; ui.push("Saved match")
                         else clear(item.scope) end
-                    end,false,nil,cat..":"..item.scope).tip=description.." Record key "..item.scope
+                    end,false,nil,cat..":"..item.scope)
+                    record_row.tip=description.." Record key "..item.scope
+                    record_row.opens=cat=="match"
                 end
             end
             if shown==0 then row(count==0 and "No saved records" or filter=="" and "Loading records…" or "No matching records") end
@@ -1438,7 +1469,7 @@ return function(make_sheet, send, options, help)
                 if group[1]==page then
                     for _,key in ipairs(group[2]) do
                         local name,description=saved_categories[key][1],saved_categories[key][2]
-                        row(name.."   "..(counts[key] or 0),function() filter=""; ui.push("Saved: "..name) end).tip=description
+                        opens(row(name.."   "..(counts[key] or 0),function() filter=""; ui.push("Saved: "..name) end)).tip=description
                     end
                     break
                 end
@@ -1462,9 +1493,13 @@ return function(make_sheet, send, options, help)
             if build.commit then release=release.." · "..tostring(build.commit):sub(1,7) else release=release.." · source build" end
             if build.platform then release=release.." · "..build.platform.." "..(build.architecture or "") end
             row("Release   "..release,nil,false,nil,"Release")
-            row("Sharing   "..(snap.reason or "Waiting")); row("SDK   "..(snap.sdk or "Waiting"))
+            heading("Status")
+            state_row("Sharing",snap.reason or "Waiting",sharing_state(snap.reason))
+            local sdk=snap.sdk or "Waiting"
+            state_row("Discord connection",sdk=="Published" and "Connected" or sdk=="Cleared" and "Card cleared" or sdk,
+                sdk=="Published" and "ok" or (sdk:match("^Error") or sdk:match("timed out")) and "error" or nil)
             if (snap.last_published or 0)>0 then row("Last Discord publish   "..clock_time(snap.last_published)) end
-            row("Configuration   "..(snap.configured and "Received" or "Waiting"))
+            state_row("Settings",snap.configured and "Loaded" or "Waiting",snap.configured and "ok" or "warn")
             if options.helper_status then row("Python helper   "..options.helper_status()) end
             -- Hosted services show their last outcome and when it happened.
             local hosted=snap.hosted or {}
@@ -1474,15 +1509,16 @@ return function(make_sheet, send, options, help)
                 if service[1]=="tmdb-relay" and options.tmdb_key~="" then value="Not used · personal TMDB token" end
                 if entry and entry.retry_after then value=value.." · retry in "..entry.retry_after.." s" end
                 if entry and entry.time then value=value.." · "..os.date("%H:%M",math.floor(entry.time)) end
-                row(service[2].."   "..value,nil,false,nil,service[2])
+                state_row(service[2],value,entry and (entry.state=="OK" and "ok" or "warn") or nil)
             end
+            heading("This file")
             row("Publisher   "..(snap.owner and "This window" or "Other window"))
             row("Lookup   "..(snap.allowed and "Allowed" or "Blocked"))
             row("Recognition status   "..tostring(snap.recognition_status or "Waiting"))
             row("Recognition source   "..tostring(snap.provider or "local"))
-            row("Source rule   "..(snap.source_scope or "configuration"))
-            row("Match rule   "..(snap.match_scope or "configuration"))
-            row("Appearance rule   "..(snap.appearance_scope or "configuration"))
+            row("Recognition set by   "..rule_from(snap.source_scope))
+            row("Match set by   "..rule_from(snap.match_scope))
+            row("Appearance set by   "..rule_from(snap.appearance_scope))
             row("Tracking   "..(snap.track_allowed and "Eligible" or "Off or excluded"))
             if answer.last_read then row("Last list read   "..os.date("%H:%M:%S",math.floor(answer.last_read))) end
             if answer.last_write then row("Last list write   "..os.date("%H:%M:%S",math.floor(answer.last_write))) end

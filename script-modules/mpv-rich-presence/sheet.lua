@@ -4,7 +4,7 @@ local ok_input, input = pcall(require, "mp.input")
 -- ASS colors are BGR. The video output composites the alpha under the whole sheet.
 local default_theme = {black="050403", rail="050403", row="1B1816", hover="40352B", focus="594636",
     text="F7F3EF", muted="C2B8AD", accent="FFD9AF", ink="1B1008", rim="ABA096",
-    switch="5F5348", hint="18130F"}
+    switch="5F5348", hint="18130F", ok="8FD87B", warn="5AC4F2", error="707AFF"}
 local utf8_char = "[%z\1-\127\194-\244][\128-\191]*"
 local function escape(text)
     return (text:gsub("\\", "\\\239\187\191"):gsub("{", "\\{"):gsub("}", "\\}"))
@@ -42,10 +42,12 @@ local function advance(ch)
     if ch:match("%u") then return .49 end
     return .42
 end
+local font_scale=1
+local update_font
 local function measure(text,size)
     local width=0
     for ch in text:gmatch(utf8_char) do width=width+advance(ch) end
-    return math.ceil(width*size)
+    return math.ceil(width*size*font_scale)
 end
 local function display(text,size,space)
     text=tostring(text or ""):gsub("[%c]", " ")
@@ -57,7 +59,7 @@ local function fit(text,size,space)
     if measure(text,size)<=space then return escape(text) end
     local chars, remaining={}, math.max(0,space-size)
     for ch in text:gmatch(utf8_char) do
-        remaining=remaining-advance(ch)*size
+        remaining=remaining-advance(ch)*size*font_scale
         if remaining<0 then break end
         chars[#chars+1]=ch
     end
@@ -75,9 +77,51 @@ local function box(ass, x,y,r,b, color, opacity, radius, rim, rim_color)
     ass:draw_start(); ass:round_rect_cw(x,y,r,b,radius or 8); ass:draw_stop()
 end
 
+-- Icons are filled outlines drawn in panel coordinates, so they look the same with every font.
+-- ASS fills each path, so a chevron is a thin six-point shape rather than an open line.
+local function shape(ass, points, color, opacity)
+    ass:new_event(); ass:an(7); ass:pos(0,0)
+    ass:append("{\\shad0\\bord0\\1c&H"..color.."&\\1a&H"..alpha(opacity).."&}")
+    ass:draw_start(); ass:move_to(points[1],points[2])
+    for i=3,#points,2 do ass:line_to(points[i],points[i+1]) end
+    ass:draw_stop()
+end
+local icons={}
+-- Each icon fits a box about 9 px wide, centred on cx,cy.
+function icons.right(ass,cx,cy,color,opacity)
+    local x,y,s,t=cx-3,cy-4.5,4.5,1.7
+    shape(ass,{x,y, x+t,y, x+s+t,y+s, x+t,y+2*s, x,y+2*s, x+s,y+s},color,opacity)
+end
+function icons.down(ass,cx,cy,color,opacity)
+    local x,y,s,t=cx-4.5,cy-2.5,4.5,1.7
+    shape(ass,{x,y, x+s,y+s, x+2*s,y, x+2*s,y+t, x+s,y+s+t, x,y+t},color,opacity)
+end
+function icons.external(ass,cx,cy,color,opacity)
+    local x,y,s,t=cx-4.5,cy-4.5,9,1.6
+    shape(ass,{x,y+s-t, x+s-t-1.2,y+t+1.2, x+s-1.2,y+t+2.4, x+t,y+s},color,opacity)
+    shape(ass,{x+3.2,y, x+s,y, x+s,y+s-3.2, x+s-t,y+s-3.2, x+s-t,y+t, x+3.2,y+t},color,opacity)
+end
+function icons.dot(ass,cx,cy,color,opacity)
+    box(ass,cx-3.5,cy-3.5,cx+3.5,cy+3.5,color,opacity,3.5)
+end
+
+-- The user's osd-font, so text looks like mpv's own OSD. With mpv's default font, Windows keeps
+-- Segoe UI, whose widths the table above holds; other fonts are measured a little wider, so text
+-- is cut with an ellipsis rather than drawn past its column. The name goes inside an ASS tag, so
+-- braces and backslashes are dropped from it.
+local font="sans-serif"
+function update_font()
+    local name=mp.get_property("options/osd-font","")
+    name=type(name)=="string" and name:gsub("[{}\\]","") or ""
+    if not name:match("%S") or name=="sans-serif" then
+        name=package.config:sub(1,1)=="\\" and "Segoe UI" or "sans-serif"
+    end
+    font=name
+    font_scale=name=="Segoe UI" and 1 or 1.1
+end
 local function label(ass, x,y, text, size, color, opacity, align, bold, clip)
     ass:new_event(); ass:an(align or 7); ass:pos(x,y)
-    ass:append("{\\fnSegoe UI\\fs"..size.."\\b"..(bold and 1 or 0).."\\bord0\\shad0\\q2\\1c&H"..color..
+    ass:append("{\\fn"..font.."\\fs"..size.."\\b"..(bold and 1 or 0).."\\bord0\\shad0\\q2\\1c&H"..color..
         "&\\alpha&H"..alpha(opacity).."&"..(clip or "").."}"..text)
 end
 
@@ -160,7 +204,7 @@ return function(model)
     local mouse_section = model.compact and "rich-presence-ask" or "rich-presence-panel"
     local ui = {open=false, page="Menu", memory={}, stack={}, hits={}}
     local overlay, layout, refresh_timer, toast_timer, hover_timer, animation_timer
-    local dropdown_timer, pointer_action
+    local dropdown_timer, pointer_action, focus_timer
     local last_frame, last_terminal
     local keys, editing, pressed, hovered, tooltip, drag, dropdown = {}
     local stop_edit,controls
@@ -171,7 +215,11 @@ return function(model)
     local function dimensions()
         local w,h = mp.get_osd_size()
         if not w or w<=0 or not h or h<=0 then return end
-        local factor = math.max(.76, math.min(h/740, 2.4)) * (model.scale or 1)
+        -- Follow mpv's own OSD: scale with the window, or with the display's DPI scale when
+        -- osd-scale-by-window is off.
+        local base = mp.get_property_native("osd-scale-by-window",true)==false
+            and (tonumber(mp.get_property_native("display-hidpi-scale",1)) or 1) or h/740
+        local factor = math.max(.76, math.min(base, 2.4)) * (model.scale or 1)
         factor = math.min(factor, w/300, h/380)
         return w/factor,h/factor,factor
     end
@@ -239,11 +287,10 @@ return function(model)
             for _,item in ipairs(layout.nav) do
                 local active = item.title==layout.page
                 local highlight = hovered==item.key and motion.hover or 0
-                if active or highlight>0 then
-                    box(ass,item.x,item.y,item.r,item.b,theme.focus,(active and .82 or .58*highlight)*shell,8)
-                end
-                if active then
-                    box(ass,item.x+4,item.y+7,item.x+7,item.b-7,theme.accent,.92*shell,1.5)
+                -- Keyboard focus in the sidebar gets an outline, the open page a tint.
+                local ring = item.focused and .9*shell or nil
+                if active or highlight>0 or ring then
+                    box(ass,item.x,item.y,item.r,item.b,theme.focus,(active and .82 or .58*highlight)*shell,8,ring,ring and theme.accent)
                 end
                 draw_cell(ass,item,item.display,item.x+13,item.y+5,item.r-8,15,active and theme.text or theme.muted,shell)
             end
@@ -256,17 +303,22 @@ return function(model)
             local focus = item.focused and motion.focus or 0
             local inset = is_pressed and 1 or 0
             local x,y,r,b = item.x+inset,item.y+inset,item.r-inset,item.b-inset
-            if item.plain then
+            if item.heading then
+                -- A group label sits low in its slot, so the space above it separates the groups.
+                label(ass,x+5+offset,y+13+rise,item.display.full,12,theme.muted,.9*content,nil,true)
+            elseif item.plain then
                 draw_cell(ass,item,item.display,x+5+offset,y+5+rise,item.r-9,15,theme.text,content)
             elseif item.primary or is_pressed then
                 box(ass,x,y,r,b,theme.accent,(is_pressed and .81 or .96)*content)
             else
-                box(ass,x,y,r,b,theme.row,(item.disabled and .35 or .61)*content)
+                -- Read-only rows carry no fill. Actions get an accent-tinted fill so they read as buttons.
+                if item.disabled then box(ass,x,y,r,b,theme.row,.22*content)
+                elseif item.action then box(ass,x,y,r,b,theme.hover,.62*content)
+                else box(ass,x,y,r,b,theme.row,.61*content) end
                 local emphasis = math.max(.76*focus,.52*highlight)
-                if emphasis>0 then box(ass,x,y,r,b,theme.focus,emphasis*content) end
-            end
-            if not item.plain and item.focused and not item.primary and not is_pressed then
-                box(ass,x+4,y+7,x+7,b-7,theme.accent,focus*content,1.5)
+                -- Keyboard focus adds an accent outline to the tint; hover is the tint alone.
+                local ring = item.focused and focus*.9*content or nil
+                if emphasis>0 then box(ass,x,y,r,b,theme.focus,emphasis*content,nil,ring,ring and theme.accent) end
             end
             local color = (item.primary or is_pressed) and theme.ink or (item.disabled and theme.muted or theme.text)
             if item.editor and editing then
@@ -286,15 +338,21 @@ return function(model)
                         (pressed==button.key and .95 or .46+.42*active)*content,7)
                     label(ass,(button.x+button.r)/2,y+2+rise,button.title,19,theme.accent,content,8,true)
                 end
-            elseif not item.plain then
+            elseif not item.plain and not item.heading then
                 draw_cell(ass,item,item.display,x+13+offset,y+5+rise,item.label_right,15,color,content,false,item.primary)
             end
             if item.value then
-                local color = item.primary and theme.ink or (item.disabled and theme.muted or theme.accent)
+                -- Accent marks what can be changed. Read-only values use body text, status its own color.
+                local status = item.status and (theme[item.status] or default_theme[item.status])
+                local color = item.primary and theme.ink or status or (item.disabled and theme.text or theme.accent)
                 draw_cell(ass,item,item.value,item.label_right+12,y+6+rise,item.value_right,14,color,content,true)
+                if status then
+                    local start=item.value.overflow>0 and item.label_right+12 or item.value_right-measure(item.value_text,14)
+                    icons.dot(ass,start-8,y+14+rise,status,content)
+                end
             end
-            if item.fn and item.toggle==nil and (item.adjust or item.dropdown or not item.value or item.link) and not item.primary then
-                label(ass,r-10,y+4+rise,item.link and "↗" or item.dropdown and "⌄" or "›",16,theme.accent,.8*content,9)
+            if item.icon then
+                icons[item.icon](ass,r-14,y+14+rise,theme.accent,.85*content)
             end
             if item.toggle~=nil then
                 local sx = r-46
@@ -377,6 +435,11 @@ return function(model)
         paint(ass,layout.w,layout.h)
     end
 
+    -- Rows the keyboard can land on: not group labels, read-only values or disabled actions.
+    local function selectable(row)
+        return not row.heading and not row.disabled and (row.run or row.adjust or row.editor) ~= nil
+    end
+
     local function stop_animation()
         if animation_timer then animation_timer:kill(); animation_timer=nil end
     end
@@ -395,6 +458,7 @@ return function(model)
         if motion.hint==0 then tooltip=nil end
         if not ui.open and motion.shell==0 then
             remove_overlay()
+            if model.backdrop then model.backdrop() end
             layout=nil
         else
             render()
@@ -414,6 +478,7 @@ return function(model)
 
     local function clear_hover(immediate)
         if hover_timer then hover_timer:kill(); hover_timer=nil end
+        if focus_timer then focus_timer:kill(); focus_timer=nil end
         hovered=nil
         motion.hover,tweens.hover=0,nil
         motion.scroll,tweens.scroll=0,nil
@@ -535,10 +600,10 @@ return function(model)
     function ui.close()
         if not ui.open then return end
         ui.open=false
+        ui.keyboard,ui.sidebar=nil,nil
         ui.dismiss_choices(false)
         if editing and editing.dialog and input.terminate then input.terminate() end
         if model.avatar then model.avatar() end
-        if model.backdrop then model.backdrop() end
         clear_hover(true)
         if refresh_timer then refresh_timer:kill(); refresh_timer=nil end
         mp.unobserve_property(ui.draw)
@@ -562,6 +627,8 @@ return function(model)
             layout=nil
             motion.shell=0
         end
+        -- The blur stays behind the panel while it fades out, then goes with it.
+        if not tweens.shell and model.backdrop then model.backdrop() end
     end
 
     local function show_page(page, direction)
@@ -662,6 +729,13 @@ return function(model)
             end
         end
         mem.focus=math.max(1,math.min(#rows,mem.focus))
+        if rows[mem.focus] and not selectable(rows[mem.focus]) then
+            -- A page opens on its first row the keyboard can use, such as Confirm on a confirmation.
+            local i=mem.focus
+            while rows[i] and not selectable(rows[i]) do i=i+1 end
+            if not rows[i] then i=mem.focus; while rows[i] and not selectable(rows[i]) do i=i-1 end end
+            if rows[i] then mem.focus=i end
+        end
         mem.id=rows[mem.focus] and rows[mem.focus].id
         local w,h,factor = dimensions()
         if not w then
@@ -694,7 +768,9 @@ return function(model)
         end
         scale=factor
         local left,right,pane,wide,position,min_top,max_bottom = columns(w,h)
-        local available = math.max(1,math.floor((math.min(h*(model.compact and .76 or .57)-min_top,max_bottom-min_top)-88)/row_step))
+        -- Sidebar focus ends when the sidebar does, for example after the window gets smaller.
+        if not wide then ui.sidebar=nil end
+        local available = math.max(1,math.floor((math.min(h*(model.compact and .76 or .80)-min_top,max_bottom-min_top)-88)/row_step))
         local shown = math.max(1,math.min(#rows,available))
         local height = 88+row_step*math.max(shown,wide and #model.sections or 0)
         local top = position:match("^bottom%-") and math.max(min_top,max_bottom-height) or min_top
@@ -737,6 +813,7 @@ return function(model)
                     go()
                 end,page,model.help and model.help(page))
                 item.display=display(page,15,item.r-item.x-21)
+                item.focused=ui.sidebar==i
             end
         end
         mem.top=math.max(1,math.min(mem.top,math.max(1,#rows-available+1)))
@@ -761,14 +838,19 @@ return function(model)
             else
                 item=hit(layout.rows,pane+8,y,right-8,y+row_height,i,key,not row.disabled and row.run or nil,row.label,row.tip)
             end
-            item.focused,item.disabled,item.primary,item.toggle,item.adjust,item.plain = mem.focus==i,row.disabled,row.primary,row.toggle,row.adjust,row.plain
-            item.editor,item.dropdown=row.editor,row.dropdown
+            item.focused,item.disabled,item.primary,item.toggle,item.adjust,item.plain = mem.focus==i and not ui.sidebar,row.disabled,row.primary,row.toggle,row.adjust,row.plain
+            item.editor,item.dropdown,item.heading,item.status=row.editor,row.dropdown,row.heading,row.status
             item.avatar=row.avatar
             local title,value=row.label:match("^(.-)   (.+)$")
+            if row.heading then title,value=nil,nil end
             item.caption,item.value_text,item.link=title or row.label,value,row.link
             if item.stepper then value=nil end
+            -- A chevron only where a row opens a page; dropdowns and links get their own glyph.
+            item.icon=not row.disabled and not row.primary and row.toggle==nil and
+                (row.link and "external" or row.dropdown and "down" or row.opens and "right") or nil
+            item.action=item.fn~=nil and not item.icon and not row.adjust and not row.stepper and row.toggle==nil and not row.primary
             local label_left=item.x+(row.plain and 5 or 13)
-            local inset=row.avatar and 52 or (row.adjust or row.dropdown or row.link or (item.fn and not value)) and 26 or 11
+            local inset=row.avatar and 52 or item.icon and 26 or 11
             item.label_right=item.r-inset
             if row.toggle~=nil then
                 item.label_right=item.r-49
@@ -776,7 +858,7 @@ return function(model)
                 item.value_right=item.label_right
                 local space=item.value_right-label_left-12
                 local title_width=measure(title,15)+6
-                local value_width=measure(value,14)+4
+                local value_width=measure(value,14)+4+(row.status and 13 or 0)
                 local value_space=math.min(value_width,space-math.min(title_width,math.floor(space*.48)))
                 item.label_right=item.value_right-value_space-12
                 item.value=display(value,14,value_space)
@@ -791,7 +873,8 @@ return function(model)
         elseif model.compact then
             hit(layout.footer,right-38,top+6,right-8,top+34,"close","close",ui.close,"×",
                 "Dismiss this prompt and keep the update for later.")
-            hit(layout.footer,pane+8,bottom-35,right-8,bottom-7,"later","later",ui.close,model.footer(),
+            hit(layout.footer,pane+8,bottom-35,right-8,bottom-7,"later","later",ui.close,
+                model.footer()..(ui.keyboard and "" or " · Tab for keys"),
                 "Keep this update for later and let mpv continue.")
         elseif ui.page=="Appearance" then
             local mid=(pane+right)/2
@@ -804,9 +887,9 @@ return function(model)
                 end
             end
         else
-            local title=ui.page=="Menu" and "Close" or "Back"
-            hit(layout.footer,pane+8,bottom-35,right-8,bottom-7,"back","back",ui.back,title,
-                ui.page=="Menu" and "Close the panel." or "Return to the previous page.")
+            local closes=ui.page=="Menu" or (wide and #ui.stack<=1)
+            hit(layout.footer,pane+8,bottom-35,right-8,bottom-7,"back","back",ui.escape,closes and "Close" or "Back",
+                closes and "Close the panel." or "Return to the previous page.")
         end
         if #rows>shown then
             local size=shown*row_step-3
@@ -920,12 +1003,74 @@ return function(model)
             ui.draw()
             return
         end
+        if ui.sidebar and layout and layout.wide then
+            ui.sidebar=math.max(1,math.min(#model.sections,ui.sidebar+delta))
+            ui.draw()
+            return
+        end
         local mem=ui.memory[ui.page]
         clear_hover(false)
+        -- Read-only rows and group labels are skipped. HOME and END search inward from the ends.
+        local rows=model.rows(ui.page)
+        local i=math.max(1,math.min(#rows,mem.focus+delta))
+        local direction=delta<0 and -1 or 1
+        if math.abs(delta)>#rows then direction=-direction end
+        while rows[i] and not selectable(rows[i]) do i=i+direction end
+        if not rows[i] and math.abs(delta)==1 then
+            -- Nothing usable further on: scroll instead, so read-only rows can still be read.
+            mem.top=math.max(1,(mem.top or 1)+delta)
+            mem.reveal=false
+            ui.draw()
+            return
+        end
+        if rows[i] then mem.focus=i end
+        -- With nothing usable above, show the page from the top, labels and status included.
+        local above=false
+        for k=1,mem.focus-1 do if selectable(rows[k]) then above=true; break end end
+        if not above then mem.top=1 end
         mem.id=nil
-        mem.focus=mem.focus+delta
         mem.reveal=true
         ui.draw()
+        -- After a short pause, show the focused row's help, as hovering does.
+        focus_timer=mp.add_timeout(.6,function()
+            focus_timer=nil
+            if not layout or hovered or dropdown or editing then return end
+            for _,item in ipairs(layout.rows) do
+                if item.focused and item.tip then
+                    tooltip=make_tip(item)
+                    animate("hint",.18,1,.13)
+                    render()
+                    break
+                end
+            end
+        end)
+    end
+
+    -- Esc and Back on a section page opened from the sidebar close the panel. Going back would
+    -- open the section list, which repeats the sidebar.
+    function ui.escape()
+        if dropdown then ui.dismiss_choices(); return end
+        if layout and layout.wide and #ui.stack<=1 then
+            if model.before_leave and model.before_leave(ui.page,ui.close)==false then return end
+            if model.leaving then model.leaving(ui.page) end
+            ui.close()
+        else ui.back() end
+    end
+
+    -- Left and Backspace go back. On a section page beside the sidebar they move focus to the sidebar.
+    function ui.leave()
+        if dropdown then ui.dismiss_choices(); return end
+        if layout and layout.wide and #ui.stack<=1 then
+            for i,name in ipairs(model.sections) do if name==ui.page then ui.sidebar=i end end
+            ui.sidebar=ui.sidebar or 1
+            clear_hover(true)
+            ui.draw()
+        else ui.back() end
+    end
+
+    function ui.toggle_sidebar()
+        if not layout or not layout.wide or dropdown then return end
+        if ui.sidebar then ui.sidebar=nil; ui.draw() else ui.leave() end
     end
 
     local function activate(delta)
@@ -933,13 +1078,20 @@ return function(model)
             if delta==-1 then ui.dismiss_choices() else choose_entry(dropdown.focus) end
             return
         end
+        if ui.sidebar and layout and layout.wide then
+            if delta==-1 then return end
+            local item=layout.nav[ui.sidebar]
+            ui.sidebar=nil
+            if item and item.title~=ui.page then item.fn() else ui.draw() end
+            return
+        end
         local mem=ui.memory[ui.page]
         mem.reveal=true
         local row=model.rows(ui.page)[mem.focus]
-        if row and not row.disabled then
-            if delta and row.adjust then row.adjust(delta)
-            elseif row.run and (not delta or (delta==1 and row.dropdown)) then row.run() end
-            ui.draw()
+        if row and not row.disabled and delta and row.adjust then row.adjust(delta); ui.draw()
+        elseif delta==-1 and not model.compact then ui.leave()
+        elseif row and not row.disabled and row.run and (not delta or (delta==1 and (row.dropdown or row.opens))) then
+            row.run(); ui.draw()
         end
     end
 
@@ -1123,14 +1275,29 @@ return function(model)
     mp.set_key_bindings(bindings,mouse_section,"force")
 
     controls=function()
-        if not model.compact or not dimensions() then
+        local function keys()
             bind("HOME",function() focus(-100000) end); bind("END",function() focus(100000) end)
             bind("UP",function() focus(-1) end,{repeatable=true})
             bind("DOWN",function() focus(1) end,{repeatable=true})
             bind("LEFT",function() activate(-1) end); bind("RIGHT",function() activate(1) end)
             bind("ENTER",function() activate() end)
         end
-        bind("ESC",model.compact and ui.close or ui.back)
+        if not model.compact or not dimensions() or ui.keyboard then
+            keys()
+            if not model.compact then
+                bind("BS",ui.leave)
+                bind("TAB",ui.toggle_sidebar)
+            end
+        elseif model.compact then
+            -- The ask prompt leaves the arrow keys to mpv for seeking until Tab asks for them.
+            bind("TAB",function()
+                ui.keyboard=true
+                mp.remove_key_binding("rich_presence_ask_TAB")
+                keys()
+                ui.draw()
+            end)
+        end
+        bind("ESC",model.compact and ui.close or ui.escape)
         mp.enable_key_bindings(mouse_section,"allow-hide-cursor")
     end
 
@@ -1225,14 +1392,20 @@ return function(model)
         if toast_timer then toast_timer:kill() end
         tweens={}
         stop_animation()
+        -- A toast can cut a fade-out short; the blur goes with the panel.
+        if model.backdrop then model.backdrop() end
         layout=nil
         motion.shell=0
         local ass=assdraw.ass_new()
         local res=math.floor(w*720/h)
-        local right=res-16
+        -- Top right, clear of the bottom OSC and the subtitles, and below a top bar if one is shown.
+        update_font()
+        local margins=mp.get_property_native("user-data/osc/margins",{})
+        local right=res-16-res*(margins.r or 0)
         local left=math.max(8,right-460)
-        box(ass,left,644,right,704,theme.black,.92,12,.34,theme.rim)
-        label(ass,left+16,662,fit(message,18,right-left-32),18,theme.text,1)
+        local top=math.max(16,16+720*(margins.t or 0))
+        box(ass,left,top,right,top+60,theme.black,.92,12,.34,theme.rim)
+        label(ass,left+16,top+18,fit(message,18,right-left-32),18,theme.text,1)
         paint(ass,res,720)
         toast_timer=mp.add_timeout(4,function()
             if not ui.open then remove_overlay() end
@@ -1258,7 +1431,10 @@ return function(model)
         motion.page,motion.focus=1,1
         animate("shell",math.max(.20,motion.shell),1,.18)
         controls()
+        update_font()
         mp.observe_property("osd-dimensions","native",ui.draw)
+        mp.observe_property("osd-scale-by-window","native",ui.draw)
+        mp.observe_property("display-hidpi-scale","native",ui.draw)
         mp.observe_property("user-data/osc/margins","native",ui.draw)
         mp.observe_property("mouse-pos","native",ui.mouse_moved)
         model.refresh()

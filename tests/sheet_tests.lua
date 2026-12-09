@@ -70,7 +70,8 @@ local function verify()
     ui.draw()
     assert(ui.memory.Test.top==4,"Refresh reset the scroll offset")
     bindings.UP()
-    assert(ui.memory.Test.top==2 and ui.memory.Test.focus==2,"Keyboard did not reveal the focused row")
+    -- Only a read-only row sits above, so the page scrolls to the top and shows it too.
+    assert(ui.memory.Test.top==1 and ui.memory.Test.focus==2,"Keyboard did not reveal the focused row")
     for i=1,30 do table.insert(rows,1,{id="above"..i,label="Inserted "..i}) end
     ui.draw()
     assert(ui.memory.Test.focus==32 and ui.memory.Test.top>2 and ui.memory.Test.top<=32,
@@ -292,7 +293,8 @@ local function verify()
     assert(m("e\204\129",15)==m("e",15),"A combining accent added width")
     assert(m("日本語",15)>=m("abc",15)*2,"CJK text was measured too narrow")
     assert(m("\240\159\145\141\240\159\143\189",15)==m("\240\159\145\141",15),"A skin tone modifier added width")
-    assert(m("\240\159\145\169\226\128\141\240\159\146\187",15)==2*m("\240\159\145\169",15),"A zero-width joiner added width")
+    -- Rounding may differ by a pixel when the measured font is not Segoe UI.
+    assert(math.abs(m("\240\159\145\169\226\128\141\240\159\146\187",15)-2*m("\240\159\145\169",15))<=1,"A zero-width joiner added width")
     assert(m("مرحبا بالعالم",15)>0 and m("שלום",15)>0,"Right-to-left text had no width")
     -- With animations off, cut-off text gets a tooltip with the full value.
     local long_value="Full value "..string.rep("long text ",20)
@@ -851,6 +853,55 @@ local function verify()
     mouse_bindings[3][3]()
     mouse_bindings[3][4]()
     assert(closed_popup and not compact.open and not mouse_enabled)
+    -- Keyboard: read-only rows and labels are skipped, help follows focus, and the sidebar is reachable.
+    width,height=1280,720
+    local kinds={{heading=true,label="Status",disabled=true},{id="state",label="Discord   Connected",status="ok",disabled=true},
+        {id="go",label="Open a page",run=function() end,opens=true,tip="Opens another page."},
+        {id="info",label="Value   Fixed",disabled=true},
+        {id="act",label="Do it now",run=function() end,tip="Runs at once."}}
+    local keyboard_closed=0
+    local nav=sheet({sections={"Alpha","Beta"},animate=false,rows=function() return kinds end,refresh=function() end,
+        closed=function() keyboard_closed=keyboard_closed+1 end})
+    nav.show("Alpha")
+    assert(nav.memory.Alpha.focus==3,"The page did not open on its first usable row")
+    local found={}
+    for _,hit in ipairs(nav.hits) do found[hit.key]=hit end
+    assert(found["row:go"].icon=="right" and not found["row:go"].action,"A page row lost its chevron")
+    assert(found["row:act"].action and not found["row:act"].icon,"An action row looked like navigation")
+    assert(found["row:state"].status=="ok" and found["row:state"].disabled,"A status row lost its state")
+    bindings.DOWN()
+    assert(nav.memory.Alpha.focus==5,"Focus stopped on a read-only row")
+    timers[#timers].fn()
+    assert(paint:find("Runs at once.",1,true),"Keyboard focus did not show the row's help")
+    bindings.LEFT()
+    assert(nav.sidebar==1,"Left did not move focus to the sidebar")
+    bindings.DOWN()
+    bindings.ENTER()
+    assert(nav.page=="Beta" and not nav.sidebar,"Enter in the sidebar did not open the section")
+    bindings.TAB()
+    assert(nav.sidebar==2,"Tab did not move focus to the sidebar")
+    bindings.TAB()
+    assert(not nav.sidebar,"Tab did not return focus to the rows")
+    bindings.ESC()
+    assert(not nav.open and keyboard_closed==1,"Esc beside the sidebar opened the section list instead of closing")
+    -- Below the last usable row, Down scrolls so long read-only lists can still be read.
+    for i=6,60 do kinds[i]={id="ro"..i,label="Value "..i.."   "..i,disabled=true} end
+    nav.show("Alpha")
+    bindings.END()
+    local top=nav.memory.Alpha.top or 1
+    bindings.DOWN()
+    assert((nav.memory.Alpha.top or 1)>top and nav.memory.Alpha.focus==5,"Down did not scroll past the last usable row")
+    nav.close()
+    for i=60,6,-1 do kinds[i]=nil end
+    -- The ask prompt keeps the arrow keys for mpv until Tab.
+    local ask_closed=0
+    local prompt=sheet({sections={},animate=false,compact=true,rows=function() return kinds end,refresh=function() end,
+        closed=function() ask_closed=ask_closed+1 end,footer=function() return "Later" end,position=function() return "top-right" end})
+    prompt.show("Results")
+    assert(not bindings.DOWN and bindings.TAB and paint:find("Tab for keys",1,true),"The ask prompt took the arrow keys")
+    bindings.TAB()
+    assert(bindings.DOWN and bindings.ENTER and not paint:find("Tab for keys",1,true),"Tab did not give the prompt the keys")
+    prompt.close()
     -- Outside Windows the panel images go to private files made by os.tmpname, not guessable /tmp names.
     local made,real_config,real_tmpname=0,package.config,os.tmpname
     package.config="/"..real_config:sub(2)
