@@ -79,7 +79,7 @@ Press **Alt+p** in mpv. Use the mouse, or the arrow keys with Enter and Escape. 
     <td align="center" width="50%"><img src="screenshots/panel-buttons.png" alt="Button 2 set to My AniList profile, with the card preview showing both buttons"><br><sub><b>Buttons</b> update the preview before you apply</sub></td>
   </tr>
   <tr>
-    <td align="center"><img src="screenshots/panel-pending.png" alt="Pending updates with Review now, a checked update and the two update settings"><br><sub><b>Pending updates</b> can be checked and applied without replaying</sub></td>
+    <td align="center"><img src="screenshots/panel-pending.png" alt="Pending updates with the two update settings and a checked update ready to apply"><br><sub><b>Pending updates</b> can be checked and applied without replaying</sub></td>
     <td align="center"><img src="screenshots/panel-anilist.png" alt="AniList page with the connected account, list entry and watch time"><br><sub><b>AniList</b> account, entry and watch time</sub></td>
   </tr>
   <tr>

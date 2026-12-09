@@ -28,6 +28,7 @@ Every change, version by version. The [release notes](https://github.com/Sirye8/
 - Changing the accent, opacity or blur of a customized High contrast theme is saved again.
 - Pressing the menu key with unapplied card edits asks to apply, discard or keep editing instead of dropping them.
 - Focus stays on the picked search result when several results share a title.
+- The main action, such as **Update AniList** in the ask prompt, shows its keyboard focus outline outside its fill, where it can be seen.
 - **Save for → Folder** stops counting after 1,000 files or 300 folders, so a large library or network share can't freeze mpv.
 
 ### Fixed
@@ -49,6 +50,7 @@ Every change, version by version. The [release notes](https://github.com/Sirye8/
 - `rich-presence.conf` lines that are missing fall back to the bundled defaults.
 - The panel shows the TMDB key the helper actually uses.
 - A declined AniList sign-in reports the error at once instead of waiting three minutes.
+- Songs match and get album art when MusicBrainz or the Cover Art Archive is slow to connect. Lookups wait up to 10 seconds instead of 4, and covers up to 20.
 
 ### Security
 
