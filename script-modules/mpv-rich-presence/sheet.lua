@@ -279,7 +279,7 @@ return function(model)
                 local clip=string.format("\\clip(%d,%d,%d,%d)",math.ceil(left),math.floor(y),math.floor(right),math.ceil(b))
                 label(ass,left-shift,y+5,escape(value),15,theme.text,content,nil,false,clip)
             elseif item.stepper then
-                label(ass,(x+r)/2,y+5+rise,item.caption.."  "..item.value_text,15,theme.text,content,8,true)
+                label(ass,(x+r)/2,y+5+rise,escape(item.caption.."  "..item.value_text),15,theme.text,content,8,true)
                 for _,button in ipairs(item.stepper) do
                     local active=hovered==button.key and motion.hover or 0
                     box(ass,button.x+2,y+2,button.r-2,b-2,theme.hover,
@@ -308,7 +308,7 @@ return function(model)
             local inset = pressed==item.key and 1 or 0
             box(ass,item.x+inset,item.y+inset,item.r-inset,item.b-inset,
                 item.primary and theme.accent or theme.hover,(item.primary and .95 or .38+.48*emphasis)*shell)
-            label(ass,item.x+12,item.y+5+inset,item.title,14,item.primary and theme.ink or theme.accent,shell,nil,true)
+            label(ass,item.x+12,item.y+5+inset,escape(item.title),14,item.primary and theme.ink or theme.accent,shell,nil,true)
         end
         if layout.scroll then
             local scroll = layout.scroll

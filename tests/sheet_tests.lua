@@ -375,6 +375,12 @@ local function verify()
     may_close=true
     guarded.show()
     assert(not guarded.open,"The menu key did not close the panel")
+    -- Footer text from the model is escaped, so braces in it cannot start ASS tags.
+    local braced=sheet({sections={},animate=false,compact=true,rows=same_titles,refresh=function() end,
+        closed=function() end,footer=function() return "Later {\\b1}" end,position=function() return "top-right" end})
+    braced.show("Results")
+    assert(paint:find("Later \\{",1,true) and not paint:find("Later {",1,true),"Footer text was not escaped")
+    braced.close()
     local model,job,opened,applied,choices,select_choice,typed,last_request
     local menu=dofile(modules.."/menu.lua")(function(value)
         model=value
