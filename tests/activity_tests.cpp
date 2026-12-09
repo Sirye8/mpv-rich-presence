@@ -4,15 +4,65 @@
 #include <fstream>
 #include <iostream>
 #include "mpv_rich_presence/string_utils.hpp"
+#include "mpv_rich_presence/profiles.hpp"
+#include <sqlite3.h>
 
 using namespace mpvrp;
 using nlohmann::json;
 
 static const discord_api_importer* mpvrp_test_api = nullptr;
 
+// A read that fails partway must not share with stale rules, and must not hide what changed from the next read.
+static bool failed_profile_reads_block_sharing()
+{
+    const auto fail = [](const char* why) { std::cerr << "profiles: " << why << "\n"; return false; };
+    const auto directory = std::filesystem::temp_directory_path() /
+        ("mpvrp-profiles-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(directory);
+    const auto database = directory / "profiles.sqlite3";
+    bool passed = false;
+    {
+        rich_presence_state state;
+        state.store = std::make_unique<profile_store>(database);
+        state.config_received = true;
+        state.media_has_video = true;
+        state.store->put("folder-filter","global",{{"mode","disabled"}});
+        state.store->put("exclude","file:/media/private.mkv",{{"blocked",true}});
+        state.current_file_path = state.scope_path = "/media/shared.mkv";
+        read_profiles(state);
+        if (!local_permission(state)) return fail("an allowed file was blocked");
+
+        // The next file is excluded, and the user also pins a new match. The database fails partway through.
+        state.store->put("match","global",{{"anilist",5}});
+        sqlite3* raw = nullptr;
+        sqlite3_open(path_utf8(database).c_str(), &raw);
+        sqlite3_exec(raw, "UPDATE records SET value='{' WHERE category='folder-filter'", nullptr, nullptr, nullptr);
+        state.current_file_path = state.scope_path = "/media/private.mkv";
+        state.force_update = false;
+        bool threw = false;
+        try { read_profiles(state); } catch (const std::exception&) { threw = true; }
+        if (!threw) return fail("the broken row did not fail the read");
+        if (local_permission(state)) return fail("an unread exclusion still allowed sharing");
+        if (state.correction.contains("anilist")) return fail("a failed read changed some rules");
+
+        sqlite3_exec(raw, "UPDATE records SET value='{\"mode\":\"disabled\"}' WHERE category='folder-filter'",
+            nullptr, nullptr, nullptr);
+        sqlite3_close(raw);
+        const auto before = state.correction;
+        read_profiles(state);
+        if (before == state.correction) return fail("the retry could not see the new match");
+        if (state.profiles_unread || !state.hard_block || local_permission(state)) return fail("the retry did not apply the exclusion");
+        if (!state.force_update) return fail("the retry did not ask to publish again");
+        passed = true;
+    }
+    std::filesystem::remove_all(directory);
+    return passed;
+}
+
 int main(int argc, char** argv)
 {
     if (argc != 3) return 1;
+    if (!failed_profile_reads_block_sharing()) return 1;
     auto expected = json::parse(std::ifstream(argv[2]));
     boost::dll::shared_library sdk{std::string(argv[1])};
     auto& take_calls = sdk.get<const char*()>("take_calls");

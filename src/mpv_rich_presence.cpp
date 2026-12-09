@@ -66,6 +66,7 @@
 #include "mpv_rich_presence/anime_recognition.hpp"
 #include "mpv_rich_presence/lease_manager.hpp"
 #include "mpv_rich_presence/mpv_utils.hpp"
+#include "mpv_rich_presence/profiles.hpp"
 #include "mpv_rich_presence/rich_presence_state.hpp"
 #include "mpv_rich_presence/string_utils.hpp"
 
@@ -116,28 +117,6 @@ static bool sharing_hidden(const rich_presence_state& state)
         || state.privacy.value("mode", std::string("full")) == "hidden";
 }
 
-static bool passes_configured_folders(const rich_presence_state& state)
-{
-    const auto mode = state.folder_filter.find("mode");
-    const auto& active_mode = mode == state.folder_filter.end() ? state.folder_filter_mode : mode->get_ref<const std::string&>();
-    return passes_folder_filter(state.current_file_path, active_mode,
-        state.folder_filter.contains("folders") ? state.panel_folders : state.folder_list);
-}
-
-static bool folder_exception_active(const rich_presence_state& state)
-{
-    return !state.scope_path.empty() && !state.scope_path.starts_with("stream-") &&
-        (state.folder_session_exception || state.folder_exception == state.scope_path);
-}
-
-static bool local_permission(const rich_presence_state& state)
-{
-    return state.config_received && !state.store_failed && !state.private_session
-        && !state.hard_block && !state.privacy.value("block_lookup", false)
-        && (state.media_has_audio || state.media_has_video)
-        && (folder_exception_active(state) || passes_configured_folders(state));
-}
-
 static std::string rule_scope(const std::string& scope)
 {
     return scope == "file override" ? "this file" : scope == "folder profile" ? "this folder" :
@@ -149,7 +128,7 @@ static std::string discord_status(const rich_presence_state& state, bool active,
 {
     if (!state.config_received) return "Waiting for configuration";
     if (state.store_failed) return "Saved data unavailable";
-    if (!state.store_error.empty() && chrono::steady_clock::now() - state.store_error_time < 5s)
+    if (state.profiles_unread || (!state.store_error.empty() && chrono::steady_clock::now() - state.store_error_time < 5s))
         return "Saved data busy · retrying";
     if (state.private_session) return "Private session";
     if (!state.is_enabled.value_or(false)) return "Sharing off";
@@ -181,34 +160,6 @@ static bool lookup_allowed(const rich_presence_state& state)
     return (local_permission(state) && state.is_enabled.value_or(false) && state.application_id && !sharing_hidden(state))
         || (local_permission(state) && state.tracking.value("without_sharing", false)
         && state.tracking.value("mode", std::string("off")) != "off");
-}
-
-static void read_profiles(rich_presence_state& state)
-{
-    if (state.store)
-    {
-        state.store_version = state.store->version();
-        state.settings_revision = state.store->settings_revision();
-        state.privacy = state.store->effective("privacy", state.scope_path, &state.privacy_scope);
-        state.hard_block = state.store->blocked(state.scope_path);
-        state.appearance = state.store->effective("appearance", state.scope_path, &state.appearance_scope);
-        state.correction = state.store->effective("match", state.scope_path, &state.match_scope);
-        std::string provider_scope;
-        state.provider = state.store->effective("provider", state.scope_path, &provider_scope);
-        if (provider_scope!="file override" && state.provider.value("kind",std::string{})=="tv")
-            state.provider = state.store->get("provider","file:"+state.scope_path);
-        state.recognition_options = state.store->get("recognition-options","global");
-        state.sources = state.store->effective("sources", state.scope_path, &state.source_scope);
-        state.tracking = state.store->effective("tracking", state.scope_path);
-        state.scrobbling = state.store->effective("scrobbling", state.scope_path);
-        state.folder_filter = state.store->get("folder-filter", "global");
-        state.yield_idle_pin = state.store->get("panel","global").value("yield_idle_pin",false);
-        state.panel_folders = state.folder_filter.value("folders", std::vector<std::string>{});
-    }
-    if (!state.appearance.contains("preset")) state.appearance["preset"] = state.config_preset;
-    const auto templates = state.appearance.dump();
-    state.lastfm_fields = templates.find("{plays}") != std::string::npos || templates.find("{loved}") != std::string::npos;
-    if (!state.sources.contains("source")) state.sources["source"] = state.config_source;
 }
 
 // AniList API caching
@@ -1240,7 +1191,17 @@ static void handle_file_loaded(rich_presence_state& state)
     const bool remote = state.current_file_path.find("://") != std::string::npos;
     state.scope_path = remote ? std::format("stream-{:016x}", compute_fnv1a64(state.current_file_path.data(),
         state.current_file_path.size())) : normalize_path(state.current_file_path);
-    read_profiles(state);
+    try
+    {
+        read_profiles(state);
+    }
+    catch (const std::exception& e)
+    {
+        // Finish setting up the new file. Sharing waits until a later pass reads the rules.
+        mpv_print(state.mpv, std::format("Retrying after an error: {}", e.what()));
+        state.store_error = e.what();
+        state.store_error_time = chrono::steady_clock::now();
+    }
     std::string filename_str = get_mpv_string(state.mpv, "filename");
     if (filename_str.empty() && !state.current_file_path.empty())
     {

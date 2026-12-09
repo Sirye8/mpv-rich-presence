@@ -59,6 +59,8 @@ namespace mpvrp
         std::chrono::steady_clock::time_point store_error_time{};
         std::string cache_epoch, episode_label, scope_path, hidden_reason, last_sdk = "Waiting";
         bool hard_block = false;
+        // Saved rules could not all be read for this file; nothing is shared until they are.
+        bool profiles_unread = false;
         bool pinned_elsewhere = false, pinned_here = false;
         bool yield_idle_pin = false;
         bool private_session = false, hidden_file = false;
