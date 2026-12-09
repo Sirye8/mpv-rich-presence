@@ -741,6 +741,31 @@ static void publish_ask_offer(rich_presence_state& state, const nlohmann::json& 
     state.ask_offer = std::move(id);
 }
 
+// Opens the saved data on first use, then reads the rules. When another window holds the database
+// at startup this throws; the main loop calls it again until it succeeds.
+static void connect_store(rich_presence_state& state)
+{
+    if (!state.store)
+    {
+        state.store_failed = true;
+        auto path = utf8_path(state.store_setup.at("database").get<std::string>());
+        auto legacy = utf8_path(state.store_setup.value("legacy_database", std::string{}));
+        state.store = std::make_unique<profile_store>(path, legacy);
+        try { state.store->prune_expired(std::time(nullptr)); } catch (...) {}
+        {
+            std::lock_guard lock(state.worker_mutex);
+            state.database_path = path;
+        }
+        state.store_failed = false;
+    }
+    read_profiles(state);
+    if (state.store->has_watch_records())
+    {
+        const char* args[] = {"script-message-to","mpv_rich_presence","start-service",state.instance_id.c_str(),nullptr};
+        mpv_command(state.mpv,args);
+    }
+}
+
 static void handle_client_message(rich_presence_state& state, mpv_event_client_message* msg)
 {
     if (msg->num_args == 0)
@@ -770,25 +795,8 @@ static void handle_client_message(rich_presence_state& state, mpv_event_client_m
                 const auto source = req.value("source", std::string("auto"));
                 state.config_source = valid_source(source) ? source : "auto";
                 if (state.config_source != source) mpv_print(state.mpv, "Invalid recognition_source. Using Automatic.");
-                if (!state.store)
-                {
-                    state.store_failed = true;
-                    auto path = utf8_path(req.at("database").get<std::string>());
-                    auto legacy = utf8_path(req.value("legacy_database", std::string{}));
-                    state.store = std::make_unique<profile_store>(path, legacy);
-                    try { state.store->prune_expired(std::time(nullptr)); } catch (...) {}
-                    {
-                        std::lock_guard lock(state.worker_mutex);
-                        state.database_path = path;
-                    }
-                    state.store_failed = false;
-                }
-                read_profiles(state);
-                if (state.store->has_watch_records())
-                {
-                    const char* args[] = {"script-message-to","mpv_rich_presence","start-service",state.instance_id.c_str(),nullptr};
-                    mpv_command(state.mpv,args);
-                }
+                state.store_setup = req;
+                connect_store(state);
                 return;
             }
             if (req.value("session", state.file_session) != state.file_session) return;
@@ -1678,6 +1686,13 @@ auto mpv_open_cplugin_impl(mpv_handle* ctx) -> int
 
         media.pause_start = state.pause_start_epoch_ms;
 
+        // A store that failed to open at startup, for example while another window was creating it.
+        if (state.store_failed && !state.store && !state.store_setup.empty() && now_steady >= state.store_retry)
+        {
+            state.store_retry = now_steady + 2s;
+            connect_store(state);
+            mpv_print(state.mpv, "Saved data is available again.");
+        }
         const int data_version = state.store ? state.store->version() : 0;
         if (state.store && (data_version != seen_data_version || now_steady >= next_data_read))
         {

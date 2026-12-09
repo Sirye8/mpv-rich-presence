@@ -61,6 +61,9 @@ namespace mpvrp
         bool hard_block = false;
         // Saved rules could not all be read for this file; nothing is shared until they are.
         bool profiles_unread = false;
+        // The database paths from setup, kept so a store that failed to open is retried.
+        nlohmann::json store_setup;
+        std::chrono::steady_clock::time_point store_retry{};
         bool pinned_elsewhere = false, pinned_here = false;
         bool yield_idle_pin = false;
         bool private_session = false, hidden_file = false;
