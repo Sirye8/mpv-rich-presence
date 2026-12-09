@@ -83,7 +83,7 @@ class CallbackTests(unittest.TestCase):
         for action, expected in (("connect", b"Connected"), ("cancel", b"Sign-in cancelled"), ("switch", b"Use another account")):
             commit = Mock(return_value=True)
             with callback_server(
-                "test-state", port=0, code_flow=True, exchange=lambda *args: "fixture-token",
+                "test-state", port=0, exchange=lambda *args: "fixture-token",
                 review=lambda token: {"id": 1, "name": "<Test>"},
                 connect=commit,
             ) as server:
@@ -119,7 +119,7 @@ class CallbackTests(unittest.TestCase):
             ("fixture", "https://example.org", 403),
         ]:
             with callback_server(
-                "test-state", port=0, code_flow=True, exchange=exchange
+                "test-state", port=0, exchange=exchange
             ) as server:
                 origin = "http://127.0.0.1:%d" % server.server_port
                 thread = threading.Thread(target=server.serve_forever)
@@ -162,41 +162,44 @@ class CallbackTests(unittest.TestCase):
                     server.shutdown()
                     thread.join()
 
-    def test_code_and_fragment(self):
-        for code_flow in (True, False):
-            with callback_server("test-state", port=0, code_flow=code_flow) as server:
+    def test_a_failed_callback_is_reported_at_once(self):
+        for query, message in (({"error": "access_denied"}, "declined"), ({}, "no sign-in code")):
+            with callback_server("test-state", port=0) as server:
                 origin = "http://127.0.0.1:%d" % server.server_port
-                thread = threading.Thread(target=server.serve_forever)
+                thread = threading.Thread(target=server.handle_request)
                 thread.start()
-                try:
-                    with self.assertRaises(OSError):
-                        callback_server("another-state", port=server.server_port)
+                params = urllib.parse.urlencode(dict(query, state="test-state"))
+                with self.assertRaises(urllib.error.HTTPError):
+                    urllib.request.urlopen(origin + "/callback?" + params)
+                thread.join()
+                self.assertIn(message, server.error or "")
 
-                    def request(state):
-                        params = urllib.parse.urlencode(
-                            {"state": state, "code": "dummy", "access_token": "fixture"}
-                        )
-                        if code_flow:
-                            return urllib.request.urlopen(
-                                origin + "/callback?" + params
-                            )
-                        return urllib.request.urlopen(
-                            urllib.request.Request(
-                                origin + "/callback",
-                                data=params.encode(),
-                                headers={"Origin": origin},
-                            )
-                        )
+    def test_code_callback_checks_the_state(self):
+        with callback_server("test-state", port=0) as server:
+            origin = "http://127.0.0.1:%d" % server.server_port
+            thread = threading.Thread(target=server.serve_forever)
+            thread.start()
+            try:
+                with self.assertRaises(OSError):
+                    callback_server("another-state", port=server.server_port)
 
-                    with self.assertRaises(urllib.error.HTTPError):
-                        request("wrong-state")
-                    self.assertIsNone(server.result)
-                    with request("test-state") as response:
-                        self.assertEqual(response.status, 200)
-                    self.assertEqual(server.result, "dummy" if code_flow else "fixture")
-                finally:
-                    server.shutdown()
-                    thread.join()
+                def request(state):
+                    params = urllib.parse.urlencode({"state": state, "code": "dummy"})
+                    return urllib.request.urlopen(origin + "/callback?" + params)
+
+                with self.assertRaises(urllib.error.HTTPError):
+                    request("wrong-state")
+                self.assertIsNone(server.result)
+                with request("test-state") as response:
+                    self.assertEqual(response.status, 200)
+                self.assertEqual(server.result, "dummy")
+                # The old token-in-the-URL flow is gone.
+                with self.assertRaises(urllib.error.HTTPError):
+                    urllib.request.urlopen(urllib.request.Request(
+                        origin + "/callback", data=b"state=test-state&access_token=x", headers={"Origin": origin}))
+            finally:
+                server.shutdown()
+                thread.join()
 
 
 class PublicSignInTests(unittest.TestCase):

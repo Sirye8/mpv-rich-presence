@@ -195,7 +195,7 @@ button.primary {{background:#68c4ff;color:#0b1622;border-color:transparent;font-
 <h1>{html.escape(title)}</h1><p>{html.escape(description)}</p>{content}</main></html>"""
 
 
-def callback_server(state, port=47653, code_flow=False, exchange=None, review=None, connect=None):
+def callback_server(state, port=47653, exchange=None, review=None, connect=None):
     class Callback(BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
@@ -247,68 +247,63 @@ def callback_server(state, port=47653, code_flow=False, exchange=None, review=No
                 return self.send_error(403)
             if request.path != "/callback":
                 return self.send_error(404)
-            if code_flow:
-                params = urllib.parse.parse_qs(request.query)
-                if not secrets.compare_digest(params.get("state", [""])[0], state):
-                    return self.send_error(400)
-                if review and params.get("error"):
-                    self.server.error = "AniList authorization was declined."
-                    return self.send_body(400, signin_page("Authorization declined",
-                        "Return to mpv and choose Connect to try again."))
-                if not params.get("code") or self.server.provisional:
-                    return self.send_error(400)
-                code = params["code"][0]
-                if exchange:
-                    self.server.code = code
-                    try:
-                        token = exchange(code, None, False)
-                    except ClientSecretRequired:
-                        self.send_body(
-                            200,
-                            f"""<title>mpv Rich Presence</title>
-                        <script>history.replaceState(null,"","/callback")</script>
-                        <h2>Connect a personal AniList application</h2>
-                        <p>AniList requires the secret for the application you registered. This form runs on your computer.
-                        Only the owner of that application should enter its secret.</p>
-                        <form action="/finish" method="post"><input type="hidden" name="state" value="{state}">
-                        <label>Personal client secret <input type="password" name="secret" required autocomplete="off"></label>
-                        <p><label><input type="checkbox" name="remember"> Save in my OS credential store</label></p>
-                        <button>Finish sign-in</button></form>""",
-                        )
-                        return
-                    except (AccountError, OSError) as exc:
-                        self.server.error = (
-                            str(exc)
-                            if isinstance(exc, AccountError)
-                            else "Sign-in failed during the code exchange."
-                        )
-                        self.send_body(502, signin_page("Sign-in failed", self.server.error))
-                        return
-                    if review:
-                        return self.show_review(token)
-                        self.server.result = token
-                else:
-                    self.server.result = code
-                self.send_body(
-                    200,
-                    "<title>mpv Rich Presence</title>Return to mpv to see the sign-in result.",
-                )
-                return
+            params = urllib.parse.parse_qs(request.query)
+            if not secrets.compare_digest(params.get("state", [""])[0], state):
+                return self.send_error(400)
+            # Report a failed callback now. Otherwise mpv waits out the three-minute sign-in limit.
+            if params.get("error"):
+                self.server.error = "AniList authorization was declined."
+                return self.send_body(400, signin_page("Authorization declined",
+                    "Return to mpv and choose Connect to try again."))
+            if not params.get("code"):
+                self.server.error = "AniList returned no sign-in code. Select Connect to try again."
+                return self.send_body(400, signin_page("Sign-in failed", self.server.error))
+            if self.server.provisional:
+                return self.send_error(400)
+            code = params["code"][0]
+            if exchange:
+                self.server.code = code
+                try:
+                    token = exchange(code, None, False)
+                except ClientSecretRequired:
+                    self.send_body(
+                        200,
+                        f"""<title>mpv Rich Presence</title>
+                    <script>history.replaceState(null,"","/callback")</script>
+                    <h2>Connect a personal AniList application</h2>
+                    <p>AniList requires the secret for the application you registered. This form runs on your computer.
+                    Only the owner of that application should enter its secret.</p>
+                    <form action="/finish" method="post"><input type="hidden" name="state" value="{state}">
+                    <label>Personal client secret <input type="password" name="secret" required autocomplete="off"></label>
+                    <p><label><input type="checkbox" name="remember"> Save in my OS credential store</label></p>
+                    <button>Finish sign-in</button></form>""",
+                    )
+                    return
+                except (AccountError, OSError) as exc:
+                    self.server.error = (
+                        str(exc)
+                        if isinstance(exc, AccountError)
+                        else "Sign-in failed during the code exchange."
+                    )
+                    self.send_body(502, signin_page("Sign-in failed", self.server.error))
+                    return
+                if review:
+                    return self.show_review(token)
+            else:
+                self.server.result = code
             self.send_body(
                 200,
-                """<title>mpv Rich Presence</title><p id="message">Finishing sign-in...</p>
-<script>const fragment=location.hash.slice(1);history.replaceState(null,"","/callback");
-fetch("/callback",{method:"POST",body:fragment}).then(r=>document.querySelector("p").textContent=
-r.ok?"Return to mpv. You can close this tab.":"Sign-in failed. Try connecting again in mpv.");</script>""",
+                "<title>mpv Rich Presence</title>Return to mpv to see the sign-in result.",
             )
+            return
 
         def do_POST(self):
             origin = "http://127.0.0.1:%d" % self.server.server_port
-            path = "/finish" if code_flow else "/callback"
+            path = "/finish"
             # Browsers may send a null Origin for a same-site form under a
             # no-referrer policy. The form still carries the nonce from the
             # state-verified callback. Reject foreign hosts and origins.
-            allowed_origins = (origin, "null", None) if code_flow else (origin,)
+            allowed_origins = (origin, "null", None)
             if (
                 (self.path != path and not (review and self.path=="/confirm"))
                 or self.headers.get("Host") != origin.removeprefix("http://")
@@ -349,29 +344,22 @@ r.ok?"Return to mpv. You can close this tab.":"Sign-in failed. Try connecting ag
                     return self.send_body(200, signin_page(
                         "Connected" if persistent else "Connected for this session",
                         f"You are connected as {viewer['name']}. Return to mpv or close this tab."))
-                if code_flow:
-                    if not exchange or not getattr(self.server, "code", None):
-                        return self.send_error(400)
-                    try:
-                        token = exchange(
-                            self.server.code, result["secret"][0], "remember" in result
-                        )
-                    except (AccountError, OSError):
-                        self.server.error = "AniList declined the code exchange. Reconnect with your current credentials."
-                        self.send_body(400, self.server.error)
-                        return
-                    if review:
-                        return self.show_review(token)
-                    self.server.result = token
-                    self.send_body(200, "Connected. Return to mpv.")
+                if not exchange or not getattr(self.server, "code", None):
+                    return self.send_error(400)
+                try:
+                    token = exchange(
+                        self.server.code, result["secret"][0], "remember" in result
+                    )
+                except (AccountError, OSError):
+                    self.server.error = "AniList declined the code exchange. Reconnect with your current credentials."
+                    self.send_body(400, self.server.error)
                     return
-                token = result["access_token"][0]
-                if not token.isascii() or any(c.isspace() for c in token):
-                    raise ValueError()
+                if review:
+                    return self.show_review(token)
                 self.server.result = token
+                self.send_body(200, "Connected. Return to mpv.")
             except (KeyError, ValueError):
                 return self.send_error(400)
-            self.send_body(200, "Connected")
 
     class LoopbackServer(HTTPServer):
         allow_reuse_address = False
@@ -469,14 +457,13 @@ def wake_exchange(
 
 
 def authorize(
-    client_id, valid, flow="pkce", vault=None, broker="", progress=lambda message: None,
+    client_id, valid, vault=None, broker="", progress=lambda message: None,
     review=None, connect=None,
 ):
     if not str(client_id).isdigit():
         raise AccountError("Set anilist_client_id in rich-presence.conf first.")
     state = secrets.token_urlsafe(32)
     verifier = secrets.token_urlsafe(48)
-    code_flow = flow == "pkce"
     redirect = "http://127.0.0.1:47653/callback"
     if broker and not re.fullmatch(r"https://[a-zA-Z0-9.-]+", broker):
         raise AccountError("The public sign-in service needs an HTTPS origin.")
@@ -531,20 +518,19 @@ def authorize(
             vault.write(key, secret)
         return token
 
-    with callback_server(state, code_flow=code_flow, exchange=exchange, review=review, connect=connect) as server:
+    with callback_server(state, exchange=exchange, review=review, connect=connect) as server:
         params = dict(
             client_id=client_id,
-            response_type="code" if code_flow else "token",
+            response_type="code",
             state=state,
             redirect_uri=redirect,
         )
-        if code_flow:
-            params["code_challenge_method"] = "S256"
-            params["code_challenge"] = (
-                base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
-                .rstrip(b"=")
-                .decode()
-            )
+        params["code_challenge_method"] = "S256"
+        params["code_challenge"] = (
+            base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
+            .rstrip(b"=")
+            .decode()
+        )
         query = urllib.parse.urlencode(params)
         url = "https://anilist.co/api/v2/oauth/authorize?" + query
         if broker:
