@@ -67,6 +67,7 @@
 #include "mpv_rich_presence/lease_manager.hpp"
 #include "mpv_rich_presence/mpv_utils.hpp"
 #include "mpv_rich_presence/profiles.hpp"
+#include "mpv_rich_presence/settings_rules.hpp"
 #include "mpv_rich_presence/rich_presence_state.hpp"
 #include "mpv_rich_presence/string_utils.hpp"
 
@@ -571,109 +572,6 @@ static void on_eligibility_changed(rich_presence_state& state)
 }
 
 // Event handlers
-
-static bool valid_source(const nlohmann::json& value)
-{
-    return value == "auto" || value == "local" || value == "anime" || value == "movie-tv" || value == "movie" || value == "tv"
-        || value == "original" || value == "tmdb-movie" || value == "tmdb-tv" || value == "tvmaze"
-        || value == "wikidata" || value == "musicbrainz" || value == "acoustid" || value == "stream";
-}
-
-static bool valid_settings(const std::string& category, const nlohmann::json& values)
-{
-    if (!values.is_object() || values.size() > 32) return false;
-    for (const auto& [key, val] : values.items())
-    {
-        if (val.is_null()) continue;
-        if (category == "appearance")
-        {
-            if (key.ends_with("_layout"))
-            {
-                if (val.contains(key) || !val.is_object() || !valid_settings(category,val)) return false;
-            }
-            else if (key == "buttons")
-            {
-                if (!val.is_array() || val.size()>2) return false;
-                for (auto& b : val)
-                    if (!b.is_object() || !b.contains("url") || !b.at("url").is_string() ||
-                        !b.contains("label") || !b.at("label").is_string()) return false;
-            }
-            else if (key == "button_slots" && val == false) continue;
-            else if (key == "large_image")
-            { if (!(val=="cover" || val=="still" || val=="mpv" || val=="custom" || val=="off")) return false; }
-            else if (key == "small_image")
-            { if (!(val=="status" || val=="provider" || val=="off")) return false; }
-            else if (key == "while_paused")
-            { if (!(val=="keep" || val=="generic" || val=="hide")) return false; }
-            else if (key == "pause_timeout")
-            { if (!val.is_number_integer() || val<0 || val>1440) return false; }
-            else if (key == "button_slots")
-            {
-                static const std::set<std::string> sites{"off","provider","custom","anilist","myanimelist","tmdb","imdb",
-                    "tvmaze","wikidata","musicbrainz","lastfm","stream","search-youtube","search-google",
-                    "anilist-profile","lastfm-profile"};
-                if (!val.is_array() || val.size()>2) return false;
-                for (auto& slot : val)
-                {
-                    if (!slot.is_object() || slot.size()>4) return false;
-                    for (const auto& [field, text] : slot.items())
-                    {
-                        if (!text.is_string() || text.get_ref<const std::string&>().size()>512) return false;
-                        if ((field=="site" || field=="fallback") && !sites.contains(text.get<std::string>())) return false;
-                        if (field=="fallback" && text=="custom") return false;
-                        if (field!="site" && field!="fallback" && field!="label" && field!="url") return false;
-                    }
-                    if (!slot.contains("site")) return false;
-                }
-            }
-            else if (key == "preset" || key == "language" || key == "numbering" || key == "timer" || key == "compact"
-                || key == "headline" || key.ends_with("_template") || key.ends_with("_url"))
-            { if (!val.is_string()) return false; }
-            else if (!val.is_boolean()) return false;
-        }
-        if (category == "sources" && !(key == "source" && valid_source(val))) return false;
-        if (category == "recognition-options" &&
-            !(((key=="tv_rules" || key=="sidecar_metadata" || key=="confirm_fingerprint") && val.is_boolean())
-                || (key=="fingerprint" && (val=="auto" || val=="ask" || val=="off")))) return false;
-        if (category == "panel" && !(key == "position" && (val == "top-left" || val == "top-center" ||
-            val == "top-right" || val == "bottom-left" || val == "bottom-center" || val == "bottom-right"))) return false;
-        if (category == "watch-retention" && !(key=="months" && val.is_number_integer() && val>=0 && val<=120)) return false;
-        if (category == "anilist-updates" && !((key=="step" && val.is_boolean()) ||
-            (key=="already_done" && (val=="label" || val=="remove")) ||
-            (key=="changed" && (val=="rebuild" || val=="conflict")))) return false;
-        if (category == "save-scopes" && !((key=="Appearance" || key=="Recognition & folders" || key=="Privacy & windows" || key=="AniList" || key=="Last.fm") &&
-            (val=="global" || val=="folder" || val=="file"))) return false;
-        if (category=="panel-theme")
-        {
-            static const std::regex rgb("[0-9A-Fa-f]{6}");
-            if (!((key=="preset" && (val=="glass" || val=="midnight" || val=="graphite" || val=="contrast" || val=="custom")) ||
-                ((key=="background" || key=="accent") && val.is_string() &&
-                    std::regex_match(val.get_ref<const std::string&>(),rgb)) ||
-                (key=="opacity" && val.is_number_integer() && val>=40 && val<=100) ||
-                (key=="strength" && val.is_number_integer() && val>=2 && val<=32) ||
-                (key=="method" && (val=="classic" || val=="gaussian" || val=="box")) ||
-                (key=="blur" && val.is_boolean()))) return false;
-        }
-        if (category == "match" && !((key == "id" && val.is_number_integer() && val > 0 && val <= INT32_MAX)
-            || (key == "offset" && val.is_number_integer() && val >= -9999 && val <= 9999)
-            || (key == "episode" && val.is_number_integer() && val > 0 && val <= 9999)
-            || (key == "not_anime" && val.is_boolean()))) return false;
-        if (category == "exclude" && !(key == "blocked" && val.is_boolean())) return false;
-        if (category == "scrobbling" && !(((key == "enabled" || key == "now_playing" || key == "while_hidden" || key == "videos")
-            && val.is_boolean()) || (key == "threshold" && val.is_number_integer() && (val == 0 || (val >= 10 && val <= 100))))) return false;
-        if (category == "privacy" && !(key == "mode" && (val == "hidden" || val == "generic" || val == "full"))) return false;
-        if (category == "tracking" && !((key == "mode" && (val == "off" || val == "manual" || val == "ask" || val == "auto"))
-            || (key == "threshold" && val.is_number_integer() && val >= 1 && val <= 1440)
-            || (key == "ask_timing" && (val == "threshold" || val == "end" || val == "leave"))
-            || (key == "ask_position" && (val == "top-left" || val == "top-center" || val == "top-right"
-                || val == "bottom-left" || val == "bottom-center" || val == "bottom-right"))
-            || (key == "ask_leave_position" && (val == "center" || val == "top-left" || val == "top-center" || val == "top-right"
-                || val == "bottom-left" || val == "bottom-center" || val == "bottom-right"))
-            || (key == "ask_timeout" && val.is_number_integer() && (val == 0 || (val >= 5 && val <= 300)))
-            || ((key == "without_sharing" || key == "resume" || key == "rewatch" || key == "keep_pending" || key=="coverage") && val.is_boolean()))) return false;
-    }
-    return true;
-}
 
 static nlohmann::json current_ask_proposal(rich_presence_state& state)
 {

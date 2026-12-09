@@ -76,6 +76,7 @@ set(mpv-rich-presence_HPP
     mpv_utils
     profiles
     rich_presence_state
+    settings_rules
     string_utils)
 
 set(mpv-rich-presence_CPP
@@ -89,6 +90,7 @@ set(mpv-rich-presence_CPP
     mpv_rich_presence
     mpv_utils
     profiles
+    settings_rules
     string_utils)
 
 set(mpv-rich-presence_LUA
@@ -259,7 +261,7 @@ if(mpv-rich-presence_BUILD_TESTS)
     target_include_directories(recording-sdk PRIVATE "${DISCORD_SOCIAL_SDK_DIR}/include")
     target_link_libraries(recording-sdk PRIVATE nlohmann_json::nlohmann_json)
     add_executable(activity-tests tests/activity_tests.cpp src/activity.cpp src/string_utils.cpp
-        src/store.cpp src/discord_utils.cpp src/publish_activity.cpp src/profiles.cpp)
+        src/store.cpp src/discord_utils.cpp src/publish_activity.cpp src/profiles.cpp src/settings_rules.cpp)
     target_compile_features(activity-tests PRIVATE cxx_std_20)
     target_include_directories(activity-tests PRIVATE include thirdparty/mpv/include "${DISCORD_SOCIAL_SDK_DIR}/include")
     target_link_libraries(activity-tests PRIVATE Boost::dll unofficial::sqlite3::sqlite3 nlohmann_json::nlohmann_json)
