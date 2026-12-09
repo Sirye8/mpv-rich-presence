@@ -109,12 +109,59 @@ static bool closing_a_window_leaves_no_rows()
     return passed;
 }
 
+// Each condition of the real privacy gate blocks sharing on its own, so removing one fails here.
+static bool every_privacy_check_blocks_sharing()
+{
+    auto allow = [](rich_presence_state& state) {
+        state.config_received = true;
+        state.media_has_video = true;
+        state.folder_filter_mode = "blacklist";
+        state.folder_list = {normalize_path("/private")};
+        state.current_file_path = state.scope_path = "/media/a.mkv";
+        state.resolved_file_path = normalize_path("/media/a.mkv");
+    };
+    {
+        rich_presence_state state;
+        allow(state);
+        if (!local_permission(state)) { std::cerr << "the allowed file was blocked" << std::endl; return false; }
+    }
+    const std::vector<std::pair<const char*, void(*)(rich_presence_state&)>> blocks = {
+        {"settings not received", [](rich_presence_state& s) { s.config_received = false; }},
+        {"saved data failed", [](rich_presence_state& s) { s.store_failed = true; }},
+        {"private session", [](rich_presence_state& s) { s.private_session = true; }},
+        {"saved rules unread", [](rich_presence_state& s) { s.profiles_unread = true; }},
+        {"excluded file", [](rich_presence_state& s) { s.hard_block = true; }},
+        {"lookups blocked", [](rich_presence_state& s) { s.privacy["block_lookup"] = true; }},
+        {"no audio or video", [](rich_presence_state& s) { s.media_has_video = false; }},
+        {"blacklisted folder", [](rich_presence_state& s) { s.resolved_file_path = normalize_path("/private/a.mkv"); }},
+        {"panel folder rule", [](rich_presence_state& s) {
+            s.folder_filter = {{"mode","whitelist"},{"folders",nlohmann::json::array()}}; }},
+    };
+    for (const auto& [name, block] : blocks)
+    {
+        rich_presence_state state;
+        allow(state);
+        block(state);
+        if (local_permission(state)) { std::cerr << "shared despite: " << name << std::endl; return false; }
+    }
+    // A folder exception lets a blacklisted file through, but never past the other checks.
+    rich_presence_state excepted;
+    allow(excepted);
+    excepted.resolved_file_path = excepted.scope_path = normalize_path("/private/a.mkv");
+    excepted.folder_exception = excepted.scope_path;
+    if (!local_permission(excepted)) { std::cerr << "the folder exception did not apply" << std::endl; return false; }
+    excepted.private_session = true;
+    if (local_permission(excepted)) { std::cerr << "the folder exception skipped a private session" << std::endl; return false; }
+    return true;
+}
+
 int main(int argc, char** argv)
 {
     if (argc != 3) return 1;
     if (!failed_profile_reads_block_sharing()) return 1;
     if (!store_saves_names_that_are_not_utf8()) return 1;
     if (!closing_a_window_leaves_no_rows()) return 1;
+    if (!every_privacy_check_blocks_sharing()) return 1;
     {
         // The folder filter reads the path resolved when the file loaded, and never resolves it again.
         rich_presence_state filtered;

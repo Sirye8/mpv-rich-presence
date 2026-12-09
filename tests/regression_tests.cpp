@@ -561,118 +561,6 @@ static void test_lease_guard_exception_safety()
     fs::remove_all(test_dir, ec);
 }
 
-static void test_buffering_and_seek_state_machine()
-{
-    // Simulate main loop state
-    int last_caching_state = 0;
-    int is_caching = 0;
-    int is_seeking = 0;
-    bool force_update = false;
-    bool update_published = false;
-
-    // Case 1: normal playback
-    is_caching = 0;
-    is_seeking = 0;
-    last_caching_state = is_caching;
-
-    // Case 2: seek starts
-    is_seeking = 1;
-
-    // Case 3: caching starts while seeking is active
-    is_caching = 1;
-    bool buffering_changed = (is_caching != last_caching_state);
-    last_caching_state = is_caching;
-    if (buffering_changed)
-        force_update = true;
-
-    // Loop iteration during seek skips publishing
-    if (is_seeking == 1)
-    {
-        // skip publishing
-    }
-    else
-    {
-        update_published = true;
-    }
-    TEST_CHECK(update_published == false);
-    TEST_CHECK(force_update == true); // Must retain forced update!
-
-    // Case 4: seek ends
-    is_seeking = 0;
-    buffering_changed = (is_caching != last_caching_state); // false now
-    TEST_CHECK(buffering_changed == false);
-
-    // Because force_update is retained, next iteration publishes the buffering update!
-    if (force_update)
-    {
-        force_update = false;
-        update_published = true;
-    }
-    TEST_CHECK(update_published == true);
-    TEST_CHECK(force_update == false);
-}
-
-static void test_pause_timeout_callback_race()
-{
-    bool rpc_hidden_by_timeout = false;
-    bool is_rpc_visible = false;
-    int clear_calls = 0;
-
-    auto hide_rich_presence = [&]() {
-        if (is_rpc_visible)
-        {
-            clear_calls++;
-            is_rpc_visible = false;
-        }
-    };
-
-    // 1. Update in-flight, timeout elapses
-    rpc_hidden_by_timeout = true;
-    hide_rich_presence();
-    TEST_CHECK_EQ(clear_calls, 0); // is_rpc_visible was false
-
-    // 2. Late success callback arrives
-    is_rpc_visible = true;
-
-    // 3. Next loop iteration with continuous timeout enforcement
-    // Continuous enforcement: hide_rich_presence() is called unconditionally during timeout
-    hide_rich_presence();
-    TEST_CHECK_EQ(clear_calls, 1); // Clears the late success!
-    TEST_CHECK(is_rpc_visible == false);
-
-    // 4. Subsequent timeout iteration does not redundantly clear
-    hide_rich_presence();
-    TEST_CHECK_EQ(clear_calls, 1); // No extra clear call
-}
-
-static void test_worker_shutdown_concurrency()
-{
-    for (int cycle = 0; cycle < 100; ++cycle)
-    {
-        std::mutex worker_mutex;
-        std::condition_variable worker_cv;
-        std::atomic<bool> worker_stop{false};
-        bool has_work = false;
-
-        std::thread worker([&]() {
-            std::unique_lock<std::mutex> lock(worker_mutex);
-            worker_cv.wait(lock, [&]() {
-                return worker_stop.load(std::memory_order_acquire) || has_work;
-            });
-        });
-
-        // Fast shutdown with synchronized notification
-        {
-            std::lock_guard<std::mutex> lock(worker_mutex);
-            worker_stop.store(true, std::memory_order_release);
-        }
-        worker_cv.notify_all();
-
-        if (worker.joinable())
-            worker.join();
-    }
-}
-
 int main(int argc, char* argv[])
 {
     // Worker submode for multi-process lease contention
@@ -756,9 +644,6 @@ int main(int argc, char* argv[])
     run_test("test_multi_process_lease_contention", [&]() { test_multi_process_lease_contention(exe_path); });
     run_test("test_multi_process_lease_takeover", [&]() { test_multi_process_lease_takeover(exe_path); });
     run_test("test_lease_guard_exception_safety", test_lease_guard_exception_safety);
-    run_test("test_buffering_and_seek_state_machine", test_buffering_and_seek_state_machine);
-    run_test("test_pause_timeout_callback_race", test_pause_timeout_callback_race);
-    run_test("test_worker_shutdown_concurrency", test_worker_shutdown_concurrency);
 
     int failures = g_failed_checks.load();
     if (failures > 0)
