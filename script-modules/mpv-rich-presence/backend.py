@@ -1779,7 +1779,8 @@ class Worker:
                     provider, selected = rules[0]
                     try:
                         hit = self.cached_fetch(
-                            f"tv-rule/{provider}/{selected['id']}/{episode or airdate}", "hit",
+                            # Refresh match starts a new cache entry, as video_details does.
+                            f"tv-rule/{provider}/{selected['id']}/{episode or airdate}/{(refresh or {}).get('id', '')}", "hit",
                             lambda: self.video_details(provider, selected, episode, airdate, valid, refresh), valid,
                         )
                         if hit and hit.get("numbering"):

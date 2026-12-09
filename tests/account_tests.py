@@ -433,6 +433,30 @@ class RecognitionTests(unittest.TestCase):
                     worker.recognize(sample)
                 self.assertEqual(worker.get("auto","window")["hit"].get("numbering"), "S01E%02d" % (session + 1), name)
 
+    def test_refresh_match_refetches_a_tv_folder_rule_show(self):
+        with tempfile.TemporaryDirectory() as directory:
+            worker = Worker(":memory:", "window", {})
+            self.addCleanup(worker.db.close)
+            worker.db.execute("CREATE TABLE records(category TEXT,scope TEXT,value TEXT,PRIMARY KEY(category,scope))")
+            folder = Path(directory).as_posix()
+            worker.put("tv-rule", f"folder:{folder}", {"tvmaze:9": {
+                "provider":"tvmaze", "hit":{"id":9,"name":"Severance"},
+                "titles":["severance"], "year":"", "dedicated":False,
+            }})
+            name = "Severance.S01E02.mkv"
+            sample = dict(session=1, source="tv", title=name, filename=name, video=True, allowed=True,
+                          path=f"{folder}/{name}", embedded_title="", recognition_options={"tv_rules":True})
+            worker.put("player","window",sample)
+            for refresh, episode_title in ((None, "Old title"), ("again", "New title")):
+                if refresh:
+                    worker.put("refresh", "window", {"id": refresh})
+                with (
+                    patch("backend.candidates", return_value=[]),
+                    patch("backend.details", return_value={"id":9,"name":"Severance","numbering":"S01E02","episode_title":episode_title}),
+                ):
+                    worker.recognize(sample)
+                self.assertEqual(worker.get("auto","window")["hit"]["episode_title"], episode_title)
+
     def test_tvmaze_longer_title_requires_the_same_episode_title(self):
         with tempfile.TemporaryDirectory() as directory:
             worker = Worker(Path(directory) / "db", "window", {})
