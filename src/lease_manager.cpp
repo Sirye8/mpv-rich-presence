@@ -164,6 +164,45 @@ bool write_lease_record_locked(const fs::path& lock_path, const std::string& ins
     }
 }
 
+namespace
+{
+    struct lease_record
+    {
+        std::string id;
+        int64_t time_ms = 0;
+    };
+
+    // Reads the lease file: the owner's instance ID, then the time of its last renewal in milliseconds.
+    lease_record read_lease(const fs::path& lock_path)
+    {
+        lease_record record;
+        std::ifstream f(lock_path);
+        if (std::getline(f, record.id))
+        {
+            std::string time_str;
+            if (std::getline(f, time_str))
+            {
+                try { record.time_ms = std::stoll(time_str); } catch (...) { record.time_ms = 0; }
+            }
+        }
+        while (!record.id.empty() && (record.id.back() == '\r' || record.id.back() == '\n' || record.id.back() == ' '))
+            record.id.pop_back();
+        return record;
+    }
+
+    // The lease is ours, or nobody holds it: missing, malformed or expired records are free to take.
+    bool lease_free_for(const std::string& instance_id, const lease_record& record, int64_t now_ms, int64_t lease_timeout_ms)
+    {
+        return record.id == instance_id || record.id.empty() || record.time_ms <= 0
+            || now_ms - record.time_ms > lease_timeout_ms;
+    }
+
+    int64_t now_ms()
+    {
+        return chrono::duration_cast<chrono::milliseconds>(chrono::system_clock::now().time_since_epoch()).count();
+    }
+}
+
 bool claim_active_instance(const std::string& instance_id, const fs::path& lock_path)
 {
     try
@@ -172,10 +211,7 @@ bool claim_active_instance(const std::string& instance_id, const fs::path& lock_
         if (!guard.is_locked())
             return false;
 
-        auto now = chrono::duration_cast<chrono::milliseconds>(
-            chrono::system_clock::now().time_since_epoch()).count();
-
-        return write_lease_record_locked(lock_path, instance_id, now);
+        return write_lease_record_locked(lock_path, instance_id, now_ms());
     }
     catch (...)
     {
@@ -192,58 +228,10 @@ bool acquire_or_renew_active_instance(const std::string& instance_id,
         ipc_mutex_guard guard;
         if (!guard.is_locked())
             return false;
-
-        bool can_acquire_or_renew = false;
-
-        auto now = chrono::duration_cast<chrono::milliseconds>(
-            chrono::system_clock::now().time_since_epoch()).count();
-
-        if (!fs::exists(lock_path))
-        {
-            can_acquire_or_renew = true;
-        }
-        else
-        {
-            std::ifstream f(lock_path);
-            std::string stored_id;
-            int64_t stored_time = 0;
-            if (std::getline(f, stored_id))
-            {
-                std::string time_str;
-                if (std::getline(f, time_str))
-                {
-                    try { stored_time = std::stoll(time_str); } catch (...) { stored_time = 0; }
-                }
-            }
-            f.close();
-
-            while (!stored_id.empty() && (stored_id.back() == '\r' || stored_id.back() == '\n' || stored_id.back() == ' '))
-                stored_id.pop_back();
-
-            if (stored_id == instance_id)
-            {
-                can_acquire_or_renew = true;
-            }
-            else if (stored_id.empty() || stored_time <= 0)
-            {
-                can_acquire_or_renew = true;
-            }
-            else if (now - stored_time > lease_timeout_ms)
-            {
-                can_acquire_or_renew = true;
-            }
-            else
-            {
-                return false;
-            }
-        }
-
-        if (can_acquire_or_renew)
-        {
-            return write_lease_record_locked(lock_path, instance_id, now);
-        }
-
-        return false;
+        const auto now = now_ms();
+        if (fs::exists(lock_path) && !lease_free_for(instance_id, read_lease(lock_path), now, lease_timeout_ms))
+            return false;
+        return write_lease_record_locked(lock_path, instance_id, now);
     }
     catch (...)
     {
@@ -260,41 +248,7 @@ bool is_active_instance(const std::string& instance_id,
         ipc_mutex_guard guard;
         if (!guard.is_locked())
             return false;
-
-        if (!fs::exists(lock_path))
-            return true;
-
-        std::ifstream f(lock_path);
-        std::string stored_id;
-        int64_t stored_time = 0;
-        if (std::getline(f, stored_id))
-        {
-            std::string time_str;
-            if (std::getline(f, time_str))
-            {
-                try { stored_time = std::stoll(time_str); } catch (...) { stored_time = 0; }
-            }
-        }
-
-        while (!stored_id.empty() && (stored_id.back() == '\r' || stored_id.back() == '\n' || stored_id.back() == ' '))
-            stored_id.pop_back();
-
-        if (stored_id == instance_id)
-            return true;
-
-        // Malformed, empty, or non-positive timestamp records are treated as immediately recoverable
-        if (stored_id.empty() || stored_time <= 0)
-            return true;
-
-        auto now = chrono::duration_cast<chrono::milliseconds>(
-            chrono::system_clock::now().time_since_epoch()).count();
-
-        if (now - stored_time > lease_timeout_ms)
-        {
-            return true;
-        }
-
-        return false;
+        return !fs::exists(lock_path) || lease_free_for(instance_id, read_lease(lock_path), now_ms(), lease_timeout_ms);
     }
     catch (...)
     {
@@ -309,23 +263,10 @@ void release_active_instance(const std::string& instance_id, const fs::path& loc
         ipc_mutex_guard guard;
         if (!guard.is_locked())
             return;
-
-        if (!fs::exists(lock_path))
-            return;
-
-        std::ifstream f(lock_path);
-        std::string stored_id;
-        if (std::getline(f, stored_id))
+        if (fs::exists(lock_path) && read_lease(lock_path).id == instance_id)
         {
-            while (!stored_id.empty() && (stored_id.back() == '\r' || stored_id.back() == '\n' || stored_id.back() == ' '))
-                stored_id.pop_back();
-
-            if (stored_id == instance_id)
-            {
-                f.close();
-                std::error_code ec;
-                fs::remove(lock_path, ec);
-            }
+            std::error_code ec;
+            fs::remove(lock_path, ec);
         }
     }
     catch (...)
