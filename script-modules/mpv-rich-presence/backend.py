@@ -14,6 +14,7 @@ import sys
 import threading
 import time
 from types import SimpleNamespace
+import datetime
 import urllib.error
 
 # mpv starts Python in isolated mode. Load siblings only from this installation.
@@ -26,7 +27,10 @@ from account import (
     Vault,
     authorize,
     graphql,
+    plan_dates,
     read_entry,
+    read_extras,
+    save_extras,
     save_progress,
 )
 from providers import (
@@ -627,12 +631,13 @@ class Worker:
                 self.reply(entry=dict(exc.entry, session=p["session"]), proposal=None)
                 raise
             self.finish_write(scope, intent, result)
+            result, note = self.after_write(token, intent, result)
             self.reply(
                 entry=dict(result, session=p["session"]),
                 proposal=None,
                 read_state="ready",
                 last_write=time.time(),
-                message="Progress saved.",
+                message="Progress saved." + note,
             )
 
     def owned_pending(self, account, key):
@@ -759,7 +764,8 @@ class Worker:
                             checked=time.time())))
                 raise
             self.finish_write(scope, intent, result)
-        self.reply(message="Progress saved.")
+            _, note = self.after_write(token, intent, result)
+        self.reply(message="Progress saved." + note)
 
     def update_options(self):
         saved = self.get("anilist-updates", "global")
@@ -767,7 +773,38 @@ class Worker:
             step=saved.get("step", True) is not False,
             already_done="remove" if saved.get("already_done") == "remove" else "label",
             changed="conflict" if saved.get("changed") == "conflict" else "rebuild",
+            dates=saved.get("dates") is True,
+            score_prompt=saved.get("score_prompt") is True,
         )
+
+    def after_write(self, token, intent, result):
+        """Fill in missing start and finish dates, and ask for a score on completion, when those are on.
+
+        Returns the entry as AniList now has it and a note for the reply. Progress is already saved, so a
+        failure here only adds a note."""
+        options = self.update_options()
+        if not (options["dates"] or options["score_prompt"]) or not result.get("id"):
+            return result, ""
+        note = ""
+        try:
+            extras = read_extras(token, result["id"])
+            changes = plan_dates(result, extras, datetime.date.today()) if options["dates"] else {}
+            if changes:
+                save_extras(token, result["id"], started=changes.get("startedAt"),
+                            completed=changes.get("completedAt"))
+                # The change moves updatedAt, so keep the cached entry current for the next update.
+                result = read_entry(token, result["viewer"], result["media"])
+                with self.transaction():
+                    self.remember_entry(intent["account"], intent["player"], result,
+                                        keep_status=intent["keep_status"])
+                note += " Set the " + " and ".join(
+                    name for key, name in (("startedAt", "start"), ("completedAt", "finish")) if key in changes
+                ) + " date."
+            if options["score_prompt"] and result["status"] == "COMPLETED" and not extras.get("score"):
+                note += " Completed. Choose a score under AniList."
+        except AccountError as exc:
+            note += f" Dates and score were not checked. {exc}"
+        return result, note
 
     def save_steps(self, token, scope, base, target, total, status, repeat_count, intent, validate, proposal):
         """Send progress one episode at a time when Step through episodes is on, and return the final entry."""
@@ -947,7 +984,7 @@ class Worker:
     def handle(self, job):
         op = job["op"]
         account, p = self.context(
-            job, op in ("read", "write", "search", "select", "accept", "rearm")
+            job, op in ("read", "write", "search", "select", "accept", "rearm", "score")
         )
         if op in ("export-settings", "import-settings"):
             try:
@@ -1135,6 +1172,18 @@ class Worker:
                 last_read=time.time(),
                 **notice,
             )
+        elif op == "score":
+            score = job.get("score")
+            if type(score) is not int or not 1 <= score <= 10:
+                raise AccountError("Choose a score from 1 to 10.")
+            with self.transaction():
+                self.context(job, True)
+                entry = self.get("entry", f"{account.get('id')}/{p.get('media')}")
+            if entry.get("status") != "COMPLETED" or not entry.get("id"):
+                raise AccountError("Scores can be set here once the entry is Completed.")
+            # scoreRaw is out of 100, so AniList shows it in whatever score format the account uses.
+            save_extras(self.credential(account), entry["id"], score=score * 10)
+            self.reply(message=f"Scored {score}/10 on AniList.")
         elif op == "rearm":
             if (
                 not p.get("tracking", {}).get("rewatch")

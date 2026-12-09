@@ -240,6 +240,53 @@ def save_progress(
     return dict(row, viewer=base["viewer"], media=base["media"])
 
 
+def plan_dates(entry, extras, today):
+    """Start and finish dates to fill in after an update. Dates already on AniList are never replaced."""
+    def day(value):
+        return {"year": value.year, "month": value.month, "day": value.day}
+
+    changes = {}
+    if entry.get("progress", 0) >= 1 and not (extras.get("startedAt") or {}).get("year"):
+        changes["startedAt"] = day(today)
+    if entry.get("status") == "COMPLETED" and not (extras.get("completedAt") or {}).get("year"):
+        changes["completedAt"] = day(today)
+    return changes
+
+
+def read_extras(token, entry_id, call=graphql):
+    """Dates and score of a list entry, which the progress checks leave out."""
+    data = call(
+        "query($id:Int!){MediaList(id:$id){id startedAt{year month day} completedAt{year month day} "
+        "score(format:POINT_100)}}",
+        {"id": entry_id},
+        token,
+    )
+    row = data.get("MediaList")
+    if not isinstance(row, dict) or row.get("id") != entry_id:
+        raise AccountError("AniList returned an incomplete entry.")
+    return row
+
+
+def save_extras(token, entry_id, call=graphql, started=None, completed=None, score=None):
+    """Set dates or a score (0 to 100) on an existing entry, leaving progress and status alone."""
+    if type(entry_id) is not int:
+        raise AccountError("The entry is not on AniList yet.")
+    if score is not None and (type(score) is not int or not 0 <= score <= 100):
+        raise AccountError("Score is out of range.")
+    variables = {"id": entry_id}
+    arguments, declarations = "id:$id", "$id:Int!"
+    for name, kind, value in (("startedAt", "FuzzyDateInput", started),
+                              ("completedAt", "FuzzyDateInput", completed),
+                              ("scoreRaw", "Int", score)):
+        if value is not None:
+            variables[name] = value
+            arguments += f",{name}:${name}"
+            declarations += f",${name}:{kind}"
+    row = call(f"mutation({declarations}){{SaveMediaListEntry({arguments}){{id}}}}", variables, token)
+    if not isinstance(row.get("SaveMediaListEntry"), dict) or row["SaveMediaListEntry"].get("id") != entry_id:
+        raise AccountError("AniList did not confirm the change.")
+
+
 def signin_page(title, description, content=""):
     return f"""<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">

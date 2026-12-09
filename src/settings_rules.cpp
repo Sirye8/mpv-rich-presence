@@ -90,7 +90,7 @@ namespace mpvrp
             if (category == "panel" && !(key == "position" && (val == "top-left" || val == "top-center" ||
                 val == "top-right" || val == "bottom-left" || val == "bottom-center" || val == "bottom-right"))) return false;
             if (category == "watch-retention" && !(key=="months" && val.is_number_integer() && val>=0 && val<=120)) return false;
-            if (category == "anilist-updates" && !((key=="step" && val.is_boolean()) ||
+            if (category == "anilist-updates" && !(((key=="step" || key=="dates" || key=="score_prompt") && val.is_boolean()) ||
                 (key=="already_done" && (val=="label" || val=="remove")) ||
                 (key=="changed" && (val=="rebuild" || val=="conflict")))) return false;
             if (category == "save-scopes" && !((key=="Appearance" || key=="Recognition & folders" || key=="Privacy & windows" || key=="AniList" || key=="Last.fm") &&

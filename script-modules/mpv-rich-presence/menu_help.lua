@@ -294,6 +294,18 @@ local choices = {
     ["Step through episodes"]={
         On="When progress moves up by more than one episode, send each episode in turn so your AniList activity lists every episode you watched. Each takes about 4 seconds to stay within AniList's rate limit. Applies to every scope.",
         Off="Send the final episode number in one update. AniList activity then shows only the last episode."},
+    ["Fill in start and finish dates"]={
+        On="Set today's date as the start date when an update records the first episode, and as the finish date when the entry becomes Completed. Dates already on AniList are never changed. Applies to every scope.",
+        Off="Leave the start and finish dates on AniList as they are."},
+    ["Ask for a score when completed"]={
+        On="When an update marks an anime Completed and it has no score yet, say so and offer a Score row on this page.",
+        Off="Don't mention scores. You can still score a Completed entry here."},
+    -- AniList converts the score to the account's own format, such as 5 stars or 100 points.
+    ["Score"]=(function()
+        local scores={}
+        for n=1,10 do scores[tostring(n)]="Score it "..n.." out of 10. AniList shows it in your account's score format." end
+        return scores
+    end)(),
     ["If already on AniList"]={
         label="Label it. Show Already on AniList and let you remove it. Nothing is sent, and progress is never lowered.",
         remove="Remove it. Clear the update as soon as the check finds AniList already has the episode."},

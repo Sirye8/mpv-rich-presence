@@ -11,6 +11,7 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 import contextlib
+import datetime
 import os
 import urllib.error
 import urllib.parse
@@ -26,7 +27,10 @@ from account import (
     SharedLimit,
     ClientSecretRequired,
     callback_server,
+    plan_dates,
     read_entry,
+    read_extras,
+    save_extras,
     save_progress,
 )
 from backend import Worker, failure_message, step_targets
@@ -1575,18 +1579,31 @@ class TrackingTests(unittest.TestCase):
             updatedAt=1,
         )
         self.mutations = []
+        self.extras = dict(startedAt={"year": None, "month": None, "day": None},
+                           completedAt={"year": None, "month": None, "day": None}, score=0)
         self.before_final_read = None
         self.lose_response = False
         patches = (
             patch.object(self.worker, "credential", return_value="fixture"),
             patch("backend.read_entry", side_effect=self.read),
             patch("backend.save_progress", side_effect=self.save),
+            patch("backend.read_extras", side_effect=lambda token, entry: read_extras(token, entry, self.transport)),
+            patch("backend.save_extras", side_effect=lambda token, entry, **kw: save_extras(token, entry, self.transport, **kw)),
         )
         for mock in patches:
             mock.start()
             self.addCleanup(mock.stop)
 
     def transport(self, query, args, _token):
+        if query.startswith("query($id"):
+            return {"MediaList": dict(self.extras, id=self.row["id"])}
+        if query.startswith("mutation") and "progress" not in args:
+            self.mutations.append(args)
+            self.extras.update({k: v for k, v in args.items() if k in ("startedAt", "completedAt")})
+            if "scoreRaw" in args:
+                self.extras["score"] = args["scoreRaw"]
+            self.row["updatedAt"] += 1
+            return {"SaveMediaListEntry": {"id": self.row["id"]}}
         if query.startswith("mutation"):
             self.mutations.append(args)
             if self.row["id"] is None:
@@ -1599,6 +1616,9 @@ class TrackingTests(unittest.TestCase):
                     if k in ("progress", "status", "repeat")
                 },
             )
+            if getattr(self, "episodes", None) and self.row["progress"] == self.episodes:
+                # AniList completes an entry by itself when progress reaches the episode count.
+                self.row["status"] = "COMPLETED"
             self.row["updatedAt"] += 1
             if self.lose_response:
                 raise AccountError("timeout")
@@ -1790,6 +1810,52 @@ class TrackingTests(unittest.TestCase):
     def stop_playback(self):
         self.player.update(session=7, media=1, episode="", watch_episode=False, active=False)
         self.publish()
+
+    def test_dates_fill_only_what_anilist_lacks(self):
+        today = {"year": 2026, "month": 12, "day": 9}
+        day = datetime.date(2026, 12, 9)
+        empty = {"startedAt": {"year": None}, "completedAt": {"year": None}}
+        self.assertEqual(plan_dates({"progress": 1, "status": "CURRENT"}, empty, day), {"startedAt": today})
+        self.assertEqual(plan_dates({"progress": 12, "status": "COMPLETED"}, empty, day),
+                         {"startedAt": today, "completedAt": today})
+        self.assertEqual(plan_dates({"progress": 0, "status": "PLANNING"}, empty, day), {})
+        kept = {"startedAt": {"year": 2020, "month": 1, "day": 2}, "completedAt": {"year": 2021}}
+        self.assertEqual(plan_dates({"progress": 12, "status": "COMPLETED"}, kept, day), {})
+
+    def test_dates_and_scores_stay_off_until_turned_on(self):
+        self.player["tracking"]["mode"] = "ask"
+        self.accept(self.propose())
+        self.assertEqual(self.mutations, [{"id": 9, "progress": 4}])
+
+    def test_start_date_is_set_once_and_the_next_update_still_goes_through(self):
+        self.worker.put("anilist-updates", "global", {"dates": True})
+        self.player["tracking"]["mode"] = "ask"
+        self.accept(self.propose())
+        today = datetime.date.today()
+        started = {"year": today.year, "month": today.month, "day": today.day}
+        self.assertEqual(self.mutations, [{"id": 9, "progress": 4}, {"id": 9, "startedAt": started}])
+        # Setting the date moved updatedAt. The cached entry must follow, or episode 5 would conflict.
+        self.mutations.clear()
+        self.player["episode"] = "5"
+        self.accept(self.propose())
+        self.assertEqual(self.mutations, [{"id": 9, "progress": 5}])
+
+    def test_completion_sets_the_finish_date_and_asks_for_a_score(self):
+        self.worker.put("anilist-updates", "global", {"dates": True, "score_prompt": True})
+        self.extras["startedAt"] = {"year": 2025, "month": 5, "day": 1}
+        self.row.update(progress=11)
+        self.episodes = 12
+        self.player.update(episode="12", tracking={"mode": "ask", "threshold": 15})
+        self.accept(self.propose())
+        self.assertEqual(self.mutations[0], {"id": 9, "progress": 12})
+        self.assertEqual(list(self.mutations[1]), ["id", "completedAt"])
+        self.assertEqual(self.extras["startedAt"]["year"], 2025)
+        self.assertIn("Choose a score", self.worker.get("response", "window").get("message", ""))
+        self.mutations.clear()
+        self.worker.handle(dict(op="score", score=8, account="fixture", session=1, media=195604))
+        self.assertEqual(self.mutations, [{"id": 9, "scoreRaw": 80}])
+        with self.assertRaises(AccountError):
+            self.worker.handle(dict(op="score", score=11, account="fixture", session=1, media=195604))
 
     def test_steps_cover_every_skipped_episode(self):
         self.assertEqual(step_targets(1, 4, None), [2, 3, 4])

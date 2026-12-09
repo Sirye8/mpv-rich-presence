@@ -153,7 +153,7 @@ return function(make_sheet, send, options, help)
         panel={"Panel settings","The saved panel position and optional Discord pin handoff. Clearing this record uses the default for each."},
         ["panel-theme"]={"Panel theme","The saved panel palette, opacity and blur. Clearing this record restores Dark glass."},
         ["save-scopes"]={"Saved scope selections","The Save for choice remembered separately by each settings page. Clearing it restores each page's initial choice."},
-        ["anilist-updates"]={"AniList update settings","Whether progress jumps are sent one episode at a time, and how Review now handles updates already on AniList or changed there. Clearing it restores the defaults."},
+        ["anilist-updates"]={"AniList update settings","Whether progress jumps are sent one episode at a time, whether start and finish dates are filled in, whether completion asks for a score, and how Review now handles updates already on AniList or changed there. Clearing it restores the defaults."},
         ["watch-retention"]={"Watch retention settings","The number of months local watch records are kept without playback activity. Clearing it restores the three-month default."},
         ["folder-filter"]={"Folder filter override","The saved folder filter mode or list. Removing it restores both values from rich-presence.conf."},
         ["recognition-options"]={"Optional recognition settings","Clear the switches for conditional TV folder rules and local metadata files. Saved rules and the sidecar files stay available."},
@@ -1229,6 +1229,12 @@ return function(make_sheet, send, options, help)
                 row("Apply progress",function() submit(edit or entry.progress) end,true)
                 row("Reset progress edit",function() edit=entry.progress; edit_base=copy(entry) end)
                 if snap.watch_episode and tonumber(snap.episode) then row("Mark current episode watched",function() submit(tonumber(snap.episode)) end) end
+                if entry.id and entry.status=="COMPLETED" then
+                    local scores={}
+                    for n=10,1,-1 do scores[#scores+1]=tostring(n) end
+                    choice("Score",scores,"",function(v) service("score",{score=tonumber(v)}) end,"Choose",
+                        setmetatable({},{__index=function(_,v) return v.." / 10" end}))
+                end
             end
             scope_row()
             choice("Tracking",{"off","manual","ask","auto"},mode,function(v) apply("tracking",{mode=v}) end,
@@ -1272,6 +1278,12 @@ return function(make_sheet, send, options, help)
                 request("apply",{category="anilist-updates",values={step=updates.step==false},scope="global"}); refresh()
             end)
             opens(row("Pending updates   "..#(snap.pending or {}),function() ui.push("Pending updates") end))
+            switch("Fill in start and finish dates",updates.dates==true,function()
+                request("apply",{category="anilist-updates",values={dates=not updates.dates},scope="global"}); refresh()
+            end)
+            switch("Ask for a score when completed",updates.score_prompt==true,function()
+                request("apply",{category="anilist-updates",values={score_prompt=not updates.score_prompt},scope="global"}); refresh()
+            end)
             switch("Rewatch tracking",tracking.rewatch==true,function() apply("tracking",{rewatch=not tracking.rewatch}) end)
             if tracking.rewatch then
                 row("Start new viewing cycle",function()
