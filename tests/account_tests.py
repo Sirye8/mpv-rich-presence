@@ -2151,6 +2151,19 @@ class TrackingTests(unittest.TestCase):
             with older.transaction():
                 self.assertEqual(sorted(import_settings(older.db,str(path),target=target)[1]),expected)
 
+    def test_imported_pins_keep_only_https_images(self):
+        path=self.worker.directory/"pins.json"
+        pin=dict(id=14, name="Fixture", provider="tmdb-tv", kind="tv", cover="https://image.tmdb.org/t/p/w500/a.jpg",
+                 still="file:///etc/passwd")
+        path.write_text(json.dumps({"format":"mpv-rich-presence-settings","version":1,"records":[
+            dict(category="provider",scope="file:/fixture.mkv",value=pin)]}),encoding="utf-8")
+        with self.worker.transaction():
+            _, notes = import_settings(self.worker.db,str(path))
+        saved = self.worker.get("provider","file:/fixture.mkv")
+        self.assertEqual(saved.get("cover"), pin["cover"])
+        self.assertNotIn("still", saved)
+        self.assertIn("provider.still", notes)
+
     def test_invalid_settings_import_rolls_back(self):
         path=self.worker.directory/"malformed.json"
         path.write_text(json.dumps({"format":"mpv-rich-presence-settings","version":1,"records":[
