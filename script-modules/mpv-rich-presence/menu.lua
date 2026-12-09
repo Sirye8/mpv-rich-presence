@@ -296,13 +296,17 @@ return function(make_sheet, send, options, help)
     local folder_counts={}
     local media_extensions={}
     for ext in ("mkv mp4 avi webm mov m4v ts m2ts wmv flv mpg mpeg ogv flac mp3 m4a ogg opus wav aac wma alac ape wv"):gmatch("%S+") do media_extensions[ext]=true end
+    -- The walk runs on the player thread, so it stops after 1,000 media files or 300 folders and
+    -- reports a lower bound. A network share or a huge library would otherwise freeze playback.
     local function media_files(folder)
-        if folder_counts[folder] then return folder_counts[folder] end
+        local known=folder_counts[folder]
+        if known then return known[1],known[2] end
         local utils=require("mp.utils")
-        local count,pending=0,{{folder,0}}
-        while #pending>0 and count<2000 do
+        local count,read,pending=0,0,{{folder,0}}
+        while #pending>0 and count<1000 and read<300 do
             local entry=table.remove(pending)
             local dir,level=entry[1],entry[2]
+            read=read+1
             for _,name in ipairs(utils.readdir(dir,"files") or {}) do
                 local ext=name:match("%.([^.]+)$")
                 if ext and media_extensions[ext:lower()] then count=count+1 end
@@ -311,8 +315,9 @@ return function(make_sheet, send, options, help)
                 for _,name in ipairs(utils.readdir(dir,"dirs") or {}) do pending[#pending+1]={utils.join_path(dir,name),level+1} end
             end
         end
-        folder_counts[folder]=count
-        return count
+        local partial=#pending>0 or count>=1000
+        folder_counts[folder]={math.min(count,1000),partial}
+        return math.min(count,1000),partial
     end
     local function pick(page) if page=="Appearance" then draft={}; replace=false end; ui.push(page) end
     local function rows(page)
@@ -884,8 +889,9 @@ return function(make_sheet, send, options, help)
             scope_row()
             local folder=(snap.folder_filter or {}).current
             if scope=="folder" and folder and folder~="" then
-                local count=media_files(folder)
-                row("Folder rule covers   "..(count>=2000 and "2000+" or tostring(count)).." media "..(count==1 and "file" or "files"),
+                local count,partial=media_files(folder)
+                local shown=count>=1000 and "1,000" or tostring(count)
+                row("Folder rule covers   "..shown..(partial and "+" or "").." media "..(count==1 and not partial and "file" or "files"),
                     nil,false,nil,"Folder rule covers").tip="Read only. Media files in "..folder.." and its subfolders that a folder rule here applies to, unless a file rule overrides it."
             end
             local current=(snap.sources or {}).source or "auto"

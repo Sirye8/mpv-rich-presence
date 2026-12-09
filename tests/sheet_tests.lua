@@ -737,6 +737,32 @@ local function verify()
     find("Recognition & folders","Save for").run()
     select_choice("folder")
     assert(find("Recognition & folders","Folder rule covers").label=="Folder rule covers   0 media files","Folder preview did not count")
+    -- A huge folder tree stops early and shows a lower bound instead of freezing the player.
+    local mp_utils=require("mp.utils")
+    local real_readdir,reads=mp_utils.readdir,0
+    mp_utils.readdir=function(_,kind)
+        reads=reads+1
+        local names={}
+        for i=1,40 do names[i]=kind=="files" and ("clip"..i..".txt") or ("dir"..i) end
+        if kind=="files" then names[1]="episode.mkv" end
+        return names
+    end
+    snapshot.folder_filter={mode="disabled",passes=true,current="D:/huge",folders={}}
+    menu.update(snapshot)
+    local covers=find("Recognition & folders","Folder rule covers").label
+    mp_utils.readdir=real_readdir
+    assert(reads<=1000,"Folder counting read "..reads.." folders")
+    assert(covers:match("^Folder rule covers   %d+%+ media files$"),covers)
+    snapshot.folder_filter={mode="disabled",passes=true,current="D:/many",folders={}}
+    mp_utils.readdir=function(_,kind)
+        local names={}
+        if kind=="files" then for i=1,1500 do names[i]="e"..i..".mkv" end end
+        return names
+    end
+    menu.update(snapshot)
+    covers=find("Recognition & folders","Folder rule covers").label
+    mp_utils.readdir=real_readdir
+    assert(covers=="Folder rule covers   1,000+ media files",covers)
     snapshot.save_scopes=nil
     snapshot.folder_filter={mode="whitelist",passes=false,current="D:/clips",folders={"D:/anime"}}
     snapshot.record_counts={cache=8,watch=2,match=1}
