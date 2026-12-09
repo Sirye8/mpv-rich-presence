@@ -19,17 +19,17 @@ function count(env, path, status) {
 }
 
 export default {
-  async fetch(request, env = {}) {
-    const response = await answer(request, env);
+  async fetch(request, env = {}, ctx) {
+    const response = await answer(request, env, ctx);
     count(env, new URL(request.url).pathname, response.status);
     return response;
   }
 };
 
-async function answer(request, env) {
+async function answer(request, env, ctx) {
   {
     const url = new URL(request.url);
-    if (url.pathname.startsWith("/metadata/")) return metadata(request, url, env);
+    if (url.pathname.startsWith("/metadata/")) return metadata(request, url, env, ctx);
     if (routes[url.pathname] !== request.method) return new Response(null, {status:404});
     if (Number(request.headers.get("Content-Length")) > 8192 || url.search.length > 8192)
       return new Response(null, {status:413});

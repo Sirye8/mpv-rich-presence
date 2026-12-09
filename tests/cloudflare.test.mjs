@@ -218,3 +218,30 @@ test("the exchange uses its public relay origin for authorization and health", a
   assert.equal(new URL(result.authorize).searchParams.get("redirect_uri"), health.redirect_uri);
   assert.equal(JSON.stringify(result).includes(env.ANILIST_CLIENT_SECRET), false);
 });
+
+test("TMDB relay keeps details for a day and never caches searches", async t => {
+  const root = "https://login.example.org";
+  const stored = new Map();
+  globalThis.caches = { default: {
+    match: async key => stored.get(key.url)?.clone(),
+    put: async (key, response) => { stored.set(key.url, response); },
+  } };
+  t.after(() => { delete globalThis.caches; });
+  let limited = 0;
+  const env = { TMDB_READ_TOKEN: "test-token", TMDB_LIMIT: { limit: async () => { limited++; return { success: true }; } } };
+  const upstream = t.mock.method(globalThis, "fetch", async target => Response.json(
+    target.pathname.includes("/search/") ? { results: [] } : { id: 157336, title: "Interstellar", external_ids: { imdb_id: "tt0816692" } }));
+  for (let i = 0; i < 2; i++) {
+    const response = await relay.fetch(new Request(root + "/metadata/movie/157336"), env);
+    assert.equal((await response.json()).imdb_id, "tt0816692");
+    assert.equal(response.headers.get("Cache-Control"), "no-store");
+    assert.equal(response.headers.get("X-Relay-Cache"), i ? "hit" : null);
+  }
+  assert.match(stored.get("https://api.themoviedb.org/3/movie/157336?append_to_response=external_ids").headers.get("Cache-Control"), /max-age=86400/);
+  for (let i = 0; i < 2; i++) await relay.fetch(new Request(root + "/metadata/search/movie?query=Interstellar"), env);
+  assert.equal(upstream.mock.callCount(), 3);
+  // A cached answer does not use up the caller's per-minute allowance.
+  assert.equal(limited, 3);
+  assert.equal(stored.size, 1);
+});
+

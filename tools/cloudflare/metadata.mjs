@@ -20,7 +20,10 @@ function movieFields(item) {
   };
 }
 
-export async function metadata(request, url, env) {
+// Details rarely change, so one TMDB answer serves every viewer for a day. Searches stay live.
+const detailSeconds = 86400;
+
+export async function metadata(request, url, env, ctx) {
   if (request.method !== "GET") return new Response(null, { status: 405, headers: noStore });
   const token = env.TMDB_READ_TOKEN;
   const path = url.pathname.slice("/metadata".length);
@@ -56,6 +59,14 @@ export async function metadata(request, url, env) {
   // The plugin names these states in Diagnostics: missing setup, throttling and outages differ.
   if (!token) return new Response(null, { status: 503, headers: { ...noStore, "X-Relay-Reason": "not-configured" } });
 
+  const cache = !search && typeof caches !== "undefined" ? caches.default : null;
+  const key = cache && new Request(target.href);
+  try {
+    const hit = cache && await cache.match(key);
+    if (hit) return new Response(hit.body, { headers: { ...noStore, "Content-Type": "application/json", "X-Relay-Cache": "hit" } });
+  } catch {
+    // A cache outage only means asking TMDB.
+  }
   try {
     const client = request.headers.get("CF-Connecting-IP") || "unknown";
     if (!(await env.TMDB_LIMIT.limit({ key: client })).success) {
@@ -75,6 +86,11 @@ export async function metadata(request, url, env) {
       const output = search ? { results: data.results.slice(0, 10).map(movieFields) }
         : path.includes("/episode/") ? { name: data.name, still_path: imagePath(data.still_path) }
         : movieFields(data);
+      if (cache) {
+        const stored = cache.put(key, Response.json(output, { headers: { "Cache-Control": `public, max-age=${detailSeconds}` } }))
+          .catch(() => {});
+        if (ctx?.waitUntil) ctx.waitUntil(stored); else await stored;
+      }
       return Response.json(output, { headers: noStore });
     }
     if (result.status === 404) return new Response(null, { status: 404, headers: noStore });
