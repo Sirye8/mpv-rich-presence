@@ -115,6 +115,15 @@ int main(int argc, char** argv)
     if (!failed_profile_reads_block_sharing()) return 1;
     if (!store_saves_names_that_are_not_utf8()) return 1;
     if (!closing_a_window_leaves_no_rows()) return 1;
+    {
+        // The folder filter reads the path resolved when the file loaded, and never resolves it again.
+        rich_presence_state filtered;
+        filtered.folder_filter_mode = "whitelist";
+        filtered.folder_list = {normalize_path("/anime")};
+        filtered.current_file_path = "/movies/b.mkv";
+        filtered.resolved_file_path = normalize_path("/anime/a.mkv");
+        if (!passes_configured_folders(filtered)) { std::cerr << "folder filter resolved the path again" << std::endl; return 1; }
+    }
     // Customizing High contrast saves the whole theme, contrast flag included.
     if (!valid_settings("panel-theme", {{"preset","custom"},{"background","000000"},{"accent","FF8800"},
         {"opacity",100},{"blur",false},{"strength",6},{"contrast",true}})) { std::cerr << "contrast theme refused\n"; return 1; }

@@ -25,7 +25,7 @@ namespace mpvrp
     {
         const auto mode = state.folder_filter.find("mode");
         const auto& active_mode = mode == state.folder_filter.end() ? state.folder_filter_mode : mode->get_ref<const std::string&>();
-        return passes_folder_filter(state.current_file_path, active_mode,
+        return passes_resolved_folder_filter(state.resolved_file_path, active_mode,
             state.folder_filter.contains("folders") ? state.panel_folders : state.folder_list);
     }
 

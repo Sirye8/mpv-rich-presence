@@ -137,6 +137,9 @@ namespace mpvrp
         bool folder_session_exception = false;
 
         std::string current_file_path;
+        // current_file_path resolved once per file. Resolving can reach a network drive, so the
+        // folder filter, which runs many times a second, reads this instead.
+        std::string resolved_file_path;
 
         std::string instance_id = "";
 

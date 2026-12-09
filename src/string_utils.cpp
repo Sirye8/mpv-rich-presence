@@ -151,6 +151,11 @@ std::string format_time_duration(double pos_s, double total_s)
 
 bool passes_folder_filter(const std::string& file_path, const std::string& mode, const std::vector<std::string>& folders)
 {
+    return passes_resolved_folder_filter(normalize_path(file_path), mode, folders);
+}
+
+bool passes_resolved_folder_filter(const std::string& normalized, const std::string& mode, const std::vector<std::string>& folders)
+{
     if (mode == "disabled")
         return true;
 
@@ -169,10 +174,8 @@ bool passes_folder_filter(const std::string& file_path, const std::string& mode,
         return true;
     }
 
-    if (file_path.empty())
+    if (normalized.empty())
         return (mode == "blacklist");
-
-    std::string normalized = normalize_path(file_path);
 
     bool in_list = false;
     for (const auto& folder : folders)

@@ -1095,8 +1095,9 @@ static void handle_file_loaded(rich_presence_state& state)
     state.current_file_path = get_mpv_string(state.mpv, "path");
 
     const bool remote = state.current_file_path.find("://") != std::string::npos;
+    state.resolved_file_path = normalize_path(state.current_file_path);
     state.scope_path = remote ? std::format("stream-{:016x}", compute_fnv1a64(state.current_file_path.data(),
-        state.current_file_path.size())) : normalize_path(state.current_file_path);
+        state.current_file_path.size())) : state.resolved_file_path;
     try
     {
         read_profiles(state);
@@ -1469,6 +1470,7 @@ auto mpv_open_cplugin_impl(mpv_handle* ctx) -> int
                 state.track_title.clear();
                 state.media_artist.clear();
                 state.current_file_path.clear();
+                state.resolved_file_path.clear();
                 state.scope_path.clear();
                 {
                     std::lock_guard<std::mutex> lock(state.anime_mutex);
