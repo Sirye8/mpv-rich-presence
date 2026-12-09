@@ -33,8 +33,9 @@ local options = {
     python = "",
     tmdb_key = "",
     acoustid_key = "",
-    application_id = "0",
-    on = false,
+    -- The same values the bundled rich-presence.conf sets, so deleting a line keeps the documented default.
+    application_id = "1462038267183628308",
+    on = true,
     folder_filter_mode = "disabled",
     folder_list = "",
     recognition_source = "auto",
