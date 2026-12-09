@@ -2231,6 +2231,47 @@ class FailureMessageTests(unittest.TestCase):
         self.assertEqual(failure_message(None, ValueError("x")),
                          "The request failed. Try again. If it keeps failing, check Diagnostics.")
 
+    def test_a_long_write_in_another_window_is_waited_for_then_named(self):
+        import backend
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            held, release = threading.Event(), threading.Event()
+
+            def other_window():
+                with backend.serialized(folder):
+                    held.set()
+                    release.wait(30)
+
+            thread = threading.Thread(target=other_window)
+            thread.start()
+            held.wait(5)
+            try:
+                # A write that finishes within the wait goes ahead.
+                threading.Timer(1.5, release.set).start()
+                started = time.monotonic()
+                with patch.object(backend, "LOCK_WAIT", 20):
+                    with backend.serialized(folder):
+                        pass
+                self.assertGreater(time.monotonic() - started, 1)
+                thread.join(5)
+                # One that never finishes is named, not reported as a disk problem.
+                release.clear()
+                held.clear()
+                thread = threading.Thread(target=other_window)
+                thread.start()
+                held.wait(5)
+                with patch.object(backend, "LOCK_WAIT", 0.5):
+                    with self.assertRaises(backend.AnotherWindowBusy) as caught:
+                        with backend.serialized(folder):
+                            pass
+                self.assertEqual(failure_message({"op": "write"}, caught.exception),
+                                 "Updating AniList failed. Another mpv window is updating AniList. Try again in a moment.")
+                self.assertIn("Another mpv window is updating Last.fm.",
+                              failure_message({"op": "lastfm-send"}, caught.exception))
+            finally:
+                release.set()
+                thread.join(5)
+
 
 if __name__ == "__main__":
     unittest.main()

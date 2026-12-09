@@ -133,7 +133,10 @@ JOB_LABELS = {
 def failure_message(job, exc):
     """Say which action failed and what to try, without internal error text."""
     action = JOB_LABELS.get((job or {}).get("op"), "The request")
-    if isinstance(exc, sqlite3.OperationalError) and "locked" in str(exc).lower():
+    if isinstance(exc, AnotherWindowBusy):
+        service = "Last.fm" if str((job or {}).get("op", "")).startswith("lastfm") else "AniList"
+        advice = f"Another mpv window is updating {service}. Try again in a moment."
+    elif isinstance(exc, sqlite3.OperationalError) and "locked" in str(exc).lower():
         advice = "Saved data is busy in another mpv window. Try again in a moment."
     elif isinstance(exc, urllib.error.HTTPError):
         if exc.code in (401, 403):
@@ -153,8 +156,17 @@ def failure_message(job, exc):
     return f"{action} failed. {advice}"
 
 
+class AnotherWindowBusy(Exception):
+    """Another mpv window held the write lock for longer than LOCK_WAIT."""
+
+
+# Seconds to wait for another window's write. A full AniList update can take about a minute.
+LOCK_WAIT = 120
+
+
 @contextlib.contextmanager
 def serialized(directory):
+    # Last.fm shares this file on purpose: older versions running in other windows still use it.
     path = directory / "anilist-write.lock"
     with open(path, "a+b") as f:
         if os.name == "nt":
@@ -164,12 +176,28 @@ def serialized(directory):
                 f.write(b"0")
                 f.flush()
             f.seek(0)
-            msvcrt.locking(f.fileno(), msvcrt.LK_LOCK, 1)
+            lock = lambda: msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+            unlock = lambda: msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
         else:
             import fcntl
 
-            fcntl.flock(f, fcntl.LOCK_EX)
-        yield
+            lock = lambda: fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            unlock = lambda: fcntl.flock(f, fcntl.LOCK_UN)
+        # Poll instead of a blocking lock: Windows gives up after 10 seconds and reports a
+        # disk error, and a lock held by a hung window would otherwise wait forever.
+        deadline = time.monotonic() + LOCK_WAIT
+        while True:
+            try:
+                lock()
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    raise AnotherWindowBusy("Another mpv window is updating AniList.") from None
+                time.sleep(0.1)
+        try:
+            yield
+        finally:
+            unlock()
 
 
 class Worker:
