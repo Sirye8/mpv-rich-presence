@@ -132,6 +132,8 @@ def scrobble_point(duration, percent=None):
     """Seconds of real listening before a track counts, or None when it is too short to scrobble."""
     if not duration or duration <= 30:
         return None
+    rule = min(duration / 2, 240)
+    # Last.fm counts a play only after half the track or 4 minutes. A custom point can only be later.
     if percent:
-        return duration * max(10, min(100, percent)) / 100
-    return min(duration / 2, 240)
+        return max(rule, duration * min(100, percent) / 100)
+    return rule

@@ -76,7 +76,14 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(lastfm.scrobble_point(200), 100)
         self.assertEqual(lastfm.scrobble_point(1200), 240)
         self.assertEqual(lastfm.scrobble_point(1200, 90), 1080)
-        self.assertEqual(lastfm.scrobble_point(200, 5), 20)
+
+    def test_a_custom_point_can_only_be_later_than_lastfm_allows(self):
+        # Last.fm counts a play after half the track or 4 minutes, whichever comes first.
+        self.assertEqual(lastfm.scrobble_point(200, 25), 100)
+        self.assertEqual(lastfm.scrobble_point(200, 10), 100)
+        self.assertEqual(lastfm.scrobble_point(200, 5), 100)
+        self.assertEqual(lastfm.scrobble_point(1200, 10), 240)
+        self.assertEqual(lastfm.scrobble_point(200, 75), 150)
 
     def test_track_page_and_info(self):
         self.assertEqual(lastfm.track_page(dict(artist="AC/DC", track="T.N.T.")),

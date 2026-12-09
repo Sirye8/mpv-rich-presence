@@ -728,7 +728,7 @@ return function(make_sheet, send, options, help)
                 apply("scrobbling",{threshold=tonumber(v)})
             end,nil,{["0"]="Last.fm default",["25"]="25% of the track",["50"]="Half the track",["75"]="75% of the track",["90"]="90% of the track"},nil,
                 {["0"]="Half the track or four minutes, whichever comes first, as Last.fm recommends.",
-                ["25"]="Count a play after a quarter of the track.",["50"]="Count a play after half of the track, however long it is.",
+                ["25"]="Count a play after a quarter of the track, but never before Last.fm's minimum of half the track or four minutes.",["50"]="Count a play after half of the track, however long it is.",
                 ["75"]="Count a play after three quarters of the track.",["90"]="Count a play only when nearly the whole track was heard."})
             switch("Now Playing updates",settings.now_playing~=false,function() apply("scrobbling",{now_playing=settings.now_playing==false}) end)
             switch("Scrobble while hidden",settings.while_hidden==true,function() apply("scrobbling",{while_hidden=not settings.while_hidden}) end)
