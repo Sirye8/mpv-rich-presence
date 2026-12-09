@@ -49,6 +49,22 @@ local database = utils.join_path(directory, "data.sqlite3")
 local legacy_database = utils.join_path(base, "rich-presence/data.sqlite3")
 local modules = utils.join_path(directory, "modules")
 local config = utils.join_path(base, "script-opts/rich-presence.conf")
+-- The helper reads provider keys from this file only, never from --script-opts, so keys stay out of
+-- process arguments. Show the key the helper actually uses, read the same way it reads it.
+local function conf_key(name)
+    local file=io.open(config,"r")
+    if not file then return "" end
+    local value=""
+    for line in file:lines() do
+        local key,rest=line:gsub("^\239\187\191",""):match("^([^=]*)=(.*)$")
+        if key and key:match("^%s*(.-)%s*$")==name then
+            value=rest:match("^%s*(.-)%s*$"):gsub('^"+',""):gsub('"+$',"")
+        end
+    end
+    file:close()
+    return value
+end
+options.tmdb_key=conf_key("tmdb_key")
 options.settings_export_path=utils.join_path(base,"rich-presence-settings.json")
 local windows = package.config:sub(1,1) == "\\"
 local bundled = windows and utils.join_path(directory, "runtime/python.exe")
