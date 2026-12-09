@@ -19,6 +19,9 @@ TMDB_RELAY = "https://mpv-anilist-login.si-based.workers.dev/metadata"
 ACOUSTID_CLIENT = "wiBIFjWvX2"
 
 
+# A TMDB image path is one file name. Anything else could point the image link somewhere else.
+TMDB_IMAGE = re.compile(r"/[\w.-]{1,80}\.(?:jpg|png)")
+
 def match_name(value):
     # Release names drop apostrophes ("Devils Hour"), so ignore them on both sides.
     value = re.sub("['‘’ʼ`]", "", unicodedata.normalize("NFKC", value))
@@ -900,13 +903,13 @@ def details(provider, hit, settings, throttle, episode, airdate=None):
                 "/tv/%d/season/%d/episode/%d" % (hit["id"], season, number), settings
             )
             item["episode_title"] = ep.get("name", "")
-            if re.fullmatch(r"/[\w.-]{1,80}\.(?:jpg|png)", ep.get("still_path") or ""):
+            if TMDB_IMAGE.fullmatch(ep.get("still_path") or ""):
                 item["still"] = "https://image.tmdb.org/t/p/w780" + ep["still_path"]
             # Both the direct API and the relay return an episode name only
             # after a successful lookup of this exact season and episode.
             if item["episode_title"]:
                 item["numbering"] = "S%02dE%02d" % (season, number)
-        if data.get("poster_path"):
+        if TMDB_IMAGE.fullmatch(data.get("poster_path") or ""):
             item["cover"] = "https://image.tmdb.org/t/p/w500" + data["poster_path"]
         item["link"] = "https://www.themoviedb.org/%s/%d" % (kind, hit["id"])
         if imdb_id(data):

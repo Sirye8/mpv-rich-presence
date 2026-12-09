@@ -45,6 +45,13 @@ class TmdbDetailsTests(unittest.TestCase):
         self.assertIsNone(calls[0][1])
         self.assertEqual(calls[1], ("https://api.themoviedb.org/3/tv/5", {"append_to_response": "external_ids"}))
 
+    def test_a_poster_path_must_be_an_image_file_name(self):
+        for poster, cover in (("/abc.jpg", "https://image.tmdb.org/t/p/w500/abc.jpg"), ("/../x?y=1", None),
+                              ("//evil.example/a.jpg", None)):
+            with patch("providers.fetch", return_value={"title": "Film", "poster_path": poster}):
+                movie = details("tmdb-movie", {"id": 1, "kind": "movie", "name": "Film"}, {}, lambda _: None, None, None)
+            self.assertEqual(movie.get("cover"), cover, poster)
+
 
 class VersionTests(unittest.TestCase):
     def test_user_agent_uses_the_packaged_version(self):
