@@ -110,7 +110,102 @@ return function(options, modules, interpreter, utils)
             large(large_url,x,y,size)
             small(small_url,bx,by,bsize)
         end}
+
+    -- Anime covers in My list. A cover is decoded once and kept while the panel shows other parts of the list.
+    -- Overlay ids 43 to 57 are free in mpv's own scripts and in thumbfast.
+    local first_id,pool,keep=43,15,60
+    -- Starting a decoder takes longer than an image does, so each one gets a few covers.
+    local batch,at_once,width,height=4,3,160,240
+    local covers,wanted,loading,clock={},{},0,0
+    local function cover_file()
+        -- The file of the oldest cover that is off screen is used again once enough are kept.
+        local count,oldest=0,nil
+        local visible={}
+        for _,item in ipairs(wanted) do visible[item.url]=true end
+        for url,cover in pairs(covers) do
+            count=count+1
+            if not visible[url] and not cover.job and (not oldest or cover.used<covers[oldest].used) then oldest=url end
+        end
+        if count>=keep and oldest then
+            local file=covers[oldest].file
+            covers[oldest]=nil
+            return file
+        end
+        return package.config:sub(1,1)=="\\" and utils.join_path(os.getenv("TEMP") or ".",
+            "mpv-rich-presence-list-"..mp.get_property("pid").."-"..(count+1)..".bgra") or os.tmpname()
+    end
+    local displayed={}
+    local function place_covers()
+        for i=1,pool do
+            local item=wanted[i]
+            local cover=item and covers[item.url]
+            local id=first_id+i-1
+            if cover and cover.ready then
+                local key=table.concat({cover.file,cover.used,item.x,item.y,item.w,item.h},":")
+                if displayed[id]~=key and mp.commandv("overlay-add",id,item.x,item.y,cover.file,0,"bgra",
+                    width,height,width*4,item.w,item.h) then displayed[id]=key end
+            elseif displayed[id] then
+                mp.commandv("overlay-remove",id)
+                displayed[id]=nil
+            end
+        end
+    end
+    local load_covers
+    local function save_covers(chosen,output)
+        local at,size=1,width*height*4
+        for _,cover in ipairs(chosen) do
+            cover.job=nil
+            if output:sub(at,at)=="1" and #output>=at+size then
+                local file=io.open(cover.file,"wb")
+                if file then cover.ready=not not file:write(output:sub(at+1,at+size)); file:close() end
+                at=at+size
+            end
+            at=at+1
+        end
+    end
+    function load_covers()
+        while loading<at_once do
+            local chosen,args={},{interpreter,"-I",utils.join_path(modules,"avatar.py"),"covers",mp.get_property("pid")}
+            for _,item in ipairs(wanted) do
+                local cover=covers[item.url]
+                if #chosen<batch and (not cover or (not cover.ready and not cover.job and mp.get_time()>=cover.retry)) then
+                    clock=clock+1
+                    cover=cover or {file=cover_file()}
+                    cover.used,cover.retry,cover.job=clock,mp.get_time()+60,true
+                    covers[item.url]=cover
+                    chosen[#chosen+1],args[#args+1]=cover,item.url
+                end
+            end
+            if #chosen==0 then return end
+            loading=loading+1
+            local job=mp.command_native_async({name="subprocess",args=args,
+                playback_only=false,capture_stdout=true,capture_stderr=true},function(_,result)
+                loading=loading-1
+                save_covers(chosen,result and result.status==0 and result.stdout or "")
+                place_covers()
+                load_covers()
+            end)
+            for _,cover in ipairs(chosen) do cover.job=job end
+        end
+    end
+    options.covers={show=function(list)
+        wanted={}
+        for _,item in ipairs(list) do
+            if #wanted<pool and type(item.url)=="string" and (item.url:match("^https://s4%.anilist%.co/")
+                or item.url:match("^https://cdn%.myanimelist%.net/") or item.url:match("^https://api%-cdn%.myanimelist%.net/")) then
+                wanted[#wanted+1]=item
+            end
+        end
+        place_covers()
+        load_covers()
+    end}
     mp.register_event("shutdown",function()
+        wanted={}
+        place_covers()
+        for _,cover in pairs(covers) do
+            if cover.job then mp.abort_async_command(cover.job) end
+            os.remove(cover.file)
+        end
         for _,s in ipairs(slots) do
             if s.job then mp.abort_async_command(s.job) end
             s.remove()

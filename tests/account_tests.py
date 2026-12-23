@@ -31,6 +31,7 @@ from account import (
     plan_dates,
     read_entry,
     read_extras,
+    read_details,
     save_entry,
     save_extras,
     save_progress,
@@ -1594,6 +1595,7 @@ class TrackingTests(unittest.TestCase):
             patch("backend.read_extras", side_effect=lambda token, entry: read_extras(token, entry, self.transport)),
             patch("backend.save_extras", side_effect=lambda token, entry, **kw: save_extras(token, entry, self.transport, **kw)),
             patch("backend.save_entry", side_effect=lambda *args: save_entry(*args, call=self.transport)),
+            patch("backend.read_details", side_effect=lambda *args: read_details(*args, call=self.transport)),
         )
         for mock in patches:
             mock.start()
@@ -2242,15 +2244,15 @@ class TrackingTests(unittest.TestCase):
                 self.assertEqual(sorted(import_settings(older.db,str(path),target=target)[1]),expected)
 
     def test_v211_settings_wait_for_older_targets_and_sign_ins_stay_out(self):
-        chosen={"list":"myanimelist","disagree":"ask","score_format":"POINT_100","dates":True}
+        chosen={"list":"myanimelist","view":"covers","disagree":"ask","score_format":"POINT_100","dates":True}
         self.worker.put("appearance","global",{"button_slots":[{"site":"anilist"},{"site":"myanimelist-profile"}]})
         self.worker.put("anilist-updates","global",chosen)
-        for category in ("mal-account","mal-queue","mal-id","rate-limit"):
+        for category in ("mal-account","mal-queue","mal-id","rate-limit","list-undo"):
             self.worker.put(category,"current",{"name":"private"})
         path=self.worker.directory/"v211.json"
         export_settings(self.worker.db,str(path))
         self.assertNotIn("private",path.read_text(encoding="utf-8"))
-        held=["anilist-updates.disagree","anilist-updates.list","anilist-updates.score_format","appearance.button_slots"]
+        held=["anilist-updates.disagree","anilist-updates.list","anilist-updates.score_format","anilist-updates.view","appearance.button_slots"]
         for target,expected in (((2,10),held),((2,11),[])):
             older=Worker(":memory:","older",{})
             self.addCleanup(older.db.close)
@@ -2349,6 +2351,27 @@ class PanelImageTests(unittest.TestCase):
         request = urllib.request.Request("https://coverartarchive.org/release/x/front")
         self.assertIsNone(redirect.redirect_request(request, None, 307, "", {}, "http://archive.org/x.jpg"))
         self.assertIsNotNone(redirect.redirect_request(request, None, 307, "", {}, "https://archive.org/x.jpg"))
+
+    def test_one_bad_cover_does_not_cost_the_others(self):
+        import avatar
+
+        def decode(images, pid, mode):
+            if b"broken" in images:
+                raise ValueError("Unexpected image dimensions.")
+            return [data.upper() for data in images]
+
+        def fetch(address, mode):
+            if address == "missing":
+                raise OSError("404")
+            return address.encode()
+
+        for addresses, expected in ((("a", "missing", "b"), b"1A01B"), (("a", "broken", "b"), b"1A01B"), (("missing",), b"0")):
+            with patch("avatar.fetch", fetch), patch("avatar.decode", decode), patch("sys.stdout") as stdout:
+                stdout.buffer = io.BytesIO()
+                avatar.covers("1", *addresses)
+                self.assertEqual(stdout.buffer.getvalue(), expected)
+        with self.assertRaisesRegex(ValueError, "host"):
+            avatar.fetch("https://image.tmdb.org/a.jpg", "poster")
 
 
 class SharedLimitTests(unittest.TestCase):
