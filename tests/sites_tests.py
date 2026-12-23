@@ -364,6 +364,19 @@ class BothTests(SiteCase):
         self.edit(status="PLANNING")
         self.assertEqual((self.anilist.row["status"], self.mal.row["status"]), ("PLANNING", "plan_to_watch"))
 
+    def test_progress_and_other_edits_go_together(self):
+        self.job("write", base=self.job("read")["entry"], target=5, status="CURRENT", fields={"score": 85})
+        self.assertEqual((self.anilist.row["progress"], self.anilist.row["raw"]), (5, 85))
+        answer = self.worker.get("response", "window")
+        self.assertEqual((answer["other"]["progress"], answer["other"]["score"], answer["details"]["score"]), (5, 9, 85))
+
+    def test_saved_list_records_can_be_cleared(self):
+        self.worker.put("mal-queue", "1", {"account": "m1"})
+        self.worker.put("anilist-updates", "global", {"list": "both"})
+        self.job("clear", category="mal-queue", scope="1")
+        self.job("clear", category="anilist-updates", scope="global")
+        self.assertFalse(self.worker.get("mal-queue", "1") or self.worker.get("anilist-updates", "global"))
+
     def test_shortened_notes_are_reported(self):
         self.mal.limit = 5
         self.assertIn("shortened the notes", self.edit(notes="A longer note")["message"])

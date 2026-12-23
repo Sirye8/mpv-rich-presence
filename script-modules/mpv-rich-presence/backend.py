@@ -719,6 +719,11 @@ class Worker:
                 last_write=time.time(),
                 message="Progress saved." + note,
             )
+        if job.get("fields"):
+            # The other edits of the same entry, now that its progress has moved forward.
+            self.edit_entry(dict(job, base=result))
+        elif not automatic:
+            self.reread(account, p, result, job)
 
     def owned_pending(self, account, key):
         prop = self.get("pending", key)
@@ -1425,6 +1430,7 @@ class Worker:
                     "tv-rule",
                     "watch-retention",
                     "save-scopes",
+                    "anilist-updates",
                     "scrobbling",
                 ):
                     removed = self.get(category, job["scope"])
@@ -1497,7 +1503,7 @@ class Worker:
                         f"DELETE FROM records WHERE category=? AND {where}",
                         ((name, target) for name in categories),
                     )
-                elif category in ("lastfm-queue", "lastfm-history"):
+                elif category in ("lastfm-queue", "lastfm-history", "mal-queue"):
                     if job.get("scope"):
                         self.delete(category, job["scope"])
                     else:
@@ -3052,6 +3058,7 @@ class Worker:
             if details:
                 self.accept_entry(account, p, entry, details)
             self.reply(message="List entry saved." + note)
+        self.reread(account, p, entry, job)
 
     def accept_entry(self, account, p, entry, details):
         with self.transaction():
@@ -3153,6 +3160,11 @@ class Worker:
             saved, info = ANILIST.save_entry(self.credential(account), entry, fields, lambda: None)
         self.accept_entry(account, p, saved, info)
         return True, ""
+
+    def reread(self, account, p, entry, job):
+        """Show both lists as they are after an update that is already saved."""
+        with contextlib.suppress(AccountError):
+            self.read_list(account, p, entry, job)
 
     def read_list(self, account, p, entry, job):
         """After an entry is read: its other fields, and MyAnimeList's side when both lists are kept."""
