@@ -818,7 +818,7 @@ local function verify()
         details={media=42,score=8,raw=80,startedAt="",completedAt="",notes="",priority=0,tags=""}}
     menu.update(snapshot)
     assert(job.op=="read" and job.account=="m1","The MyAnimeList entry was not read")
-    assert(model.page_name("AniList")=="MyAnimeList" and model.page_name("Appearance")=="Appearance")
+    assert(model.page_name("AniList")=="Anime lists" and model.page_name("Appearance")=="Appearance")
     assert(find("AniList","List entry").label:find("On hold",1,true) and find("AniList","Score").label=="Score   8 / 10")
     assert(not find("AniList","Private") and not find("AniList","Score format") and find("AniList","Priority"))
     assert(find("Pending updates","If already on AniList").label:find("If already on MyAnimeList",1,true))

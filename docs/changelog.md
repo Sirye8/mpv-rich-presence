@@ -6,7 +6,7 @@ Every change, version by version. The [release notes](https://github.com/Sirye8/
 
 ### New
 
-- **Tracking list.** Choose AniList, MyAnimeList or Both on the AniList page. MyAnimeList now works without an AniList account: anime is still matched through AniList's public catalog, and watch time, Ask, Automatic, pending updates, stepping, dates and rewatches go to MyAnimeList. If you had both connected in v2.10, you start on Both. See [Track on MyAnimeList](user-guide.md#track-on-myanimelist).
+- **Tracking list.** Choose AniList, MyAnimeList or Both on the **Anime lists** page. MyAnimeList now works without an AniList account: anime is still matched through AniList's public catalog, and watch time, Ask, Automatic, pending updates, stepping, dates and rewatches go to MyAnimeList. If you had both connected in v2.10, you start on Both. See [Track on MyAnimeList](user-guide.md#track-on-myanimelist).
 - **List entry editor.** Change the status, episodes, score, rewatches, start and finish dates, notes, **Private**, **Hide from status lists** and **Favourite** of the matched anime, and MyAnimeList's **Priority** and **Tags**. **Apply entry** lists every change first. The entry is read again before anything is sent, and nothing is sent if it changed in the meantime.
 - **Add and remove.** Add the matched anime to your list with a starting status, or remove it from one list or both.
 - **Scores in your own format.** The panel reads the scoring system of your AniList account. **Score format** can override it. The 100-point list goes in steps of 1, and you can type a score instead. MyAnimeList gets the score converted to 1 to 10, and the confirmation shows it.
@@ -16,7 +16,8 @@ Every change, version by version. The [release notes](https://github.com/Sirye8/
 
 ### Panel
 
-- With MyAnimeList as the only list, the page, its help and the prompts say MyAnimeList and use its status names, such as Plan to watch and On hold.
+- The **AniList** page is now called **Anime lists**, since it covers both sites. Each account has its own heading.
+- With MyAnimeList as the only list, the page's rows, its help and the prompts say MyAnimeList and use its status names, such as Plan to watch and On hold.
 - **Diagnostics** shows which list is tracked and whether each account is connected.
 - **Status on Apply** and the separate 1 to 10 score row are replaced by the entry editor. **Now playing** keeps its episode buttons and **Apply progress**.
 

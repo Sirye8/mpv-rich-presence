@@ -1096,7 +1096,7 @@ return function(make_sheet, send, options, help)
             local lookup_row=state_row("Online metadata",snap.allowed and "Allowed" or "Blocked",snap.allowed and "ok" or nil)
             lookup_row.tip="Read only. When allowed, supported providers receive the search title and relevant tags or episode numbers. When blocked, new lookups and AniList requests for this file are stopped. Private sessions and folder exclusions take priority."
             local tracking_row=state_row("AniList tracking",snap.track_allowed and "Eligible" or "Off or blocked",snap.track_allowed and "ok" or nil)
-            tracking_row.tip="Read only. Shows whether current permissions allow counting watch time. The AniList page also shows whether this particular episode is confirmed and can update the list."
+            tracking_row.tip="Read only. Shows whether current permissions allow counting watch time. The Anime lists page also shows whether this particular episode is confirmed and can update the list."
             scope_row()
             local sharing_names={full="Full card",generic="Generic card",hidden="Hidden"}
             choice("Discord",{"full","generic","hidden"},(snap.privacy or {}).mode or "full",function(v)
@@ -1271,6 +1271,7 @@ return function(make_sheet, send, options, help)
                     end)
                 end
             end
+            heading(alone and "MyAnimeList" or "AniList")
             if alone then mal_rows() else anilist_rows() end
             step_rows()
             row("Anime   "..((snap.match or 0)>0 and (snap.title or "Unknown title") or "No match"))
@@ -1837,7 +1838,8 @@ return function(make_sheet, send, options, help)
                 large_image=type(card.large_image)=="string" and card.large_image:match("^https://") and card.large_image or nil,
                 small_image=type(card.small_image)=="string" and card.small_image:match("^https://") and card.small_image or nil}
         end,
-        page_name=function(page) return list_pages[page] and mal_alone() and site_words(page) or page end,
+        -- The page holds both sites. Its key stays "AniList", because saved settings and older releases use it.
+        page_name=function(page) return page=="AniList" and "Anime lists" or page end,
         animate=options.menu_animations,help=help,changed=clear_notice,position=function()
             return snap.panel_position and snap.panel_position~="" and snap.panel_position or config_position
         end,

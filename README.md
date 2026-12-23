@@ -65,7 +65,7 @@ Press **Alt+p** in mpv. Use the mouse, or the arrow keys with Enter and Escape. 
 | Section | What it's for |
 | --- | --- |
 | **Now playing** | The live card and its preview, AniList progress, Last.fm status, **Why this match?** and **Hide Discord for 1 hour**. |
-| **AniList** | Connect AniList, MyAnimeList or both, see watch time, edit your list entry, choose a tracking mode and review **Pending updates**. Called **MyAnimeList** when that is your only list. |
+| **Anime lists** | Connect AniList, MyAnimeList or both, see watch time, edit your list entry, choose a tracking mode and review **Pending updates**. |
 | **Last.fm** | Connect, scrobble, love tracks and review queued plays. |
 | **Appearance** | Card text, artwork, buttons, timers and presets, with a live preview. The panel's theme and position are here too. |
 | **Recognition & folders** | Choose providers for a file or folder, pin a match, fix episode numbering and read `.nfo` files. |
@@ -92,7 +92,7 @@ More screens are in the [user guide](docs/user-guide.md#use-the-panel).
 
 ## AniList, MyAnimeList and Last.fm
 
-**AniList:** open **Alt+p → AniList → Connect account** and approve in your browser. No developer app or API key is needed.
+**AniList:** open **Alt+p → Anime lists → Connect account** and approve in your browser. No developer app or API key is needed.
 
 **MyAnimeList:** on the same page, choose **Connect MyAnimeList** and approve in your browser. You can use it with AniList or on its own. **Tracking list** decides where updates go: AniList, MyAnimeList or both.
 

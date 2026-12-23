@@ -45,7 +45,7 @@ Press **Alt+p**. Up and Down move between the rows you can use, Enter selects, a
 | Page | Use it to |
 | --- | --- |
 | Now playing | Inspect the current card, step AniList progress, see the scrobble status and pending updates, hide Discord for an hour, correct a match or choose which window shares. |
-| AniList | Connect AniList or MyAnimeList, see watch time, edit your list entry, change tracking settings or review a proposal. |
+| Anime lists | Connect AniList or MyAnimeList, see watch time, edit your list entry, change tracking settings or review a proposal. |
 | Last.fm | Connect, turn scrobbling on, love the current track and review queued and recent scrobbles. |
 | Appearance | Preview a preset or edit artwork, language, numbering, timers, links, buttons and card layouts. **Apply** saves the preview. |
 | Recognition & folders | Choose a provider scope, pin an AniList match, adjust episode numbering or fingerprint a local track. |
@@ -153,11 +153,11 @@ For streams, **Appearance → Card text** with the **Streams** layout has separa
 
 ## Connect AniList
 
-Open **Alt+p → AniList → Connect account**, then approve on AniList in your browser. Check the account name and avatar on the next page and choose **Connect**. The page reports when mpv has saved the connection. Use **Use another account** if the profile is wrong, switch on AniList, and reconnect from mpv. You can cancel from the browser or the AniList panel. **Connect for this session** keeps the credential in memory until the account helper exits.
+Open **Alt+p → Anime lists → Connect account**, then approve on AniList in your browser. Check the account name and avatar on the next page and choose **Connect**. The page reports when mpv has saved the connection. Use **Use another account** if the profile is wrong, switch on AniList, and reconnect from mpv. You can cancel from the browser or the Anime lists page. **Connect for this session** keeps the credential in memory until the account helper exits.
 
-Select **Account** in the AniList panel to open your profile in the default browser. The row shows your avatar when its image is available.
+Select **Account** on the Anime lists page to open your profile in the default browser. The row shows your avatar when its image is available.
 
-![AniList page with the connected account, the matched anime and watch time](../screenshots/panel-anilist.png)
+![Anime lists page with the connected account, the matched anime and watch time](../screenshots/panel-anilist.png)
 
 Windows uses Credential Manager for a saved sign-in. Linux can use Python keyring with Secret Service. If credential storage is unavailable, sign-in lasts for the worker session. **Disconnect** removes the local credential. Use AniList's connected app settings to revoke access remotely.
 
@@ -167,14 +167,14 @@ To use a personal app, register a separate client in [AniList developer settings
 
 ## Track on MyAnimeList
 
-Open **Alt+p → AniList**, go down to **MyAnimeList** and choose **Connect MyAnimeList**. Approve mpv-rich-presence on MyAnimeList in your browser. The browser comes back to `http://localhost:47654/callback`, and mpv keeps the sign-in in the operating system's credential store, the same as AniList's. No client secret is involved.
+Open **Alt+p → Anime lists**, go down to **MyAnimeList** and choose **Connect MyAnimeList**. Approve mpv-rich-presence on MyAnimeList in your browser. The browser comes back to `http://localhost:47654/callback`, and mpv keeps the sign-in in the operating system's credential store, the same as AniList's. No client secret is involved.
 
 **Tracking list** decides where your progress goes:
 
 | Tracking list | What happens |
 | --- | --- |
 | AniList | Only AniList is updated. A connected MyAnimeList account is left alone. |
-| MyAnimeList | Only MyAnimeList is updated, and the page is called **MyAnimeList**. Anime is still matched through AniList's public catalog, which needs no sign-in. |
+| MyAnimeList | Only MyAnimeList is updated. Anime is still matched through AniList's public catalog, which needs no sign-in. |
 | Both | One review updates both lists. This is the default when both accounts are connected. |
 
 Everything in [Track episodes and rewatches](#track-episodes-and-rewatches) works with any of the three. With both lists:
@@ -192,7 +192,7 @@ Everything in [Track episodes and rewatches](#track-episodes-and-rewatches) work
 
 ## Edit your list entry
 
-The **Your list** part of the AniList page shows the matched anime as it is on your list. Change what you want, then choose **Apply entry**. It shows every change, and nothing is sent until you confirm. If the entry changed on the site in the meantime, mpv shows the new values instead of overwriting them.
+The **Your list** part of the **Anime lists** page shows the matched anime as it is on your list. Change what you want, then choose **Apply entry**. It shows every change, and nothing is sent until you confirm. If the entry changed on the site in the meantime, mpv shows the new values instead of overwriting them.
 
 ![The list entry editor with a score out of 100, dates and notes, and two changes ready to apply](../screenshots/panel-entry.png)
 
@@ -278,7 +278,7 @@ After you watch through the known final episode, the plugin clears that account'
 
 ![The Ask prompt offering Update AniList, Skip this episode and Later](../screenshots/panel-ask.jpg)
 
-With **Before leaving**, the player stays responsive while a quit or playlist action waits for your decision. At natural completion, the last frame stays visible so mpv can still draw overlays and process input. After your choice, mpv resumes the requested action. **Later**, **×**, Escape, and a timed dismissal leave the proposal in **Pending updates**. **Skip this episode** clears the proposal for the current cycle. Each update in **Pending updates** shows what it waits for: **Ready** while its episode plays, **Play to apply**, **Needs a refresh** when AniList could not be read, **Conflict** when your list changed since, or **Unconfirmed** when an earlier send could not be confirmed. **Check now** reads your list again. The AniList page also shows which window is counting watch time and which one publishes to Discord.
+With **Before leaving**, the player stays responsive while a quit or playlist action waits for your decision. At natural completion, the last frame stays visible so mpv can still draw overlays and process input. After your choice, mpv resumes the requested action. **Later**, **×**, Escape, and a timed dismissal leave the proposal in **Pending updates**. **Skip this episode** clears the proposal for the current cycle. Each update in **Pending updates** shows what it waits for: **Ready** while its episode plays, **Play to apply**, **Needs a refresh** when AniList could not be read, **Conflict** when your list changed since, or **Unconfirmed** when an earlier send could not be confirmed. **Check now** reads your list again. The **Anime lists** page also shows which window is counting watch time and which one publishes to Discord.
 
 You can also apply a pending update without playing its episode. Select **Review now** to read your AniList entry again. When it still matches, the update shows **Checked** and its apply action, which asks for confirmation as usual. Only the newest update for each anime can be applied, because AniList keeps one progress number per anime. Older ones show **Covered by episode N** and are recorded with it. Two settings at the top of **Pending updates** decide what the check does:
 
@@ -287,7 +287,7 @@ You can also apply a pending update without playing its episode. Select **Review
 
 ![Pending updates with the two settings and a Checked update ready to apply](../screenshots/panel-pending.png)
 
-**Step through episodes** on the AniList page is on by default. When progress moves up by more than one episode, for example from 1 to 5, each episode is sent in turn so your AniList activity lists every episode you watched. Each takes about 4 seconds to stay within AniList's rate limit. A final status such as Completed is set with the last episode. If a step fails, the episodes already sent stay saved and the update keeps the rest for review. Turn it off to send the final number in one update. While it runs, **Now playing** and the AniList page show **Updating AniList** with the episode in progress, and **Cancel update** stops after that episode. If AniList asks to slow down, every open mpv window waits as long as AniList asks, up to a minute, and then carries on. Requests are also spaced out when AniList reports that only a few are left for the minute. **Now playing** also shows **Pending updates** with a count when updates are waiting.
+**Step through episodes** on the Anime lists page is on by default. When progress moves up by more than one episode, for example from 1 to 5, each episode is sent in turn so your AniList activity lists every episode you watched. Each takes about 4 seconds to stay within AniList's rate limit. A final status such as Completed is set with the last episode. If a step fails, the episodes already sent stay saved and the update keeps the rest for review. Turn it off to send the final number in one update. While it runs, **Now playing** and the Anime lists page show **Updating AniList** with the episode in progress, and **Cancel update** stops after that episode. If AniList asks to slow down, every open mpv window waits as long as AniList asks, up to a minute, and then carries on. Requests are also spaced out when AniList reports that only a few are left for the minute. **Now playing** also shows **Pending updates** with a count when updates are waiting.
 
 - **Ask prompt position** controls **At threshold** and **End of episode**. It defaults to the upper right.
 - **Before leaving position** controls that timing in Ask and all Auto reviews. It defaults to the center, with six other positions available.

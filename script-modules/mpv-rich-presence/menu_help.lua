@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 local help = {
     ["Now playing"]="See the current match, outgoing Discord card, and sharing status.",
-    ["AniList"]="Connect an account, check list progress, and manage watch tracking.",
+    ["AniList"]="Connect AniList or MyAnimeList, edit your list entry, and manage watch tracking.",
     ["Appearance"]="Preview the Discord card and save changes for a file, folder, or all media.",
     ["Recognition & folders"]="Choose a recognition source or correct a match for a file or folder.",
     ["Privacy & windows"]="Control sharing, lookups, tracking, and the active Discord window.",
@@ -39,7 +39,7 @@ local help = {
     ["Waiting MyAnimeList updates"]="Updates that have not reached MyAnimeList yet, for example while offline. They are retried every few minutes. Select to send them now.",
     ["Disconnect MyAnimeList"]="Remove the MyAnimeList sign-in from this device. Your lists stay as they are.",
     ["MyAnimeList connection"]="Read only. Saved connections use the operating system's credential store.",
-    ["MyAnimeList"]="Read only. Whether MyAnimeList is connected here, or how the last request to it went. Connect an account on the AniList page.",
+    ["MyAnimeList"]="Read only. Whether MyAnimeList is connected here, or how the last request to it went. Connect an account on the Anime lists page.",
     ["Connect Last.fm"]="Open Last.fm in your browser to approve mpv-rich-presence. The session is kept in the operating system's credential store.",
     ["Connect Last.fm for this session"]="Connect without saving the session. It ends when mpv closes.",
     ["Cancel Last.fm sign-in"]="Stop waiting for approval in the browser. A connected account stays connected.",
@@ -137,7 +137,7 @@ local help = {
     ["Remove from AniList"]="Delete this anime from your AniList list, after a confirmation. Local watch time is kept.",
     ["Remove from MyAnimeList"]="Delete this anime from your MyAnimeList list, after a confirmation. Local watch time is kept.",
     ["Remove from both lists"]="Delete this anime from AniList and MyAnimeList, after a confirmation. Local watch time is kept.",
-    ["Tracking list"]="Read only. The list that watched episodes are recorded on. Change it on the AniList page.",
+    ["Tracking list"]="Read only. The list that watched episodes are recorded on. Change it on the Anime lists page.",
     ["AniList account"]="Read only. Whether an AniList account is connected on this device.",
     ["MyAnimeList account"]="Read only. Whether a MyAnimeList account is connected on this device.",
     ["No saved records"]="This category has no saved records for the current profile or account.",
@@ -314,7 +314,7 @@ local choices = {
         POINT_5="Score from 1 to 5 stars here, whatever AniList uses. AniList converts it.",
         POINT_3="Score with 3 smileys here, whatever AniList uses. AniList converts it."},
     ["Tracking"]={off="Stop counting watch time. Saved time stays available.",
-        manual="Count real playback time. Use the AniList panel to apply list changes yourself.",
+        manual="Count real playback time. Use the Anime lists page to apply list changes yourself.",
         ask="Count time and open a progress review according to Ask timing once the threshold is reached.",
         auto="Advance confirmed consecutive episodes at the threshold. Gaps, new entries, status changes, and extras such as recaps or fractional episodes open a review before leaving."},
     ["Ask timing"]={
