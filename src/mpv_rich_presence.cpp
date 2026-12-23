@@ -762,8 +762,12 @@ static void handle_client_message(rich_presence_state& state, mpv_event_client_m
                         job.value("proposal", std::string{}) != proposal.value("key", std::string{})) return;
                     job["revision"] = proposal.value("revision", std::string{});
                 }
-                if ((op == "search" || op == "select" || op == "write" || op == "accept" || op == "read")
-                    && !lookup_allowed(state)) return;
+                // An anime opened from My list has nothing to do with the file. Only a private session pauses it.
+                const bool from_list = op == "list-read" || op == "list-open" || op == "undo" || job.contains("pick") ||
+                    (op == "list-step" && job.contains("key"));
+                if (from_list && state.private_session) return;
+                if (!from_list && (op == "search" || op == "select" || op == "write" || op == "accept" || op == "read" ||
+                    op == "list-step") && !lookup_allowed(state)) return;
                 job["window"] = state.instance_id;
                 job["session"] = state.file_session;
                 if (op=="search")
@@ -1985,7 +1989,8 @@ auto mpv_open_cplugin_impl(mpv_handle* ctx) -> int
                 {"fingerprint_available",resolved && candidate.value("fingerprint_available",false)},
                 {"panel_position",state.store ? state.store->get("panel","global").value("position",std::string{}) : ""},
                 {"panel_theme",state.store ? state.store->get("panel-theme","global") : nlohmann::json::object()},
-                {"pending",state.store && (state.panel_page=="AniList" || state.panel_page=="Pending updates") ?
+                {"pending",state.store && (state.panel_page=="AniList" || state.panel_page=="Pending updates" ||
+                    state.panel_page=="Now playing") ?
                     state.store->pending() : nlohmann::json::array()},
                 {"sources",state.sources},{"provider",media.anime ? "anilist" :
                     media.provider.value("provider",std::string(media.track_title.empty() ? "local" : "local tags"))},
@@ -2000,7 +2005,7 @@ auto mpv_open_cplugin_impl(mpv_handle* ctx) -> int
                         {"queued",state.store->record_counts().value("lastfm-queue",0)}}
                     : nlohmann::json{{"account",state.store ? state.store->get("lastfm-account","current") : nlohmann::json::object()}}},
                 {"mal",nlohmann::json{{"account",state.store ? state.store->get("mal-account","current") : nlohmann::json::object()},
-                    {"queued",state.store && state.panel_page=="AniList" ? state.store->record_counts().value("mal-queue",0) : 0}}},
+                    {"queued",state.store && (state.panel_page=="AniList" || state.panel_page=="Accounts") ? state.store->record_counts().value("mal-queue",0) : 0}}},
                 {"record_counts",state.store && (state.panel_page.starts_with("Saved ") || !state.panel_records.empty()) ?
                     state.store->record_counts() : nlohmann::json::object()},
                 {"records",state.store && !state.panel_records.empty() ? state.store->records(state.panel_records) : nlohmann::json::array()},

@@ -32,6 +32,15 @@ class FakeAniList:
     def __call__(self, query, args, token):
         if self.offline or (self.refuse_writes and query.startswith("mutation")):
             raise Unavailable("AniList is offline or timed out.")
+        if "MediaListCollection" in query:
+            rows = [dict(mediaId=media, status="PLANNING", progress=0, score=0, updatedAt=media,
+                         media={"episodes": 12, "title": {"userPreferred": f"Show {media}", "english": f"English {media}"}})
+                    for media in range(1, 46)]
+            mine = [dict(mediaId=MEDIA, status=self.row["status"], progress=self.row["progress"], score=self.row["raw"],
+                         updatedAt=999, media={"episodes": 12, "title": {"userPreferred": "Frieren"}})] if self.row else []
+            # A custom list repeats an entry, and a long list comes in chunks.
+            return {"MediaListCollection": {"hasNextChunk": args["chunk"] == 1, "lists": [
+                {"entries": rows}, {"entries": rows[:1]}] if args["chunk"] == 1 else [{"entries": mine}]}}
         if "Page(" in query:
             fields = ("id", "progress", "status", "repeat", "updatedAt")
             return {"Page": {"mediaList": [dict({k: self.row[k] for k in fields}, userId=1, mediaId=MEDIA)] if self.row else []}}
@@ -69,6 +78,10 @@ class FakeMal:
     def __call__(self, method, url, token=None, form=None, opener=None):
         if self.error:
             raise self.error
+        if method == "GET" and "/animelist?" in url:
+            return {"data": [{"node": {"id": MAL_ID, "title": "Frieren", "num_episodes": self.total,
+                                       "alternative_titles": {"en": "Beyond Journey's End"}},
+                              "list_status": dict(self.row)}] if self.row else [], "paging": {}}
         if method == "GET":
             return dict({"id": MAL_ID, "num_episodes": self.total}, **({"my_list_status": dict(self.row)} if self.row else {}))
         if method == "DELETE":
@@ -108,7 +121,8 @@ class SiteCase(unittest.TestCase):
         self.worker.put("anilist-updates", "global", dict(self.settings))
         self.player = dict(session=1, media=MEDIA, mal=MAL_ID, episode="4", total=12, watch_episode=True, watch=True,
                            allowed=True, active=True, tracking={"mode": "ask", "threshold": 15})
-        names = ("read_entry", "save_progress", "read_extras", "save_extras", "read_details", "save_entry", "delete_entry")
+        names = ("read_entry", "save_progress", "read_extras", "save_extras", "read_details", "save_entry", "delete_entry",
+                 "read_library")
         for mock in (*(patch("backend." + name, partial(getattr(account, name), call=self.anilist)) for name in names),
                      patch("mal.call", self.mal)):
             mock.start()
@@ -538,6 +552,194 @@ class SharedWaitTests(SiteCase):
         SharedLimit(path, "MyAnimeList").hold(60)
         self.assertGreater(SharedLimit(path, "MyAnimeList").wait(), 50)
         self.assertLessEqual(SharedLimit(path).wait(), 0)
+
+
+
+class LibraryTests(SiteCase):
+    settings = {"dates": False}
+
+    def test_the_list_is_paged_filtered_and_read_once(self):
+        page = self.job("list-read")["library"]
+        self.assertEqual((page["total"], page["pages"], len(page["items"])), (46, 2, 40))
+        self.assertEqual((page["items"][0]["title"], page["counts"]), ("Frieren", {"PLANNING": 45, "CURRENT": 1}))
+        with patch("backend.read_library", side_effect=AssertionError("read again")):
+            self.assertEqual(len(self.job("list-read", page=9)["library"]["items"]), 6)
+            self.assertEqual(self.job("list-read", status="CURRENT")["library"]["count"], 1)
+            found = self.job("list-read", query="english 45")["library"]
+        self.assertEqual([item["title"] for item in found["items"]], ["Show 45"])
+
+    def open(self):
+        self.player.update(media=5, mal=None)  # Something else is playing.
+        self.worker.put("mal-id", str(MEDIA), {"id": MAL_ID})
+        self.job("list-read")
+        return self.job("list-open", key=MEDIA)["picked"]
+
+    def test_an_anime_that_is_not_playing_can_be_edited(self):
+        picked = self.open()
+        self.assertEqual((picked["title"], picked["entry"]["progress"], picked["other"]["progress"]), ("Frieren", 3, 3))
+        response = self.job("edit-entry", pick=MEDIA, base=picked["entry"], fields={"score": 90, "progress": 2})
+        self.assertEqual((self.anilist.row["raw"], self.anilist.row["progress"], self.mal.row["score"]), (90, 2, 9))
+        self.assertEqual(response["picked"]["entry"]["progress"], 2)
+        self.assertNotIn("entry", response)
+        listed = self.job("list-read", query="Frieren")["library"]["items"][0]
+        self.assertEqual((listed["progress"], listed["score"]), (2, 90))
+
+    def test_moving_forward_steps_and_counts_the_episode(self):
+        picked = self.open()
+        self.job("write", pick=MEDIA, base=picked["entry"], target=5, status=None)
+        self.assertEqual([sent["progress"] for sent in self.anilist.sent], [4, 5])
+        self.assertTrue(self.worker.get("history", f"1/{MEDIA}/5/0"))
+
+    def test_one_step_records_the_next_episode(self):
+        self.open()
+        self.job("list-step", key=MEDIA, progress=3)
+        self.assertEqual((self.anilist.row["progress"], self.mal.row["num_episodes_watched"]), (4, 4))
+        with self.assertRaisesRegex(AccountError, "changed to episode 4"):
+            self.job("list-step", key=MEDIA, progress=3)  # A second click on a row that is not updated yet.
+        self.assertEqual(self.anilist.row["progress"], 4)
+
+    def test_one_step_resumes_and_completes(self):
+        self.anilist.row.update(status="PAUSED", progress=10)
+        self.open()
+        self.job("list-step", key=MEDIA, progress=10)
+        self.assertEqual((self.anilist.row["status"], self.anilist.row["progress"]), ("CURRENT", 11))
+        self.job("list-step", key=MEDIA, progress=11)
+        self.assertEqual((self.anilist.row["status"], self.anilist.row["progress"]), ("COMPLETED", 12))
+        with self.assertRaisesRegex(AccountError, "already recorded"):
+            self.job("list-step", key=MEDIA, progress=12)
+
+    def test_opening_an_anime_offline_says_so(self):
+        self.open()
+        self.worker.library = None  # The helper restarted.
+        with patch("backend.read_library", side_effect=AccountError("offline")), self.assertRaises(AccountError):
+            self.job("list-open", key=MEDIA)
+        self.assertEqual(self.worker.get("response", "window")["picked"], {"key": MEDIA, "read_state": "offline"})
+
+    def test_an_edit_needs_the_anime_that_was_opened(self):
+        picked = self.open()
+        with self.assertRaisesRegex(AccountError, "My list"):
+            self.job("edit-entry", pick=77, base=dict(picked["entry"], media=77), fields={"score": 90})
+        self.assertFalse(self.anilist.sent)
+
+    def test_the_list_belongs_to_the_account_that_read_it(self):
+        self.job("list-read")
+        self.worker.put("account", "current", {"id": 2, "name": "Other", "generation": "a2"})
+        with self.assertRaisesRegex(AccountError, "Reconnect"):  # Read again for the new account, never reused.
+            self.job("list-open", key=MEDIA)
+
+
+class MyAnimeListLibraryTests(SiteCase):
+    anilist_account = False
+
+    def test_an_entry_is_found_by_its_myanimelist_id(self):
+        for answer, media in (({"Media": {"id": MEDIA}}, MEDIA), (AccountError("404"), -MAL_ID)):
+            self.worker.delete("mal-id", str(MEDIA))
+            self.player.update(media=5, mal=None)
+            self.assertEqual(self.job("list-read", query="journey")["library"]["items"][0]["key"], MAL_ID)
+            with patch("library.graphql", side_effect=[answer]):
+                picked = self.job("list-open", key=MAL_ID)["picked"]
+            self.assertEqual((picked["media"], picked["entry"]["progress"]), (media, self.mal.row["num_episodes_watched"]))
+            self.job("edit-entry", pick=media, base=picked["entry"], fields={"score": 7})
+            self.assertEqual(self.mal.row["score"], 7)
+
+
+class UndoTests(SiteCase):
+    def undo(self):
+        self.worker.library = None
+        return self.job("undo", change=self.worker.get("response", "window")["undo"]["id"])
+
+    def lists(self):
+        return tuple({k: v for k, v in row.items() if v and k not in ("id", "updatedAt", "updated_at")} if row else None
+                     for row in (self.anilist.row, self.mal.row))
+
+    def setUp(self):
+        super().setUp()
+        self.anilist.row.update(raw=70, notes="Old", private=True, startedAt={"year": 2026, "month": 1, "day": 2})
+        self.mal.row.update(score=8, comments="Mine", tags=["a", "b"], start_date="2026-01-03", finish_date="")
+
+    def test_an_edit_goes_back_to_what_each_list_had(self):
+        before = self.lists()
+        self.edit(score=95, notes="New", progress=6, startedAt="2026-05", tags="c", favourite=True)
+        self.assertNotEqual(self.lists(), before)
+        response = self.undo()
+        self.assertEqual(self.lists(), before)
+        self.assertFalse(self.anilist.favourite)
+        self.assertIsNone(response["undo"])
+        self.assertEqual(response["entry"]["progress"], 3)
+
+    def test_a_recorded_episode_can_be_undone_and_is_not_offered_again(self):
+        self.worker.put("anilist-updates", "global", {"dates": True})
+        self.anilist.row["startedAt"] = listsync.NO_DATE
+        before = self.lists()
+        self.accept(self.watch())
+        self.assertEqual(self.anilist.row["progress"], 4)
+        self.undo()
+        self.assertEqual(self.lists(), before)
+        self.assertFalse(self.watch())
+
+    def test_a_follow_up_does_not_swallow_a_change_made_elsewhere(self):
+        self.edit(progress=5)
+        self.anilist.row.update(progress=9, updatedAt=50)
+        self.mal.row["num_episodes_watched"] = 11
+        self.worker.put("anilist-updates", "global", {"disagree": "myanimelist"})
+        self.job("read")
+        self.assertEqual(self.anilist.row["progress"], 11)
+        with self.assertRaisesRegex(AccountError, "changed again"):
+            self.undo()
+        self.assertEqual(self.anilist.row["progress"], 11)
+
+    def test_a_removed_entry_comes_back_on_both(self):
+        before = self.lists()
+        self.job("remove-entry", base=self.job("read")["entry"], both=True)
+        self.assertEqual(self.lists(), (None, None))
+        self.undo()
+        self.assertEqual(self.lists(), before)
+
+    def test_an_added_entry_is_taken_off_again(self):
+        self.anilist.row = self.mal.row = None
+        self.job("edit-entry", base=self.job("read")["entry"], fields={"status": "PLANNING"})
+        self.assertTrue(self.anilist.row and self.mal.row)
+        self.undo()
+        self.assertEqual(self.lists(), (None, None))
+
+    def test_a_later_change_elsewhere_is_left_alone(self):
+        self.edit(score=95)
+        self.anilist.row.update(progress=9, updatedAt=50)
+        with self.assertRaisesRegex(AccountError, "changed again"):
+            self.undo()
+        self.assertEqual((self.anilist.row["progress"], self.anilist.row["raw"], self.mal.row["score"]), (9, 95, 10))
+        self.assertFalse(self.worker.get("list-undo", "1/last"))
+
+    def test_only_myanimelist_changing_elsewhere_is_left_alone(self):
+        self.edit(score=95)
+        self.mal.row["score"] = 3
+        self.assertIn("left as it is", self.undo()["message"])
+        self.assertEqual((self.anilist.row["raw"], self.mal.row["score"]), (70, 3))
+
+    def test_an_update_still_waiting_is_never_sent(self):
+        self.mal.error = mal.MalError("offline", retry=True)
+        self.edit(score=95)
+        self.assertTrue(self.worker.get("mal-queue", str(MAL_ID)))
+        self.undo()
+        self.assertFalse(self.worker.get("mal-queue", str(MAL_ID)))
+        self.assertEqual((self.anilist.row["raw"], self.mal.row["score"]), (70, 8))
+
+    def test_myanimelist_failing_can_be_retried(self):
+        before = self.lists()
+        self.edit(score=95)
+        self.mal.error = mal.MalError("offline", retry=True)
+        with self.assertRaisesRegex(AccountError, "not undone yet"):
+            self.undo()
+        self.mal.error = None
+        self.job("read")
+        self.undo()
+        self.assertEqual(self.lists(), before)
+
+    def test_disconnecting_forgets_the_change(self):
+        self.edit(score=95)
+        with patch.object(self.worker.vault, "forget"):
+            self.job("disconnect")
+        self.assertFalse(self.worker.get("list-undo", "1/last"))
 
 
 if __name__ == "__main__":

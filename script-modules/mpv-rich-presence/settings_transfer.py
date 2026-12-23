@@ -49,7 +49,7 @@ INTRODUCED |= {("appearance", key): (2, 6) for key in ("stream_channel", "stream
 INTRODUCED |= {("recognition-options", "fingerprint"): (2, 6)}
 INTRODUCED |= {("anilist-updates", key): (2, 7) for key in ("step", "already_done", "changed")}
 INTRODUCED |= {("anilist-updates", key): (2, 10) for key in ("dates", "score_prompt")}
-INTRODUCED |= {("anilist-updates", key): (2, 11) for key in ("list", "disagree", "score_format")}
+INTRODUCED |= {("anilist-updates", key): (2, 11) for key in ("list", "disagree", "score_format", "view")}
 INTRODUCED |= {("appearance", key): (2, 3) for key in
               "button_slots large_image small_image large_image_url large_text_template small_text_template while_paused pause_timeout".split()}
 
@@ -91,7 +91,7 @@ FIELDS = {
     "watch-retention": {"months": integer(0, 120)},
     "anilist-updates": {"step": bool, "dates": bool, "score_prompt": bool,
                         "already_done": {"label", "remove"}, "changed": {"rebuild", "conflict"},
-                        "list": {"anilist", "myanimelist", "both"}, "disagree": {"ask", "anilist", "myanimelist"},
+                        "list": {"anilist", "myanimelist", "both"}, "view": {"rows", "covers"}, "disagree": {"ask", "anilist", "myanimelist"},
                         "score_format": {"account", "POINT_100", "POINT_10_DECIMAL", "POINT_10", "POINT_5", "POINT_3"}},
     "save-scopes": {page: {"global", "folder", "file"} for page in
                     ("Appearance", "Recognition & folders", "Privacy & windows", "AniList", "Last.fm")},
@@ -112,7 +112,7 @@ PIN_FIELDS = {
 }
 TV_FIELDS = {"provider": {"tmdb-tv", "tvmaze"}, "hit": dict, "year": str, "dedicated": bool, "titles": strings}
 CATEGORIES = frozenset(FIELDS) | {"provider", "tv-rule"}
-PRIVATE_CATEGORIES = frozenset("account watch cycle history pending skipped entry cache rate job player auto response pin write-intent flight generation watch-completed watch-sweep watch-finished watch-eof cancel refresh search-request signin-request signin-cancel listen lastfm-account lastfm-queue lastfm-history lastfm-status lastfm-track lastfm-cancel service-status step-progress step-cancel rate-limit mal-account mal-queue mal-id mal-cancel".split())
+PRIVATE_CATEGORIES = frozenset("account watch cycle history pending skipped entry cache rate job player auto response pin write-intent flight generation watch-completed watch-sweep watch-finished watch-eof cancel refresh search-request signin-request signin-cancel listen lastfm-account lastfm-queue lastfm-history lastfm-status lastfm-track lastfm-cancel service-status step-progress step-cancel rate-limit mal-account mal-queue mal-id mal-cancel list-undo".split())
 
 
 def data_path(path):

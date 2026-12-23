@@ -94,6 +94,7 @@ namespace mpvrp
                 (key=="already_done" && (val=="label" || val=="remove")) ||
                 (key=="changed" && (val=="rebuild" || val=="conflict")) ||
                 (key=="list" && (val=="anilist" || val=="myanimelist" || val=="both")) ||
+                (key=="view" && (val=="rows" || val=="covers")) ||
                 (key=="disagree" && (val=="ask" || val=="anilist" || val=="myanimelist")) ||
                 (key=="score_format" && (val=="account" || val=="POINT_100" || val=="POINT_10_DECIMAL" ||
                     val=="POINT_10" || val=="POINT_5" || val=="POINT_3")))) return false;

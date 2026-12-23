@@ -104,7 +104,9 @@ with tempfile.TemporaryDirectory() as directory:
                       ("pending", "mal:9/8/2/0"): dict(pending, key="mal:9/8/2/0", account="m1",
                                                        base=dict(pending["base"], viewer="mal:9")),
                       ("anilist-updates", "global"): {"step": False, "dates": True, "score_prompt": True, "list": "both",
-                                                      "disagree": "ask", "score_format": "POINT_100"}})
+                                                      "disagree": "ask", "score_format": "POINT_100", "view": "covers"},
+                      ("list-undo", "7/last"): {"id": "u", "media": 8, "title": "Show", "fields": {"progress": 1}, "after": {"progress": 2},
+                                                "added": False, "removed": False, "names": [], "time": NOW}})
     with contextlib.closing(sqlite3.connect(database)) as db, db:
         for (category, scope), value in SENTINELS.items():
             db.execute("INSERT OR REPLACE INTO records VALUES(?,?,?)", (category, scope, json.dumps(value)))

@@ -302,7 +302,7 @@ def read_details(token, entry, call=graphql):
     """Everything AniList's own editor shows besides progress, plus the account's score format.
 
     raw is the score out of 100. score is the same score in the account's format."""
-    fields = "Viewer{id mediaListOptions{scoreFormat}} Media(id:$media){isFavourite}"
+    fields = "Viewer{id mediaListOptions{scoreFormat}} Media(id:$media){isFavourite coverImage{large}}"
     variables, declarations = {"media": entry["media"]}, "$media:Int!"
     if entry["id"]:
         variables["id"] = entry["id"]
@@ -318,7 +318,8 @@ def read_details(token, entry, call=graphql):
                 startedAt=row.get("startedAt") or dict(listsync.NO_DATE),
                 completedAt=row.get("completedAt") or dict(listsync.NO_DATE), notes=row.get("notes") or "",
                 private=bool(row.get("private")), hiddenFromStatusLists=bool(row.get("hiddenFromStatusLists")),
-                favourite=bool(media.get("isFavourite")), updatedAt=row.get("updatedAt"),
+                favourite=bool(media.get("isFavourite")), cover=(media.get("coverImage") or {}).get("large"),
+                updatedAt=row.get("updatedAt"),
                 score_format=score_format if score_format in listsync.SCORE_FORMATS else None)
 
 
@@ -357,6 +358,30 @@ def save_entry(token, base, fields, valid, call=graphql):
                  {"id": base["media"]}, token)
     entry = read_entry(token, base["viewer"], base["media"], call)
     return entry, read_details(token, entry, call)
+
+
+def read_library(token, viewer, call=graphql):
+    """Every anime on the viewer's list, once each, although custom lists repeat them."""
+    items = {}
+    for chunk in range(1, 41):
+        data = call(
+            "query($user:Int!,$chunk:Int!){MediaListCollection(userId:$user,type:ANIME,chunk:$chunk,perChunk:500)"
+            "{hasNextChunk lists{entries{mediaId status progress score(format:POINT_100) updatedAt "
+            "media{episodes coverImage{large} title{userPreferred romaji english native}}}}}}", {"user": viewer, "chunk": chunk}, token)
+        found = data.get("MediaListCollection")
+        if not isinstance(found, dict) or not isinstance(found.get("lists"), list):
+            raise AccountError("AniList returned an incomplete list.")
+        for row in (row for group in found["lists"] for row in group.get("entries") or []):
+            media = row.get("media") or {}
+            titles = [title for title in (media.get("title") or {}).values() if title]
+            items[row["mediaId"]] = dict(
+                key=row["mediaId"], title=titles[0] if titles else f"AniList {row['mediaId']}", names=" ".join(titles),
+                progress=row.get("progress") or 0, total=media.get("episodes") or 0, status=row.get("status"),
+                raw=round(row.get("score") or 0), updatedAt=row.get("updatedAt"),
+                cover=(media.get("coverImage") or {}).get("large"))
+        if not found.get("hasNextChunk"):
+            break
+    return list(items.values())
 
 
 def delete_entry(token, base, valid, call=graphql):

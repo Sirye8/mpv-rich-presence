@@ -189,6 +189,42 @@ def read_anime(token, mal_id, opener=None):
     return status if isinstance(status, dict) else {}, result.get("num_episodes") or 0
 
 
+# What tells whether an entry is still as this plugin left it. MyAnimeList may shorten notes and reorder tags.
+COMPARED = ("status", "is_rewatching", "num_watched_episodes", "score", "num_times_rewatched")
+
+
+def current_form(remote):
+    """An entry as the form values that would restore it."""
+    return dict(status=remote.get("status"), is_rewatching="true" if remote.get("is_rewatching") else "false",
+                num_watched_episodes=remote.get("num_episodes_watched") or 0, score=remote.get("score") or 0,
+                num_times_rewatched=remote.get("num_times_rewatched") or 0, start_date=remote.get("start_date") or "",
+                finish_date=remote.get("finish_date") or "", comments=remote.get("comments") or "",
+                priority=remote.get("priority") or 0, tags=", ".join(remote.get("tags") or []))
+
+
+def read_library(token, opener=None):
+    items, limit = [], 1000
+    for page in range(20):
+        result = call("GET", f"{API}/users/@me/animelist?fields=list_status,num_episodes,alternative_titles"
+                      f"&nsfw=true&limit={limit}&offset={page * limit}", token, opener=opener)
+        rows = result.get("data") if isinstance(result, dict) else None
+        if not isinstance(rows, list):
+            raise MalError("MyAnimeList returned an incomplete list.")
+        for row in rows:
+            anime = row["node"]
+            entry = listsync.entry_from_mal(row.get("list_status"), None, None, anime["id"])
+            other = anime.get("alternative_titles") or {}
+            names = [anime["title"], other.get("en"), other.get("ja"), *(other.get("synonyms") or [])]
+            items.append(dict(
+                key=anime["id"], title=anime["title"], names=" ".join(name for name in names if name),
+                progress=entry["progress"], total=anime.get("num_episodes") or 0, status=entry["status"],
+                raw=listsync.raw_score((row.get("list_status") or {}).get("score")), updatedAt=entry["updatedAt"],
+                cover=(anime.get("main_picture") or {}).get("medium")))
+        if not (result.get("paging") or {}).get("next"):
+            break
+    return items
+
+
 def plan(status, progress, remote, today=None, dates=False, total=0, repeat=None):
     """Fields to send so MyAnimeList matches an AniList entry, or None when it already does.
 
@@ -347,6 +383,10 @@ class Site:
         mal_id, remote = self.anime(token, base["media"])
         return (listsync.entry_from_mal(remote, base["viewer"], base["media"], mal_id),
                 dict(listsync.details_from_mal(remote), score_format="POINT_10"))
+
+    def read_library(self, token, viewer):
+        with account_errors():
+            return read_library(token)
 
     def delete_entry(self, token, base, valid):
         if not self.check(token, base)["id"]:
