@@ -36,6 +36,8 @@ jobs:
         run: python3 -B tests/account_tests.py
       - name: Run Last.fm scrobbling tests
         run: python3 -B tests/lastfm_tests.py
+      - name: Run AniList and MyAnimeList conversion tests
+        run: python3 -B tests/listsync_tests.py
       - name: Test the public AniList handoff
         run: node --test tests/cloudflare.test.mjs
       - name: Exercise the Lua panel in mpv
