@@ -1488,6 +1488,7 @@ return function(make_sheet, send, options, help)
                     end
                     remove("Remove from "..site,site,{})
                     if other and other.id then remove("Remove from both lists","AniList and MyAnimeList",{both=true}) end
+                elseif other and other.id then remove("Remove from MyAnimeList","MyAnimeList",{both=true})
                 end
             end
             scope_row()
