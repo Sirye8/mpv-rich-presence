@@ -2,11 +2,48 @@
 
 Every change, version by version. The [release notes](https://github.com/Sirye8/mpv-rich-presence/releases) only cover the highlights. Releases before v2.10 are described on their release pages.
 
+## v2.11
+
+### New
+
+- **Tracking list.** Choose AniList, MyAnimeList or Both on the AniList page. MyAnimeList now works without an AniList account: anime is still matched through AniList's public catalog, and watch time, Ask, Automatic, pending updates, stepping, dates and rewatches go to MyAnimeList. If you had both connected in v2.10, you start on Both. See [Track on MyAnimeList](user-guide.md#track-on-myanimelist).
+- **List entry editor.** Change the status, episodes, score, rewatches, start and finish dates, notes, **Private**, **Hide from status lists** and **Favourite** of the matched anime, and MyAnimeList's **Priority** and **Tags**. **Apply entry** lists every change first. The entry is read again before anything is sent, and nothing is sent if it changed in the meantime.
+- **Add and remove.** Add the matched anime to your list with a starting status, or remove it from one list or both.
+- **Scores in your own format.** The panel reads the scoring system of your AniList account. **Score format** can override it. The 100-point list goes in steps of 1, and you can type a score instead. MyAnimeList gets the score converted to 1 to 10, and the confirmation shows it.
+- **When the lists disagree.** With both lists, the page shows different episode counts, statuses and scores next to each other, with a choice of which values to keep. Two settings let AniList or MyAnimeList win automatically. That never lowers progress.
+- **MyAnimeList links.** **Enter ID or link** accepts a MyAnimeList link or `mal:` ID, and **My MyAnimeList profile** is a new button for the Discord card.
+- If one site is down, the other still gets the update. The missed one is sent later or offered again.
+
+### Panel
+
+- With MyAnimeList as the only list, the page, its help and the prompts say MyAnimeList and use its status names, such as Plan to watch and On hold.
+- **Diagnostics** shows which list is tracked and whether each account is connected.
+- **Status on Apply** and the separate 1 to 10 score row are replaced by the entry editor. **Now playing** keeps its episode buttons and **Apply progress**.
+
+### Fixed
+
+- MyAnimeList sign-ins are renewed halfway through their lifetime. Before, only the last hour counted, so anyone who didn't open mpv in that hour had to sign in again.
+- Two mpv windows renewing the MyAnimeList sign-in at the same time no longer sign each other out.
+- An update that MyAnimeList refuses stays in the queue with the reason and no longer blocks the ones behind it.
+- When MyAnimeList asks to slow down, every mpv window waits.
+- When the two sites count a season's episodes differently, each keeps to its own count.
+- Clearing **Waiting MyAnimeList updates** or the update settings in **Saved data** works. It showed an error before.
+- A refused sign-in form no longer shows a connection error on Windows.
+
+### Security
+
+- MyAnimeList requests refuse redirects, so the sign-in token can't be sent to another address.
+
+### Under the hood
+
+- AniList and MyAnimeList sit behind one interface, with conversions in one tested module.
+- Records of MyAnimeList-only tracking use their own keys, which v2.10 ignores and keeps. The downgrade test covers them.
+
 ## v2.10
 
 ### New
 
-- **MyAnimeList sync.** Connect a MyAnimeList account on the AniList page, and every AniList update the plugin confirms is copied there too: the episode count, the status and, if you want them, the start and finish dates. Progress on MyAnimeList is never lowered, except when a rewatch starts. Updates that can't be sent wait in saved data, are retried every few minutes and survive restarts and expired sign-ins. Sign-in uses PKCE on `http://localhost:47654/callback`, so no secret ships with the plugin. Nothing changes until you connect. See [Sync to MyAnimeList](user-guide.md#sync-to-myanimelist).
+- **MyAnimeList sync.** Connect a MyAnimeList account on the AniList page, and every AniList update the plugin confirms is copied there too: the episode count, the status and, if you want them, the start and finish dates. Progress on MyAnimeList is never lowered, except when a rewatch starts. Updates that can't be sent wait in saved data, are retried every few minutes and survive restarts and expired sign-ins. Sign-in uses PKCE on `http://localhost:47654/callback`, so no secret ships with the plugin. Nothing changes until you connect. See [Track on MyAnimeList](user-guide.md#track-on-myanimelist).
 - **AniList start and finish dates.** With **Fill in start and finish dates** on, the first recorded episode sets the start date and completion sets the finish date, only where AniList has none. Off by default.
 - **A score on completion.** **Ask for a score when completed** adds a reminder when an anime is completed without a score, and completed entries get a **Score** choice from 1 to 10. AniList shows it in your account's own score format. Off by default.
 - **WAL journaling for saved data.** One mpv window can now read the database while another writes, which removes most "database busy" waits. The database is switched the first time it's opened and every row is kept. Versions from v2.0 on still open it, so going back to an older release works.

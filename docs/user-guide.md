@@ -8,7 +8,7 @@ Everything mpv-rich-presence can do, page by page. For a quick overview, start w
 | [Use the panel](#use-the-panel) | [Review Ask updates](#review-ask-updates) | [Discord, folders and recognition](#discord-folders-and-recognition) |
 | [Recognize media](#recognize-media) | [Scrobble to Last.fm](#scrobble-to-lastfm) | [Appearance and panel](#appearance-and-panel) |
 | [Connect AniList](#connect-anilist) | [Manage privacy and saved data](#manage-privacy-and-saved-data) | [Account helper and provider access](#account-helper-and-provider-access) |
-| [Sync to MyAnimeList](#sync-to-myanimelist) | [Transfer panel settings](#transfer-panel-settings) | |
+| [Track on MyAnimeList](#track-on-myanimelist) | [Edit your list entry](#edit-your-list-entry) | [Transfer panel settings](#transfer-panel-settings) |
 
 ## Install or upgrade
 
@@ -45,7 +45,7 @@ Press **Alt+p**. Up and Down move between the rows you can use, Enter selects, a
 | Page | Use it to |
 | --- | --- |
 | Now playing | Inspect the current card, step AniList progress, see the scrobble status and pending updates, hide Discord for an hour, correct a match or choose which window shares. |
-| AniList | Connect, see watch time, edit progress, change tracking settings or review a proposal. |
+| AniList | Connect AniList or MyAnimeList, see watch time, edit your list entry, change tracking settings or review a proposal. |
 | Last.fm | Connect, turn scrobbling on, love the current track and review queued and recent scrobbles. |
 | Appearance | Preview a preset or edit artwork, language, numbering, timers, links, buttons and card layouts. **Apply** saves the preview. |
 | Recognition & folders | Choose a provider scope, pin an AniList match, adjust episode numbering or fingerprint a local track. |
@@ -73,7 +73,7 @@ Open **Appearance → Panel look** to choose **Dark glass** (the near-black defa
 
 Dark glass uses 87% opacity. On `vo=gpu-next`, the video blurs only beneath the open panel. Other video outputs keep translucency. Custom settings accept six-digit RGB colors, 40 to 100% opacity, and a blur strength from 2 to 32 pixels. **Classic** keeps the original filter. **Gaussian** softens busy footage more evenly and takes more GPU samples. **Box** uses fewer samples and can leave more defined edges at high strengths. Turn off **Background blur** in the panel, or set `panel_blur=no` to change the startup default.
 
-Open **Appearance → Buttons** to choose up to two Discord buttons for the selected media layout. Each button has a **Site**: the matched provider, a specific site such as AniList, MyAnimeList, TMDB, IMDb, TVmaze, Wikidata, Last.fm, MusicBrainz or the stream page, a YouTube or Google search for the title, or a **Custom link**. If the site has no link for the current file, the button uses its **Fallback**, or is left off the card. **Label** defaults to `View on {site}` and accepts the template placeholders. A custom link must start with `https://`, and its placeholders are URL-encoded, so `https://example.com/search?q={title}` works with any title. By default, cards show one button for the matched provider, and matched music links to Last.fm with MusicBrainz as the fallback. **Restore default buttons** removes your choices for the layout. Discord shows at most two buttons with up to 32 characters each. **My AniList profile** and **My Last.fm profile** link to your connected account for any media, with the label `My {site}`. They are off until you choose them, they make your account name public on the card, and they are left off while that account is not connected.
+Open **Appearance → Buttons** to choose up to two Discord buttons for the selected media layout. Each button has a **Site**: the matched provider, a specific site such as AniList, MyAnimeList, TMDB, IMDb, TVmaze, Wikidata, Last.fm, MusicBrainz or the stream page, a YouTube or Google search for the title, or a **Custom link**. If the site has no link for the current file, the button uses its **Fallback**, or is left off the card. **Label** defaults to `View on {site}` and accepts the template placeholders. A custom link must start with `https://`, and its placeholders are URL-encoded, so `https://example.com/search?q={title}` works with any title. By default, cards show one button for the matched provider, and matched music links to Last.fm with MusicBrainz as the fallback. **Restore default buttons** removes your choices for the layout. Discord shows at most two buttons with up to 32 characters each. **My AniList profile**, **My MyAnimeList profile** and **My Last.fm profile** link to your connected account for any media, with the label `My {site}`. They are off until you choose them, they make your account name public on the card, and they are left off while that account is not connected.
 
 ![Button 2 set to My AniList profile; the preview shows View on AniList and My AniList](../screenshots/panel-buttons.png)
 
@@ -93,9 +93,9 @@ Click a dropdown row or press Enter to open a popup beside it. The settings and 
 
 To open a page from the mpv console, use `script-message-to mpv_rich_presence menu Appearance`.
 
-**Diagnostics** shows the installed release and the state of each part, each with a colored dot: the Discord connection, settings, the SDK, the Python helper, the TMDB relay, the AniList sign-in service and MyAnimeList. Under **This file**, **Recognition set by**, **Match set by** and **Appearance set by** say whether the playing file uses a rule for this file, this folder, all media or `rich-presence.conf`.
+**Diagnostics** shows the installed release and the state of each part, each with a colored dot: the Discord connection, settings, the SDK, the Python helper, the AniList and MyAnimeList accounts, the TMDB relay, the AniList sign-in service and MyAnimeList. **Tracking list** says where your progress goes. Under **This file**, **Recognition set by**, **Match set by** and **Appearance set by** say whether the playing file uses a rule for this file, this folder, all media or `rich-presence.conf`.
 
-![Diagnostics with the release, status rows with colored dots, and the services including MyAnimeList](../screenshots/panel-diagnostics.png)
+![Diagnostics with the release, both accounts connected, and the services including MyAnimeList](../screenshots/panel-diagnostics.png)
 
 ## Recognize media
 
@@ -165,17 +165,60 @@ The project uses a Cloudflare relay and a Netlify function for the authorization
 
 To use a personal app, register a separate client in [AniList developer settings](https://anilist.co/settings/developer) with the redirect `http://127.0.0.1:47653/callback`. Set `anilist_personal_client=yes` and `anilist_client_id` to its public ID. Enter the secret on the local callback page. Keep secrets and access tokens out of the conf file. The bundled client ID uses the public callback.
 
-## Sync to MyAnimeList
-
-MyAnimeList follows AniList. Once you connect an account, every AniList update the plugin confirms is copied to your MyAnimeList list: the episode count, the status and, with **Fill in start and finish dates** on, the dates. Nothing is sent until you connect.
+## Track on MyAnimeList
 
 Open **Alt+p → AniList**, go down to **MyAnimeList** and choose **Connect MyAnimeList**. Approve mpv-rich-presence on MyAnimeList in your browser. The browser comes back to `http://localhost:47654/callback`, and mpv keeps the sign-in in the operating system's credential store, the same as AniList's. No client secret is involved.
 
-- Progress on MyAnimeList is never lowered, except when a rewatch starts. Completing the rewatch on AniList ends it on MyAnimeList too.
-- Dates are filled only where MyAnimeList has none.
-- When MyAnimeList can't be reached, updates wait under **Waiting MyAnimeList updates** and are tried again every few minutes. Select the row to send them now. They survive restarts and an expired sign-in: choose **Reconnect MyAnimeList** and they go out.
-- If an anime has no MyAnimeList entry, it's skipped and the AniList message says so.
-- **Disconnect MyAnimeList** removes the sign-in from this device and drops updates that are still waiting. AniList isn't affected. To revoke access completely, remove the app in your MyAnimeList account settings.
+**Tracking list** decides where your progress goes:
+
+| Tracking list | What happens |
+| --- | --- |
+| AniList | Only AniList is updated. A connected MyAnimeList account is left alone. |
+| MyAnimeList | Only MyAnimeList is updated, and the page is called **MyAnimeList**. Anime is still matched through AniList's public catalog, which needs no sign-in. |
+| Both | One review updates both lists. This is the default when both accounts are connected. |
+
+Everything in [Track episodes and rewatches](#track-episodes-and-rewatches) works with any of the three. With both lists:
+
+- Watching never lowers progress on MyAnimeList, except when a rewatch starts. An edit you make by hand goes to both lists as it is, also when it lowers progress.
+- If AniList can't be reached, MyAnimeList is still updated, and the other way around. Updates for MyAnimeList wait under **Waiting MyAnimeList updates** and are tried again every few minutes. Select the row to send them now. They survive restarts and an expired sign-in: choose **Reconnect MyAnimeList** and they go out.
+- The two sites sometimes count a season's episodes differently. Each list keeps to its own count.
+- If an anime has no MyAnimeList entry, it's skipped and the message says so.
+
+**When the lists disagree** decides what happens when the episode count, status or score is different. **Ask** shows both values with **Use AniList values** and **Use MyAnimeList values**. **AniList wins** and **MyAnimeList wins** copy the values when the entry is read, but never lower progress on their own. A score only counts as different when rounding can't explain it, so 85 on AniList and 9 on MyAnimeList agree. If the anime is on only one of the lists, the page offers to add it to the other.
+
+![AniList and MyAnimeList with different episode counts and scores, and a choice of which values to use](../screenshots/panel-lists-differ.png)
+
+**Disconnect MyAnimeList** removes the sign-in from this device and drops updates that are still waiting. Your lists stay as they are. To revoke access completely, remove the app in your MyAnimeList account settings.
+
+## Edit your list entry
+
+The **Your list** part of the AniList page shows the matched anime as it is on your list. Change what you want, then choose **Apply entry**. It shows every change, and nothing is sent until you confirm. If the entry changed on the site in the meantime, mpv shows the new values instead of overwriting them.
+
+![The list entry editor with a score out of 100, dates and notes, and two changes ready to apply](../screenshots/panel-entry.png)
+
+| Row | Notes |
+| --- | --- |
+| Episodes watched, Status | Choosing **Completed** also sets the last episode, unless you picked a number. |
+| Score | In your scoring system, see below. |
+| Rewatches | How often you finished a rewatch. |
+| Start date, Finish date | **Today**, a typed date or **Clear**. A year, or a year and month, is enough. |
+| Notes | Line breaks show as ↵ while you edit. MyAnimeList calls these comments and can shorten long ones. mpv tells you when it does. |
+| Private, Hide from status lists, Favourite | AniList only. |
+| Priority, Tags | MyAnimeList only. |
+
+**Reset entry edit** discards your changes. When the anime isn't on your list yet, **Add to list** adds it with the status you choose. **Remove from AniList**, **Remove from MyAnimeList** and **Remove from both lists** delete the entry on the site after a confirmation. That can't be undone.
+
+**Score format** starts on **Same as my AniList account**. mpv reads the setting each time it reads your entry, so a change on AniList is picked up by **Refresh list entry**. You can choose another format for mpv alone:
+
+| Format | Choices | Sent to MyAnimeList |
+| --- | --- | --- |
+| 100 points | 0 to 100, from the list or typed | 85 becomes 9 |
+| 10 points with decimals | 0 to 10, half points from the list or any decimal typed | 7.5 becomes 8 |
+| 10 points | 1 to 10 | The same number |
+| 5 stars | 1 to 5 | 4 stars becomes 8 |
+| 3 smileys | Sad, neutral, happy | 4, 6 or 9 |
+
+MyAnimeList only has 1 to 10, so with MyAnimeList alone there is no format to choose.
 
 ## Scrobble to Last.fm
 
@@ -198,6 +241,8 @@ Recognition is unchanged. Last.fm receives the artist, title and album that Musi
 
 ## Track episodes and rewatches
 
+If MyAnimeList is your only list, everything said about AniList here applies to MyAnimeList.
+
 | Tracking mode | Behavior |
 | --- | --- |
 | Off | Stop counting. Previously saved time stays available. |
@@ -211,9 +256,9 @@ Recognition is unchanged. Last.fm receives the artist, title and album that Musi
 - **Measure unique footage** is off by default. Turn it on to see how much distinct footage you watched in this cycle. Replaying a scene counts once in this measure. Elapsed watch time and the AniList threshold continue to count real playback time.
 - **Keep offline proposals** is off by default. Turn it on to save eligible updates locally while AniList is unreachable and review them after refreshing the list entry.
 - **Fill in start and finish dates** is off by default. With it on, the first update that records an episode sets today as the start date, and completing the anime sets today as the finish date. Only empty dates are filled. A date already on AniList is never changed.
-- **Ask for a score when completed** is off by default. With it on, completing an anime that has no score adds a reminder to the update message. Completed entries get a **Score** choice from 1 to 10 on the AniList page either way, and AniList shows the score in your account's own format.
+- **Ask for a score when completed** is off by default. With it on, completing an anime that has no score adds a reminder to the update message. You can set the score any time in the [entry editor](#edit-your-list-entry).
 
-Use the minus and plus buttons around **Episodes watched**, or Left and Right on that row, to adjust the proposed count. **Apply progress** opens a confirmation with the account, title and proposed change. The worker rechecks the entry before saving. Ordinary progress edits preserve status, score, notes and repeat count. **Status on Apply** lets you choose a status for a manual edit.
+Use the minus and plus buttons around **Episodes watched**, or Left and Right on that row, to adjust the proposed count. **Apply progress** opens a confirmation with the account, title and proposed change. The worker rechecks the entry before saving. Ordinary progress edits preserve status, score, notes and repeat count. To change those, [edit the list entry](#edit-your-list-entry).
 
 Watch tracking uses the matched AniList entry and its resolved season-relative episode number. It needs one identifiable episode. For an entry outside Watching or Rewatching, the first eligible update offers to switch it to Watching or retain the current status. If you keep the status, Automatic mode can advance consecutive episodes until the status changes. A new list entry needs approval.
 
