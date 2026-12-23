@@ -3131,7 +3131,7 @@ class Worker:
         return dict(other=dict(other, **{key: info[key] for key in ("score", "raw", "priority", "tags")}, total=total),
                     differences=differences or None)
 
-    def settle(self, account, p, entry, details, found, use, automatic=False):
+    def settle(self, job, account, p, entry, details, found, use, automatic=False):
         """Make one list match the other. Returns whether anything was sent, and a note.
 
         An automatic choice never lowers progress. That is left for the viewer to decide."""
@@ -3152,12 +3152,13 @@ class Worker:
                 fields.pop("status", None)
         if not fields:
             return False, ""
+        self.context(job, True)
         if use == "anilist":
             return True, self.mal_send(entry, edit=fields)
         if p.get("total") and "progress" in fields:
             fields["progress"] = listsync.episodes(fields["progress"], p["total"], fields.get("status") == "COMPLETED")
         with serialized(self.directory):
-            saved, info = ANILIST.save_entry(self.credential(account), entry, fields, lambda: None)
+            saved, info = ANILIST.save_entry(self.credential(account), entry, fields, lambda: self.context(job, True))
         self.accept_entry(account, p, saved, info)
         return True, ""
 
@@ -3180,7 +3181,7 @@ class Worker:
         found = self.read_other(account, p, entry, details)
         use = job.get("use") or self.update_options()["disagree"]
         if job.get("use") or (found["differences"] and use != "ask"):
-            sent, note = self.settle(account, p, entry, details, found, use, automatic=not job.get("use"))
+            sent, note = self.settle(job, account, p, entry, details, found, use, automatic=not job.get("use"))
             if sent:
                 self.reply(message="The lists now match." if not note else "AniList is unchanged." + note)
                 entry = self.site(account).read_entry(self.credential(account), account["id"], p["media"])

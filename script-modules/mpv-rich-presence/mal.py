@@ -13,7 +13,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import listsync
 import service_status
-from account import AccountError, EntryChanged, RateLimited, SessionExpired, Unavailable
+from account import AccountError, EntryChanged, NoRedirect, RateLimited, SessionExpired, Unavailable
 
 # A public client: MyAnimeList issues no secret for the "other" app type, and sign-in uses PKCE.
 CLIENT_ID = "29916c7943c7e6e29d923774fbbf2d39"
@@ -59,7 +59,8 @@ def call(method, url, token=None, form=None, opener=None):
         except RateLimited as exc:
             raise MalError(str(exc), retry=True, retry_after=exc.retry_after) from None
     try:
-        with (opener or urllib.request.urlopen)(request, timeout=15) as response:
+        # A redirect would carry the token to another address.
+        with (opener or urllib.request.build_opener(NoRedirect).open)(request, timeout=15) as response:
             body = response.read()
             result = json.loads(body) if body.strip() else None
         service_status.record("myanimelist", "OK")

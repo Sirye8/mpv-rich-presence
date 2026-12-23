@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Tracking and editing on AniList, on MyAnimeList, and on both, against stand-ins that keep a list."""
+import contextlib
 from functools import partial
 import json
 from pathlib import Path
@@ -399,6 +400,11 @@ class BothTests(SiteCase):
         self.assertIsNone(self.mal.row)
         self.assertIn("AniList and MyAnimeList", answer["message"])
 
+    def test_an_entry_left_on_myanimelist_can_be_removed(self):
+        self.anilist.row = None
+        self.job("remove-entry", base=self.job("read")["entry"], both=True)
+        self.assertEqual((self.mal.row, self.anilist.sent), (None, []))
+
     def test_a_refused_update_does_not_block_the_others(self):
         current = self.worker.get("mal-account", "current")
         for ident in ("1", "2"):
@@ -447,6 +453,19 @@ class DisagreementTests(SiteCase):
         answer = self.job("read")
         self.assertIsNone(answer["differences"])
         self.assertEqual(answer["other"]["progress"], 3)
+
+    def test_nothing_is_settled_after_the_account_changed(self):
+        self.lists({"progress": 3}, {"num_episodes_watched": 5})
+        read = self.worker.read_other
+
+        def switch(*args):
+            found = read(*args)
+            self.worker.put("account", "current", {"id": 2, "name": "Other", "generation": "a2"})
+            return found
+        with patch.object(self.worker, "read_other", switch):
+            with contextlib.suppress(account.AccountError):
+                self.job("read", use="myanimelist")
+        self.assertEqual((self.anilist.sent, self.mal.sent), ([], []))
 
     def test_ask_shows_both_and_sends_nothing(self):
         self.lists({"progress": 5, "raw": 85}, {"num_episodes_watched": 7, "score": 6})

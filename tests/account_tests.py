@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import Mock, patch
 import contextlib
 import datetime
+import http.server
 import os
 import urllib.error
 import urllib.parse
@@ -2542,6 +2543,28 @@ class MyAnimeListTests(unittest.TestCase):
 
         with self.assertRaises(mal.MalError):
             mal.sign_in(lambda: None, browser, timeout=1.5)
+
+
+class MyAnimeListRedirectTests(unittest.TestCase):
+    def test_the_token_never_follows_a_redirect(self):
+        seen = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen.append(self.path)
+                self.send_response(302 if self.path == "/start" else 200)
+                self.send_header("Location", "/elsewhere")
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        self.addCleanup(server.server_close)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        with self.assertRaises(mal.MalError):
+            mal.call("GET", f"http://127.0.0.1:{server.server_port}/start", "secret")
+        self.assertEqual(seen, ["/start"])
 
 
 class MyAnimeListSyncTests(unittest.TestCase):
