@@ -416,6 +416,10 @@ def callback_server(state, port=47653, exchange=None, review=None, connect=None)
             # no-referrer policy. The form still carries the nonce from the
             # state-verified callback. Reject foreign hosts and origins.
             allowed_origins = (origin, "null", None)
+            # Read the form before refusing it. Windows resets the connection when unread data is left.
+            size = self.headers.get("Content-Length", "")
+            size = int(size) if size.isdigit() else 0
+            body = self.rfile.read(size) if size <= 16384 else b""
             if (
                 (self.path != path and not (review and self.path=="/confirm"))
                 or self.headers.get("Host") != origin.removeprefix("http://")
@@ -423,10 +427,7 @@ def callback_server(state, port=47653, exchange=None, review=None, connect=None)
             ):
                 return self.send_error(403)
             try:
-                size = int(self.headers.get("Content-Length", "0"))
-                if not 0 < size <= 16384:
-                    raise ValueError()
-                result = urllib.parse.parse_qs(self.rfile.read(size).decode("ascii"))
+                result = urllib.parse.parse_qs(body.decode("ascii"))
                 if not secrets.compare_digest(result["state"][0], state):
                     raise ValueError()
                 if self.path=="/confirm":
