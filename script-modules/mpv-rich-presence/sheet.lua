@@ -205,6 +205,7 @@ return function(model)
     local ui = {open=false, page="Menu", memory={}, stack={}, hits={}}
     local overlay, layout, refresh_timer, toast_timer, hover_timer, animation_timer
     local dropdown_timer, pointer_action, focus_timer
+    local slider_drag -- the score slider that is being dragged
     local last_frame, last_terminal
     local keys, editing, pressed, hovered, tooltip, drag, dropdown = {}
     local stop_edit,controls
@@ -241,11 +242,50 @@ return function(model)
 
     -- A page can be shown under another name while its key stays the same.
     local function named(page) return model.page_name and model.page_name(page) or page end
+    -- How many covers fit side by side in the cover grid, or nil without a window.
+    function ui.tile_columns()
+        local w,h = dimensions()
+        if not w then return end
+        local _,right,pane = columns(w,h)
+        return math.max(3,math.min(6,math.floor((right-pane-16+8)/88)))
+    end
+    -- Where the parts of a row with several controls go, and how many row heights they need.
+    local function cell_layout(row,width,slots)
+        local places={}
+        if row.tiles then
+            local w=math.floor(math.min((width-8*(row.tiles-1))/row.tiles,(slots*row_step-38)/1.5))
+            for i=1,#row.cells do places[i]={x=(i-1)*(w+8),y=0,w=w,h=w*1.5+34} end
+            return math.ceil((w*1.5+38)/row_step),places
+        end
+        local lines={{used=0}}
+        for i,cell in ipairs(row.cells) do
+            local w=math.min(width,measure(cell.label,13)+(cell.dropdown and 34 or 18))
+            local line=lines[#lines]
+            if #line>0 and line.used+5+w>width then line={used=0}; lines[#lines+1]=line end
+            line.used=line.used+w+(#line>0 and 5 or 0)
+            line[#line+1]={i,w}
+        end
+        for n,line in ipairs(lines) do
+            local x,extra=0,math.max(0,(width-line.used)/#line)
+            for _,part in ipairs(line) do
+                places[part[1]]={x=x,y=(n-1)*row_step,w=part[2]+extra,h=row_height}
+                x=x+part[2]+extra+5
+            end
+        end
+        return #lines,places
+    end
     function ui.text_columns(size)
         local w,h = dimensions()
         if not w then return 72 end
         local _,right,pane = columns(w,h)
         return math.max(3,math.floor((right-pane-32)/((size or 15)*.44)))
+    end
+
+    -- Images are separate overlays, so they have to go by themselves when the panel does.
+    local function hide_images()
+        if model.avatar then model.avatar() end
+        if model.card_images then model.card_images.show() end
+        if model.covers then model.covers.show({}) end
     end
 
     local function remove_overlay()
@@ -270,6 +310,18 @@ return function(model)
         local shift=hovered==item.key and math.min(cell.overflow,math.floor(motion.scroll)) or 0
         local clip=string.format("\\clip(%d,%d,%d,%d)",math.ceil(x),math.floor(y),math.floor(r),math.ceil(y+size+8))
         label(ass,align_right and r or x-shift,y,cell.full,size,color,opacity,align_right and 9 or nil,bold,clip)
+    end
+
+    -- Accent for what is watched. Without a known total there is nothing to measure against.
+    local function progress_bar(ass,x,y,r,progress,total,opacity)
+        if not total or total<=0 then return end
+        box(ass,x,y,r,y+3,theme.switch,.85*opacity,1.5)
+        local done=math.min(1,(progress or 0)/total)
+        if done>0 then box(ass,x,y,x+math.max(3,(r-x)*done),y+3,theme.accent,opacity,1.5) end
+    end
+    local function cover_box(ass,cover,opacity)
+        -- The image has the same corners and lies above this, which stays visible while a tooltip hides the image.
+        box(ass,cover.x,cover.y,cover.x+cover.w,cover.y+cover.h,theme.switch,.55*opacity,cover.w*.1)
     end
 
     local function render()
@@ -308,6 +360,28 @@ return function(model)
             if item.heading then
                 -- A group label sits low in its slot, so the space above it separates the groups.
                 label(ass,x+5+offset,y+13+rise,item.display.full,12,theme.muted,.9*content,nil,true)
+            elseif item.cells then
+                for _,cell in ipairs(item.cells) do
+                    local hot=hovered==cell.key and motion.hover or 0
+                    local chosen=item.focused and cell.cell==item.cell
+                    local cx,cy,cr,cb=cell.x,cell.y,cell.r,cell.b
+                    if cell.cover then
+                        if hot>0 or chosen then
+                            box(ass,cx-4,cy-3,cr+4,cb,theme.focus,(chosen and .76 or .52*hot)*content,6,
+                                chosen and .9*content or nil,chosen and theme.accent)
+                        end
+                        cover_box(ass,cell.cover,content)
+                        label(ass,cx,cell.cover.y+cell.cover.h+3,fit(cell.title,12,cr-cx),12,theme.text,content)
+                        progress_bar(ass,cx,cell.cover.y+cell.cover.h+22,cr,cell.progress,cell.total,content)
+                    else
+                        local fill=cell.selected or pressed==cell.key
+                        box(ass,cx,cy+1,cr,cb-1,fill and theme.accent or theme.hover,(fill and .94 or .5+.42*hot)*content,8)
+                        if chosen then box(ass,cx-2,cy-1,cr+2,cb+1,theme.accent,0,9,.9*content,theme.accent) end
+                        label(ass,(cx+cr-(cell.dropdown and 14 or 0))/2,cy+6+rise,fit(cell.title,13,cr-cx-(cell.dropdown and 24 or 6)),13,
+                            fill and theme.ink or theme.text,content,8,cell.selected)
+                        if cell.dropdown then icons.down(ass,cr-13,cy+14+rise,theme.accent,.85*content) end
+                    end
+                end
             elseif item.plain then
                 draw_cell(ass,item,item.display,x+5+offset,y+5+rise,item.r-9,15,theme.text,content)
             elseif item.primary or is_pressed then
@@ -335,14 +409,50 @@ return function(model)
                 local clip=string.format("\\clip(%d,%d,%d,%d)",math.ceil(left),math.floor(y),math.floor(right),math.ceil(b))
                 label(ass,left-shift,y+5,escape(value),15,theme.text,content,nil,false,clip)
             elseif item.stepper then
-                label(ass,(x+r)/2,y+5+rise,escape(item.caption.."  "..item.value_text),15,theme.text,content,8,true)
+                -- One small pill holds minus, the number and plus, at the edge where other rows have their value.
+                local minus,plus=item.stepper[1],item.stepper[2]
+                label(ass,x+13+offset,y+5+rise,escape(item.caption),15,theme.text,content)
+                if item.note then label(ass,minus.x-10,y+7+rise,escape(item.note),13,theme.muted,content,9) end
+                box(ass,minus.x,y+3,plus.r,b-3,theme.rail,.55*content,11,.30*content,theme.rim)
                 for _,button in ipairs(item.stepper) do
                     local active=hovered==button.key and motion.hover or 0
-                    box(ass,button.x+2,y+2,button.r-2,b-2,theme.hover,
-                        (pressed==button.key and .95 or .46+.42*active)*content,7)
-                    label(ass,(button.x+button.r)/2,y+2+rise,button.title,19,theme.accent,content,8,true)
+                    local down=pressed==button.key
+                    if active>0 or down then box(ass,button.x+2,y+5,button.r-2,b-5,theme.focus,(down and 1 or .9*active)*content,9) end
+                    local cx,cy=(button.x+button.r)/2,(y+b)/2
+                    box(ass,cx-5,cy-.9,cx+5,cy+.9,theme.accent,content,.5)
+                    if button==plus then box(ass,cx-.9,cy-5,cx+.9,cy+5,theme.accent,content,.5) end
                 end
-            elseif not item.plain and not item.heading then
+                label(ass,(minus.r+plus.x)/2,y+5+rise,escape(item.value_text),15,item.changed and theme.accent or theme.text,content,8,true)
+            elseif item.slider then
+                local s=item.slider
+                local track,mid=s.last-s.first,(y+b)/2
+                local function at(value) return s.first+track*math.max(0,math.min(1,value/s.max)) end
+                label(ass,x+13+offset,y+5+rise,escape(item.caption),15,theme.text,content)
+                box(ass,s.first,mid-2,s.last,mid+2,theme.switch,.85*content,2)
+                if s.value>0 then box(ass,s.first,mid-2,at(s.value),mid+2,theme.accent,content,2) end
+                -- A small mark stays where the saved score is.
+                if s.was and s.was~=s.value then box(ass,at(s.was)-1,mid-6,at(s.was)+1,mid+6,theme.muted,.9*content,1) end
+                local size=(slider_drag==item.key or hovered==item.key..":track") and 7 or 6
+                box(ass,at(s.value)-size,mid-size,at(s.value)+size,mid+size,theme.accent,content,size)
+                label(ass,r-11,y+6+rise,fit(s.text,14,r-s.last-24),14,item.changed and theme.accent or theme.text,content,9)
+            elseif item.media then
+                local m=item.media
+                cover_box(ass,m.cover,content)
+                local left,edge=m.cover.x+m.cover.w+11,m.step and m.step.x-10 or r-11
+                local big=m.large and 3 or 0
+                local clip=string.format("\\clip(%d,%d,%d,%d)",math.ceil(left),math.floor(y),math.floor(edge),math.ceil(b))
+                local shift=hovered==item.key and math.min(item.display.overflow,math.floor(motion.scroll)) or 0
+                label(ass,left-shift,y+(m.large and 10 or 6)+rise,item.display.full,15+big,theme.text,content,nil,true,clip)
+                label(ass,left,y+(m.large and 36 or 26)+rise,fit(m.detail,13,edge-left),13,theme.muted,content)
+                if m.extra then label(ass,left,y+55+rise,fit(m.extra,13,edge-left),13,theme[m.extra_state or "muted"] or default_theme[m.extra_state],content) end
+                progress_bar(ass,left,b-10,edge,m.progress,m.total,content)
+                if m.step then
+                    local hot,down=hovered==m.step.key and motion.hover or 0,pressed==m.step.key
+                    local mid=(y+b)/2
+                    box(ass,m.step.x,mid-13,m.step.r,mid+13,down and theme.accent or theme.hover,(down and .95 or .6+.4*hot)*content,9)
+                    label(ass,(m.step.x+m.step.r)/2,mid-9,"+1",14,down and theme.ink or theme.accent,content,8,true)
+                end
+            elseif not item.plain and not item.heading and not item.cells then
                 draw_cell(ass,item,item.display,x+13+offset,y+5+rise,item.label_right,15,color,content,false,item.primary)
             end
             if item.value then
@@ -383,22 +493,31 @@ return function(model)
             place.small_loaded=model.card_images and model.card_images.small_ready and model.card_images.small_ready(place.card.small_image)
             draw_card(ass,place,shell)
         end
-        if model.card_images then
+        if model.card_images or model.covers then
             -- Images are drawn above the panel, so each one is hidden only while a tooltip or dropdown overlaps it.
             -- The 4 px margin covers the slide-in animation of both popups.
             local popup=layout.dropdown
-            local function covered(x,y,size)
-                if not place or shell<1 then return true end
-                local r,b=x+size,y+size
+            local function covered(x,y,size,tall)
+                if shell<1 then return true end
+                local r,b=x+size,y+(tall or size)
                 return (tooltip and tooltip.x<r and tooltip.x+tooltip.width>x
                         and tooltip.y<b and tooltip.y+tooltip.height+4>y)
                     or (popup and popup.x<r and popup.r>x and popup.y-4<b and popup.b+4>y)
             end
             local function at(value) return math.floor(value*scale) end
-            model.card_images.show(place and not covered(place.x+14,place.y+38,place.art) and place.card.large_image,
+            if model.covers then
+                local list={}
+                for _,cover in ipairs(layout.covers) do
+                    if cover.url and not covered(cover.x,cover.y,cover.w,cover.h) then
+                        list[#list+1]={url=cover.url,x=at(cover.x),y=at(cover.y),w=at(cover.w),h=at(cover.h)}
+                    end
+                end
+                model.covers.show(list)
+            end
+            if model.card_images then model.card_images.show(place and not covered(place.x+14,place.y+38,place.art) and place.card.large_image,
                 place and at(place.x+14),place and at(place.y+38),place and at(place.art),
                 place and not covered(place.badge_x,place.badge_y,place.badge) and place.card.small_image,
-                place and at(place.badge_x),place and at(place.badge_y),place and at(place.badge))
+                place and at(place.badge_x),place and at(place.badge_y),place and at(place.badge)) end
         end
         if layout.dropdown then
             local popup=layout.dropdown
@@ -441,7 +560,7 @@ return function(model)
 
     -- Rows the keyboard can land on: not group labels, read-only values or disabled actions.
     local function selectable(row)
-        return not row.heading and not row.disabled and (row.run or row.adjust or row.editor) ~= nil
+        return not row.heading and not row.disabled and (row.run or row.adjust or row.editor or row.cells) ~= nil
     end
 
     local function stop_animation()
@@ -526,7 +645,7 @@ return function(model)
         local function line(text,x,y,size,color,bold)
             lines[#lines+1]={text=escape(text),x=x,y=y,size=size,color=color,bold=bold}
         end
-        for _,value in ipairs(wrap(target.caption or target.title,width-28,15)) do
+        for _,value in ipairs(wrap(target.tip_title or target.caption or target.title,width-28,15)) do
             line(value,12,height,15,theme.accent,true)
             height=height+19
         end
@@ -607,7 +726,7 @@ return function(model)
         ui.keyboard,ui.sidebar=nil,nil
         ui.dismiss_choices(false)
         if editing and editing.dialog and input.terminate then input.terminate() end
-        if model.avatar then model.avatar() end
+        hide_images()
         clear_hover(true)
         if refresh_timer then refresh_timer:kill(); refresh_timer=nil end
         mp.unobserve_property(ui.draw)
@@ -741,9 +860,11 @@ return function(model)
             if rows[i] then mem.focus=i end
         end
         mem.id=rows[mem.focus] and rows[mem.focus].id
+        local save_row
+        for _,row in ipairs(rows) do if row.footer then save_row=row end end
         local w,h,factor = dimensions()
         if not w then
-            if model.avatar then model.avatar() end
+            hide_images()
             if model.backdrop then model.backdrop() end
             if layout then
                 clear_hover(true)
@@ -752,7 +873,13 @@ return function(model)
                 remove_overlay()
             end
             local lines={named(ui.page)}
-            for i,row in ipairs(rows) do lines[#lines+1]=(i==mem.focus and "> " or "  ")..row.label end
+            for i,row in ipairs(rows) do lines[#lines+1]=(i==mem.focus and "> " or "  ")..row.label
+                if row.cells then
+                    local names={}
+                    for n,cell in ipairs(row.cells) do names[n]=n==ui.cell(row) and "["..cell.label.."]" or cell.label end
+                    lines[#lines]=(i==mem.focus and "> " or "  ")..table.concat(names,"  ")
+                end
+            end
             if dropdown then
                 lines[#lines+1]=dropdown.id
                 for i,entry in ipairs(dropdown.entries) do
@@ -775,7 +902,23 @@ return function(model)
         -- Sidebar focus ends when the sidebar does, for example after the window gets smaller.
         if not wide then ui.sidebar=nil end
         local available = math.max(1,math.floor((math.min(h*(model.compact and .76 or .80)-min_top,max_bottom-min_top)-88)/row_step))
-        local shown = math.max(1,math.min(#rows,available))
+        -- Rows can be taller than one line, so the viewport is measured in row heights.
+        local inner=right-pane-16
+        local spans,places,total={},{},0
+        for i,row in ipairs(rows) do
+            spans[i]=row.span or 1
+            if row.cells then spans[i],places[i]=cell_layout(row,inner,available) end
+            total=total+spans[i]
+        end
+        local function last_row(top)
+            local used,i=0,top
+            while rows[i] and (i==top or used+spans[i]<=available) do used=used+spans[i]; i=i+1 end
+            return i-1
+        end
+        local limit,below=#rows,spans[#rows] or 1
+        while limit>1 and below+spans[limit-1]<=available do limit=limit-1; below=below+spans[limit] end
+        limit=math.max(1,limit)
+        local shown = math.max(1,math.min(total,available))
         local height = 88+row_step*math.max(shown,wide and #model.sections or 0)
         local top = position:match("^bottom%-") and math.max(min_top,max_bottom-height) or min_top
         if position=="center" then top=math.max(min_top,math.min((h-height)/2,max_bottom-height)) end
@@ -795,7 +938,7 @@ return function(model)
             min_top=min_top,max_bottom=max_bottom,
             title=fit(editing and editing.prompt or (ui.page=="Menu" and "Rich Presence" or named(ui.page)),20,right-pane-(model.compact and 57 or 36)),
             page=ui.page,direction=previous and previous.direction or 1,
-            bounds=bounds_key,focus=mem.id,nav={},rows={},footer={}}
+            bounds=bounds_key,focus=mem.id,nav={},rows={},footer={},cells={},covers={}}
         ui.hits={}
         local function hit(group,x,y,r,b,id,key,fn,title,tip)
             local item={x=x,y=y,r=r,b=b,id=id,key=key,fn=fn,title=title,tip=tip}
@@ -820,39 +963,84 @@ return function(model)
                 item.focused=ui.sidebar==i
             end
         end
-        mem.top=math.max(1,math.min(mem.top,math.max(1,#rows-available+1)))
+        mem.top=math.max(1,math.min(mem.top,limit))
         if mem.reveal then
-            mem.top=math.max(mem.focus-available+1,math.min(mem.top,mem.focus))
+            mem.top=math.min(mem.top,math.max(1,mem.focus))
+            while last_row(mem.top)<mem.focus do mem.top=mem.top+1 end
             mem.reveal=nil
         end
-        for i=mem.top,math.min(#rows,mem.top+available-1) do
+        local used=0
+        for i=mem.top,last_row(mem.top) do
             local row=rows[i]
-            local y=top+44+(i-mem.top)*row_step
+            local y=top+44+used*row_step
+            local tall=y+spans[i]*row_step-(row_step-row_height)
+            used=used+spans[i]
             local key="row:"..(row.id or i)
-            local item
+            local item,step
             if row.stepper then
                 local buttons={}
-                for _,button in ipairs({{-1,"−","Decrease by one.",pane+19,pane+60},
-                    {1,"+","Increase by one.",right-55,right-11}}) do
+                local number=math.max(40,measure(row.label:match("   (.+)$") or "",15)+12)
+                for _,button in ipairs({{-1,"−","Decrease by one.",right-76-number,right-46-number},
+                    {1,"+","Increase by one.",right-46,right-16}}) do
                     hit(buttons,button[4],y,button[5],y+row_height,i,key..button[2],
                         function() row.adjust(button[1]) end,button[2],button[3].." Nothing is sent until you apply it.")
                 end
-                item=hit(layout.rows,pane+8,y,right-8,y+row_height,i,key,nil,row.label,row.tip)
-                item.stepper=buttons
+                item=hit(layout.rows,pane+8,y,right-8,tall,i,key,row.run,row.label,row.tip)
+                item.stepper,item.note,item.changed=buttons,row.note,row.changed
+            elseif row.slider and not row.editor then
+                local s=row.slider
+                local first,last=pane+22+math.max(56,measure(row.label:match("^(.-)   ") or "",15)+8),right-104
+                -- The whole height of the row takes the pointer, not only the thin track.
+                local track=hit({},first-8,y,last+8,tall,i,key..":track",function() end,row.label,row.tip)
+                track.slide=function(at)
+                    s.set(math.floor(math.max(0,math.min(1,(at-first)/(last-first)))*s.max/s.step+.5)*s.step)
+                end
+                item=hit(layout.rows,pane+8,y,right-8,tall,i,key,row.run,row.label,row.tip)
+                item.slider={first=first,last=last,value=s.value,was=s.was,max=s.max,text=s.text}
+                item.changed=row.changed
+            elseif row.cells then
+                local cells={}
+                for n,cell in ipairs(row.cells) do
+                    local place=places[i][n]
+                    local x=pane+8+place.x
+                    local part=hit(layout.cells,x,y+place.y,x+place.w,y+place.y+place.h,i,"row:"..(cell.id or key.."/"..n),
+                        cell.run,cell.label,cell.tip or row.tip)
+                    part.cell,part.row,part.selected,part.dropdown=n,row,cell.selected,cell.dropdown
+                    if row.tiles then
+                        part.cover={url=cell.cover,x=x,y=part.y,w=place.w,h=place.w*1.5}
+                        part.progress,part.total=cell.progress,cell.total
+                        part.value_text=cell.detail
+                        layout.covers[#layout.covers+1]=part.cover
+                    end
+                    cells[n]=part
+                end
+                item={x=pane+8,y=y,r=right-8,b=tall,id=i,key=key,title=row.label,tip=row.tip,cells=cells,cell=ui.cell(row)}
+                layout.rows[#layout.rows+1]=item
             else
-                item=hit(layout.rows,pane+8,y,right-8,y+row_height,i,key,not row.disabled and row.run or nil,row.label,row.tip)
+                if row.media and row.media.step then
+                    step=hit({},right-58,y,right-14,tall,i,key..":step",row.media.step,"+1",row.media.step_tip)
+                end
+                item=hit(layout.rows,pane+8,y,right-8,tall,i,key,not row.disabled and row.run or nil,row.label,row.tip)
             end
             item.focused,item.disabled,item.primary,item.toggle,item.adjust,item.plain = mem.focus==i and not ui.sidebar,row.disabled,row.primary,row.toggle,row.adjust,row.plain
             item.editor,item.dropdown,item.heading,item.status=row.editor,row.dropdown,row.heading,row.status
             item.avatar=row.avatar
+            if row.media then
+                local m=row.media
+                local h=tall-y-8
+                item.media={cover={url=m.cover,x=item.x+5,y=y+4,w=h/1.5,h=h},step=step,detail=m.detail,extra=m.extra,
+                    extra_state=m.extra_state,progress=m.progress,total=m.total,large=m.large}
+                layout.covers[#layout.covers+1]=item.media.cover
+            end
             local title,value=row.label:match("^(.-)   (.+)$")
             if row.heading then title,value=nil,nil end
             item.caption,item.value_text,item.link=title or row.label,value,row.link
-            if item.stepper then value=nil end
+            if item.stepper or item.slider or item.media or item.cells then value=nil end
             -- A chevron only where a row opens a page; dropdowns and links get their own glyph.
             item.icon=not row.disabled and not row.primary and row.toggle==nil and
                 (row.link and "external" or row.dropdown and "down" or row.opens and "right") or nil
             item.action=item.fn~=nil and not item.icon and not row.adjust and not row.stepper and row.toggle==nil and not row.primary
+                and not item.media and not item.slider
             local label_left=item.x+(row.plain and 5 or 13)
             local inset=row.avatar and 52 or item.icon and 26 or 11
             item.label_right=item.r-inset
@@ -868,6 +1056,11 @@ return function(model)
                 item.value=display(value,14,value_space)
             end
             item.display=display(item.caption,15,item.label_right-label_left-6)
+            if item.media then
+                local m=item.media
+                item.display=display(row.media.title,m.large and 18 or 15,(step and step.x-10 or item.r-11)-(m.cover.x+m.cover.w+11))
+                item.icon,item.tip_title=nil,row.media.title
+            end
         end
         if editing then
             local mid=(pane+right)/2
@@ -890,20 +1083,30 @@ return function(model)
                     break
                 end
             end
+        elseif save_row then
+            -- Save stays in view while a long entry scrolls.
+            local mid=(pane+right)/2
+            hit(layout.footer,pane+8,bottom-35,mid-3,bottom-7,"back","back",ui.escape,"Back","Return to the previous page. Your edits stay here until the panel closes.")
+            hit(layout.footer,mid+3,bottom-35,right-8,bottom-7,"apply","apply",save_row.run,save_row.footer,save_row.tip).primary=true
         else
             local closes=ui.page=="Menu" or (wide and #ui.stack<=1)
             hit(layout.footer,pane+8,bottom-35,right-8,bottom-7,"back","back",ui.escape,closes and "Close" or "Back",
                 closes and "Close the panel." or "Return to the previous page.")
         end
-        if #rows>shown then
+        if total>available then
             local size=shown*row_step-3
-            local first=top+45+size*(mem.top-1)/#rows
-            layout.scroll={first=first,last=first+size*shown/#rows,
-                start=top+45, finish=top+45+size, limit=#rows-shown+1, page_size=shown}
+            local before=0
+            for i=1,mem.top-1 do before=before+spans[i] end
+            local first=top+45+size*before/total
+            layout.scroll={first=first,last=math.min(top+45+size,first+size*shown/total),
+                start=top+45, finish=top+45+size, limit=limit, page_size=math.max(1,last_row(mem.top)-mem.top+1)}
         end
         if dropdown then
             local anchor
             for _,item in ipairs(layout.rows) do
+                if item.key=="row:"..dropdown.id then anchor=item; break end
+            end
+            for _,item in ipairs(layout.cells) do
                 if item.key=="row:"..dropdown.id then anchor=item; break end
             end
             if anchor then
@@ -917,7 +1120,8 @@ return function(model)
                 local edge=anchor.r
                 local width=190
                 for _,entry in ipairs(dropdown.entries) do width=math.max(width,measure(entry.label,15)+56) end
-                width=math.min(width,anchor.r-anchor.x,320)
+                width=math.min(width,anchor.cell and inner or anchor.r-anchor.x,320)
+                if anchor.cell then edge=math.max(anchor.r,pane+8+width) end
                 local y=upward and anchor.y-gap-size or anchor.b+gap
                 y=math.max(min_top,math.min(y,max_bottom-size))
                 local popup={x=edge-width,y=y,r=edge,b=y+size,above=upward,rows={},anchor=anchor}
@@ -1040,8 +1244,9 @@ return function(model)
             focus_timer=nil
             if not layout or hovered or dropdown or editing then return end
             for _,item in ipairs(layout.rows) do
-                if item.focused and item.tip then
-                    tooltip=make_tip(item)
+                local target=item.cells and item.cells[item.cell] or item
+                if item.focused and target.tip then
+                    tooltip=make_tip(target)
                     animate("hint",.18,1,.13)
                     render()
                     break
@@ -1077,6 +1282,25 @@ return function(model)
         if ui.sidebar then ui.sidebar=nil; ui.draw() else ui.leave() end
     end
 
+    -- The control a row with several is on. Rows of covers share one column, so Up and Down go straight.
+    function ui.cell(row)
+        local mem=ui.memory[ui.page]
+        mem.cells=mem.cells or {}
+        local chosen=mem.cells[row.tiles and "tiles" or row.id]
+        if not chosen then
+            chosen=1
+            for n,cell in ipairs(row.cells) do if cell.selected then chosen=n end end
+        end
+        return math.min(chosen,#row.cells)
+    end
+
+    -- Plus records the next episode of the focused anime, like its +1 button.
+    local function step_focused()
+        local mem=ui.memory[ui.page]
+        local row=not dropdown and not ui.sidebar and mem and model.rows(ui.page)[mem.focus]
+        if row and row.media and row.media.step then row.media.step(); ui.draw() end
+    end
+
     local function activate(delta)
         if dropdown then
             if delta==-1 then ui.dismiss_choices() else choose_entry(dropdown.focus) end
@@ -1092,7 +1316,17 @@ return function(model)
         local mem=ui.memory[ui.page]
         mem.reveal=true
         local row=model.rows(ui.page)[mem.focus]
-        if row and not row.disabled and delta and row.adjust then row.adjust(delta); ui.draw()
+        if row and row.cells then
+            local n=ui.cell(row)
+            if not delta then
+                local cell=row.cells[n]
+                if cell and cell.run then cell.run(); ui.draw() end
+            elseif row.cells[n+delta] then
+                mem.cells[row.tiles and "tiles" or row.id]=n+delta
+                clear_hover(true)
+                ui.draw()
+            elseif delta==-1 then ui.leave() end
+        elseif row and not row.disabled and delta and row.adjust then row.adjust(delta); ui.draw()
         elseif delta==-1 and not model.compact then ui.leave()
         elseif row and not row.disabled and row.run and (not delta or (delta==1 and (row.dropdown or row.opens))) then
             row.run(); ui.draw()
@@ -1136,6 +1370,14 @@ return function(model)
         if event=="hover" then
             if in_popup then dropdown.mouse=true end
             watch_dropdown_pointer(near)
+        end
+        if slider_drag then
+            local track
+            for _,item in ipairs(ui.hits) do if item.key==slider_drag..":track" then track=item end end
+            if track and event=="hover" then track.slide(x); ui.draw(); return end
+            slider_drag,pressed=nil,nil
+            ui.draw()
+            return
         end
         local popup_bar=drag and drag.popup or (not drag and in_popup)
         local bar=popup_bar and popup and popup.scroll or (not popup_bar and layout.scroll)
@@ -1211,8 +1453,13 @@ return function(model)
             cancel_dropdown_timer()
             pressed=target and target.fn and key or nil
             if pressed and not in_popup and type(target.id)=="number" then
-                ui.memory[ui.page].focus=target.id
-                ui.memory[ui.page].id=nil
+                local mem=ui.memory[ui.page]
+                mem.focus,mem.id=target.id,nil
+                if target.cell then
+                    mem.cells=mem.cells or {}
+                    mem.cells[target.row.tiles and "tiles" or target.row.id]=target.cell
+                end
+                if target.slide then slider_drag=target.key:gsub(":track$",""); target.slide(x) end
                 ui.draw()
                 return
             end
@@ -1233,7 +1480,7 @@ return function(model)
     end
 
     ui.mouse_moved=function(_,position)
-        if position and position.hover==false then drag,pressed=nil,nil; watch_dropdown_pointer(false); clear_hover(false); render()
+        if position and position.hover==false then drag,pressed,slider_drag=nil,nil,nil; watch_dropdown_pointer(false); clear_hover(false); render()
         else pointer("hover") end
     end
     local function scroll(delta)
@@ -1283,7 +1530,21 @@ return function(model)
             bind("HOME",function() focus(-100000) end); bind("END",function() focus(100000) end)
             bind("UP",function() focus(-1) end,{repeatable=true})
             bind("DOWN",function() focus(1) end,{repeatable=true})
-            bind("LEFT",function() activate(-1) end); bind("RIGHT",function() activate(1) end)
+            -- Holding Left or Right keeps changing a number. Everywhere else one press is one step.
+            local function sideways(delta)
+                return function(event)
+                    local kind=event and event.event or "press"
+                    if kind=="up" then return end
+                    if kind=="repeat" then
+                        local mem=ui.memory[ui.page]
+                        local row=mem and not dropdown and not ui.sidebar and model.rows(ui.page)[mem.focus]
+                        if not (row and row.adjust) then return end
+                    end
+                    activate(delta)
+                end
+            end
+            bind("LEFT",sideways(-1),{complex=true,repeatable=true}); bind("RIGHT",sideways(1),{complex=true,repeatable=true})
+            if not model.compact then bind("+",step_focused); bind("=",step_focused) end
             bind("ENTER",function() activate() end)
         end
         if not model.compact or not dimensions() or ui.keyboard then
@@ -1398,6 +1659,7 @@ return function(model)
         stop_animation()
         -- A toast can cut a fade-out short; the blur goes with the panel.
         if model.backdrop then model.backdrop() end
+        hide_images()
         layout=nil
         motion.shell=0
         local ass=assdraw.ass_new()

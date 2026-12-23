@@ -28,9 +28,9 @@ def verify(package, mpv):
         driver.write_text(
             """
 local utils=require("mp.utils")
-local keys={"DOWN","DOWN","ENTER"}
+local keys={"DOWN","ENTER"}
 mp.add_timeout(1,function()
-    mp.commandv("script-message-to","mpv_rich_presence","menu","AniList")
+    mp.commandv("script-message-to","mpv_rich_presence","menu","Accounts")
     local timer
     timer=mp.add_periodic_timer(.4,function()
         local key=table.remove(keys,1)

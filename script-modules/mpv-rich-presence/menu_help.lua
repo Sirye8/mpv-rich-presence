@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 local help = {
     ["Now playing"]="See the current match, outgoing Discord card, and sharing status.",
-    ["AniList"]="Connect AniList or MyAnimeList, edit your list entry, and manage watch tracking.",
+    ["AniList"]="Edit your AniList and MyAnimeList entries, browse your whole list, and manage watch tracking.",
     ["Appearance"]="Preview the Discord card and save changes for a file, folder, or all media.",
     ["Recognition & folders"]="Choose a recognition source or correct a match for a file or folder.",
     ["Privacy & windows"]="Control sharing, lookups, tracking, and the active Discord window.",
@@ -125,9 +125,20 @@ local help = {
     ["TV"]="Skip AniList and movies. Use TMDB TV, with TVmaze as a fallback. Dated episodes use TVmaze.",
     ["Original"]="Use AniList for anime and mpv's local title or tags for other media.",
     ["Local only"]="Use the filename, title or tags already available in mpv. An explicitly saved match still takes precedence.",
-    ["Reset entry edit"]="Discard these edits and show the entry as it was last read.",
-    ["Apply entry"]="Review every change to this entry, then send them together. The entry is read again first, and nothing is sent if it changed in the meantime.",
-    ["Rewatches"]="How many times you have finished a rewatch. The change is part of the draft until you select Apply entry.",
+    ["Discard edits"]="Drop these edits and show the entry as it was last read.",
+    ["Save entry"]="Send these changes together.",
+    ["Rewatches"]="How many times you have finished a rewatch. Use minus, plus, Left or Right, or select the row to type a number. Nothing is sent until you save.",
+    ["My list"]="Browse everything on your list, search it, and edit any anime without playing it.",
+    ["Accounts"]="Connect, switch or disconnect AniList and MyAnimeList.",
+    ["Connect an account"]="Open the page where AniList and MyAnimeList are connected.",
+    ["List view"]="Choose which anime to show, how to sort them, and whether to show rows or covers. Left and Right move between the buttons.",
+    ["List pages"]="Your list is shown 40 anime at a time.",
+    ["Clear list search"]="Show the whole list again.",
+    ["List entry"]="Open this entry to edit its status, episodes, score, dates and notes. Press + to record the next episode.",
+    ["Lists differ"]="AniList and MyAnimeList do not have the same values. Open the entry to choose which one to keep.",
+    ["Undo last change"]="Put back what your list had before the last change made here, on every list it went to. Nothing is sent if the entry was changed again since.",
+    ["More fields"]="Show or hide the fields that are edited less often.",
+    ["Try again"]="Read your list again.",
     ["Notes"]="Your notes on this entry. MyAnimeList calls them comments. Line breaks show as ↵ while you edit.",
     ["Tags"]="MyAnimeList only. Your tags for this entry, separated by commas.",
     ["Add to MyAnimeList"]="Copy status, episodes, rewatches and score from your AniList entry to MyAnimeList. You confirm it first.",
@@ -171,8 +182,7 @@ local help = {
     ["Disconnect"]="Choose whether to keep or forget this account's local watch history.",
     ["Keep local watch history"]="Disconnect and cancel pending updates. Keep local counters and history.",
     ["Forget local watch history"]="Disconnect and clear this account's local tracking records and cached entries.",
-    ["Episodes watched"]="Adjust the total number of watched episodes with minus, plus, Left or Right. This edit stays in the panel until you confirm Apply progress.",
-    ["Apply progress"]="Review the progress and status change before sending it to AniList.",
+    ["Episodes watched"]="Adjust the number of watched episodes with minus, plus, Left or Right. Select the row to type a number. Nothing is sent until you save.",
     ["Mark current episode watched"]="Review setting your progress to the episode playing now.",
     ["Tracking"]="Choose whether to count watch time and how to send progress to AniList.",
     ["Before leaving position"]="Move the popup shown before leaving. This setting also applies to Auto reviews.",
@@ -399,9 +409,8 @@ local read_only = {
         ["Episode watch time"]="Real playback time for this episode and viewing cycle. Pauses, buffering, and seeks add no time. At 2×, a real minute still adds one minute.",
         ["Watch started"]="Local clock time of the first credited playback interval in this viewing cycle. Older records may only have elapsed time.",
         ["Last watched"]="Local clock time of the latest credited playback interval in this viewing cycle.",
-        ["List entry"]="Most recently confirmed AniList progress and status for this anime.",
         ["List status"]="Whether mpv has a current AniList entry for this anime.",
-        ["MyAnimeList entry"]="Progress and status of this anime on MyAnimeList, read together with AniList.",
+        ["My list"]="Your list, as it was last read.",
         ["Episodes differ"]="The two lists have different episode counts. Choose which one to keep below.",
         ["Status differs"]="The two lists have a different status. Choose which one to keep below.",
         ["Score differs"]="The scores differ by more than rounding. Choose which one to keep below."},
@@ -438,7 +447,7 @@ return function(label, page, action, values, current, key)
     end
     if not page then return help[key] end
     if not action then
-        local fields=read_only[page] or {}
+        local fields=read_only[(page=="Edit entry" or page=="My list" or page=="Accounts") and "AniList" or page] or {}
         local description=fields[key]
         if key=="Message" then description="Latest status message from mpv or the account helper."
         elseif page=="Folder filters" then description=help[key]
