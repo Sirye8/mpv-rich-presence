@@ -35,6 +35,16 @@ def to_raw(score_format, value):
     return raw
 
 
+def from_raw(score_format, raw):
+    """A raw score in one of AniList's formats, for showing it in a format the account does not use."""
+    if score_format == "POINT_3":
+        return 0 if not raw else 1 if raw <= 35 else 2 if raw <= 60 else 3
+    highest, point = FORMATS[score_format]
+    if score_format == "POINT_10_DECIMAL":
+        return raw / point
+    return max(1, (raw + point // 2) // point) if raw else 0
+
+
 def mal_score(raw):
     """AniList's raw score as MyAnimeList's 1 to 10, rounded half up. A real score never becomes 0."""
     return max(1, (raw + 5) // 10) if raw else 0

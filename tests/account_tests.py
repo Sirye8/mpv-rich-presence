@@ -30,6 +30,7 @@ from account import (
     plan_dates,
     read_entry,
     read_extras,
+    save_entry,
     save_extras,
     save_progress,
 )
@@ -1174,8 +1175,9 @@ class AccountTests(unittest.TestCase):
                     patch.object(worker, "credential", return_value="test"),
                     patch(
                         "backend.read_entry",
-                        return_value=dict(id=3, progress=3, status="CURRENT", repeat=0),
+                        return_value=dict(id=3, media=18, progress=3, status="CURRENT", repeat=0),
                     ),
+                    patch("backend.read_details", side_effect=AccountError("offline")),
                 ):
                     worker.handle(dict(job, quiet=True))
                     response = worker.get("response", "window")
@@ -1590,12 +1592,16 @@ class TrackingTests(unittest.TestCase):
             patch("backend.save_progress", side_effect=self.save),
             patch("backend.read_extras", side_effect=lambda token, entry: read_extras(token, entry, self.transport)),
             patch("backend.save_extras", side_effect=lambda token, entry, **kw: save_extras(token, entry, self.transport, **kw)),
+            patch("backend.save_entry", side_effect=lambda *args: save_entry(*args, call=self.transport)),
         )
         for mock in patches:
             mock.start()
             self.addCleanup(mock.stop)
 
     def transport(self, query, args, _token):
+        if "Viewer{id mediaListOptions" in query:
+            return {"Viewer": {"id": 1, "mediaListOptions": {"scoreFormat": "POINT_10"}}, "Media": {},
+                    "MediaList": dict(self.extras, id=self.row["id"], raw=self.extras["score"])}
         if query.startswith("query($id"):
             return {"MediaList": dict(self.extras, id=self.row["id"])}
         if query.startswith("mutation") and "progress" not in args:
@@ -1855,6 +1861,7 @@ class TrackingTests(unittest.TestCase):
         self.mutations.clear()
         self.worker.handle(dict(op="score", score=8, account="fixture", session=1, media=195604))
         self.assertEqual(self.mutations, [{"id": 9, "scoreRaw": 80}])
+        self.assertEqual(self.worker.get("account", "current")["score_format"], "POINT_10")
         with self.assertRaises(AccountError):
             self.worker.handle(dict(op="score", score=11, account="fixture", session=1, media=195604))
 
@@ -2431,7 +2438,7 @@ class FailureMessageTests(unittest.TestCase):
     def test_messages_name_the_action_and_the_fix(self):
         import urllib.error
         busy = failure_message({"op": "write"}, sqlite3.OperationalError("database is locked"))
-        self.assertEqual(busy, "Updating AniList failed. Saved data is busy in another mpv window. Try again in a moment.")
+        self.assertEqual(busy, "Updating your list failed. Saved data is busy in another mpv window. Try again in a moment.")
         offline = failure_message({"op": "lastfm-send"}, urllib.error.URLError("offline"))
         self.assertTrue(offline.startswith("Sending queued scrobbles failed. The service could not be reached."))
         limited = failure_message({"op": "search"}, urllib.error.HTTPError("u", 429, "", {}, None))
@@ -2473,7 +2480,7 @@ class FailureMessageTests(unittest.TestCase):
                         with backend.serialized(folder):
                             pass
                 self.assertEqual(failure_message({"op": "write"}, caught.exception),
-                                 "Updating AniList failed. Another mpv window is updating AniList. Try again in a moment.")
+                                 "Updating your list failed. Another mpv window is updating your list. Try again in a moment.")
                 self.assertIn("Another mpv window is updating Last.fm.",
                               failure_message({"op": "lastfm-send"}, caught.exception))
             finally:
@@ -2544,13 +2551,14 @@ class MyAnimeListSyncTests(unittest.TestCase):
         self.worker = Worker(Path(directory.name) / "db", "window", {})
         self.addCleanup(self.worker.db.close)
         self.worker.db.execute("CREATE TABLE records(category TEXT,scope TEXT,value TEXT,PRIMARY KEY(category,scope))")
+        self.worker.put("account", "current", {"id": 1, "generation": "fixture"})
         self.worker.put("mal-account", "current", {"generation": "g1", "name": "Viewer", "persistent": False})
         self.worker.put("player", "window", {"media": 195604, "mal": 52991})
-        self.worker.vault.write("mal-g1", json.dumps({"access": "a", "refresh": "r", "expires": time.time() + 9e5}), False)
+        self.worker.vault.write("mal-g1", json.dumps({"access": "a", "refresh": "r", "expires": time.time() + 9e6}), False)
         self.remote = {}
         self.sent = []
         self.offline = False
-        for name, fake in (("read_status", self.read), ("update", self.update)):
+        for name, fake in (("read_anime", self.read), ("update", self.update)):
             mock = patch("backend.mal." + name, side_effect=fake)
             mock.start()
             self.addCleanup(mock.stop)
@@ -2558,7 +2566,7 @@ class MyAnimeListSyncTests(unittest.TestCase):
     def read(self, token, mal_id):
         if self.offline:
             raise mal.MalError("MyAnimeList is offline or timed out.", retry=True)
-        return dict(self.remote)
+        return dict(self.remote), 12
 
     def update(self, token, mal_id, fields):
         self.sent.append((mal_id, fields))
@@ -2583,7 +2591,7 @@ class MyAnimeListSyncTests(unittest.TestCase):
         self.assertFalse(self.worker.get("mal-queue", "52991"))
 
     def test_an_expired_sign_in_keeps_the_update(self):
-        with patch("backend.mal.read_status", side_effect=mal.MalExpired("expired")):
+        with patch("backend.mal.read_anime", side_effect=mal.MalExpired("expired")):
             note = self.worker.mal_follow({"media": 195604, "status": "CURRENT", "progress": 4}, False)
         self.assertIn("waits to be sent", note)
         self.assertTrue(self.worker.get("mal-account", "current")["expired"])

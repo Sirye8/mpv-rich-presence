@@ -15,6 +15,7 @@ import urllib.parse
 import urllib.request
 import webbrowser
 
+import listsync
 import service_status
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -29,22 +30,26 @@ class SessionExpired(AccountError):
     pass
 
 
-class RateLimited(AccountError):
-    """AniList refused the request for now. A refused mutation was not applied."""
+class Unavailable(AccountError):
+    """The site could not be reached or failed on its side. The same request can work later."""
 
-    def __init__(self, retry_after=None):
-        super().__init__("AniList rate limit reached. Try again later.")
+
+class RateLimited(Unavailable):
+    """The site refused the request for now. A refused mutation was not applied."""
+
+    def __init__(self, retry_after=None, site="AniList"):
+        super().__init__(f"{site} rate limit reached. Try again later.")
         self.retry_after = retry_after
 
 
 class EntryChanged(AccountError):
-    def __init__(self, entry):
-        super().__init__("AniList progress changed. Refresh and review the edit.")
+    def __init__(self, entry, site="AniList"):
+        super().__init__(f"{site} progress changed. Refresh and review the edit.")
         self.entry = entry
 
 
 class SharedLimit:
-    """AniList limits requests per address, so every mpv window shares one wait in saved data.
+    """Sites limit requests per address, so every mpv window shares one wait per site in saved data.
 
     until is a hard stop after a 429. pace is a short gap kept while few requests are left this
     minute. The plugin reads until for its searches. Saved-data errors never block a request.
@@ -52,18 +57,19 @@ class SharedLimit:
 
     SHORT = 5
 
-    def __init__(self, db_path):
+    def __init__(self, db_path, site="AniList"):
         self.db_path = db_path
+        self.site = site
 
     def _update(self, field, seconds):
         try:
             with contextlib.closing(sqlite3.connect(self.db_path, timeout=1)) as db, db:
                 # A shorter wait never replaces a longer one another window saved.
                 db.execute(
-                    "INSERT INTO records VALUES('rate-limit','anilist',json_object(?,?)) "
+                    "INSERT INTO records VALUES('rate-limit',?,json_object(?,?)) "
                     "ON CONFLICT(category,scope) DO UPDATE SET value=json_set(value,'$.'||?,"
                     "max(coalesce(json_extract(value,'$.'||?),0),?))",
-                    (field, time.time() + seconds, field, field, time.time() + seconds))
+                    (self.site.lower(), field, time.time() + seconds, field, field, time.time() + seconds))
         except sqlite3.Error:
             pass
 
@@ -79,7 +85,8 @@ class SharedLimit:
     def wait(self):
         try:
             with contextlib.closing(sqlite3.connect(self.db_path, timeout=1)) as db:
-                row = db.execute("SELECT value FROM records WHERE category='rate-limit' AND scope='anilist'").fetchone()
+                row = db.execute("SELECT value FROM records WHERE category='rate-limit' AND scope=?",
+                                 (self.site.lower(),)).fetchone()
             saved = json.loads(row[0]) if row else {}
             until = max(float(saved.get("until", 0)), float(saved.get("pace", 0)))
         except (sqlite3.Error, ValueError, TypeError, AttributeError):
@@ -90,7 +97,7 @@ class SharedLimit:
     def before(self):
         wait = self.wait()
         if wait > self.SHORT:
-            raise RateLimited(int(wait) + 1)
+            raise RateLimited(int(wait) + 1, self.site)
         if wait > 0:
             time.sleep(wait)
 
@@ -133,9 +140,10 @@ def graphql(query, variables, token=None):
             if limit:
                 limit.hold(int(wait) if wait.isdigit() else 60)
             raise RateLimited(int(wait) if wait.isdigit() else None) from None
-        raise AccountError("AniList request failed (HTTP %d)." % exc.code) from None
+        raise (Unavailable if exc.code >= 500 else AccountError)(
+            "AniList request failed (HTTP %d)." % exc.code) from None
     except (ValueError, OSError):
-        raise AccountError("AniList is offline or timed out.") from None
+        raise Unavailable("AniList is offline or timed out.") from None
     if result.get("errors") or not isinstance(result.get("data"), dict):
         raise AccountError("AniList rejected the request.")
     return result["data"]
@@ -225,11 +233,11 @@ def save_progress(
         row = dict(call(query, variables, token)["SaveMediaListEntry"])
     except (SessionExpired, RateLimited):
         raise
-    except AccountError:
+    except AccountError as exc:
         # Never repeat a mutation whose acknowledgement was lost.
         row = read_entry(token, base["viewer"], base["media"], call)
         if not confirmed(row):
-            raise AccountError(
+            raise (Unavailable if isinstance(exc, Unavailable) else AccountError)(
                 "Update unconfirmed. Refresh before trying again."
             ) from None
         return row
@@ -285,6 +293,82 @@ def save_extras(token, entry_id, call=graphql, started=None, completed=None, sco
     row = call(f"mutation({declarations}){{SaveMediaListEntry({arguments}){{id}}}}", variables, token)
     if not isinstance(row.get("SaveMediaListEntry"), dict) or row["SaveMediaListEntry"].get("id") != entry_id:
         raise AccountError("AniList did not confirm the change.")
+
+
+DATE = "{year month day}"
+
+
+def read_details(token, entry, call=graphql):
+    """Everything AniList's own editor shows besides progress, plus the account's score format.
+
+    raw is the score out of 100. score is the same score in the account's format."""
+    fields = "Viewer{id mediaListOptions{scoreFormat}} Media(id:$media){isFavourite}"
+    variables, declarations = {"media": entry["media"]}, "$media:Int!"
+    if entry["id"]:
+        variables["id"] = entry["id"]
+        declarations += ",$id:Int!"
+        fields += (" MediaList(id:$id){id updatedAt score raw:score(format:POINT_100) "
+                   f"startedAt{DATE} completedAt{DATE} notes private hiddenFromStatusLists}}")
+    data = call(f"query({declarations}){{{fields}}}", variables, token)
+    viewer, media, row = (data.get(name) or {} for name in ("Viewer", "Media", "MediaList"))
+    if viewer.get("id") != entry["viewer"] or (entry["id"] and row.get("id") != entry["id"]):
+        raise AccountError("AniList returned an incomplete entry.")
+    score_format = (viewer.get("mediaListOptions") or {}).get("scoreFormat")
+    return dict(score=row.get("score") or 0, raw=round(row.get("raw") or 0),
+                startedAt=row.get("startedAt") or dict(listsync.NO_DATE),
+                completedAt=row.get("completedAt") or dict(listsync.NO_DATE), notes=row.get("notes") or "",
+                private=bool(row.get("private")), hiddenFromStatusLists=bool(row.get("hiddenFromStatusLists")),
+                favourite=bool(media.get("isFavourite")), updatedAt=row.get("updatedAt"),
+                score_format=score_format if score_format in listsync.SCORE_FORMATS else None)
+
+
+# Editable fields with AniList's argument name and type. Favourites are not part of the list entry.
+ENTRY_FIELDS = {"status": ("status", "MediaListStatus"), "progress": ("progress", "Int"), "repeat": ("repeat", "Int"),
+                "raw": ("scoreRaw", "Int"), "startedAt": ("startedAt", "FuzzyDateInput"),
+                "completedAt": ("completedAt", "FuzzyDateInput"), "notes": ("notes", "String"),
+                "private": ("private", "Boolean"), "hiddenFromStatusLists": ("hiddenFromStatusLists", "Boolean")}
+
+
+def save_entry(token, base, fields, valid, call=graphql):
+    """Save exactly these fields, after checking that the entry is still the one that was reviewed.
+
+    Returns the entry and its details as AniList has them afterwards."""
+    fresh = read_entry(token, base["viewer"], base["media"], call)
+    if any(fresh[key] != base.get(key) for key in fresh):
+        raise EntryChanged(fresh)
+    chosen = {name: fields[name] for name in ENTRY_FIELDS if name in fields}
+    if not fresh["id"] and "status" not in chosen and (chosen or "favourite" not in fields):
+        raise AccountError("Choose a status to add this anime to your list.")
+    valid()
+    if chosen:
+        key = "id" if fresh["id"] else "mediaId"
+        variables, arguments, declarations = {key: fresh["id"] or base["media"]}, f"{key}:${key}", f"${key}:Int!"
+        for name, value in chosen.items():
+            argument, kind = ENTRY_FIELDS[name]
+            variables[argument] = value or listsync.NO_DATE if kind == "FuzzyDateInput" else value
+            arguments += f",{argument}:${argument}"
+            declarations += f",${argument}:{kind}"
+        call(f"mutation({declarations}){{SaveMediaListEntry({arguments}){{id}}}}", variables, token)
+    if "favourite" in fields:
+        # The mutation only toggles, so read the current state first.
+        media = call("query($id:Int!){Media(id:$id){isFavourite}}", {"id": base["media"]}, token).get("Media") or {}
+        if bool(media.get("isFavourite")) != fields["favourite"]:
+            call("mutation($id:Int!){ToggleFavourite(animeId:$id){anime(perPage:1){pageInfo{total}}}}",
+                 {"id": base["media"]}, token)
+    entry = read_entry(token, base["viewer"], base["media"], call)
+    return entry, read_details(token, entry, call)
+
+
+def delete_entry(token, base, valid, call=graphql):
+    fresh = read_entry(token, base["viewer"], base["media"], call)
+    if any(fresh[key] != base.get(key) for key in fresh):
+        raise EntryChanged(fresh)
+    if not fresh["id"]:
+        return
+    valid()
+    result = call("mutation($id:Int!){DeleteMediaListEntry(id:$id){deleted}}", {"id": fresh["id"]}, token)
+    if not (result.get("DeleteMediaListEntry") or {}).get("deleted"):
+        raise AccountError("AniList did not confirm the removal. Refresh the entry.")
 
 
 def signin_page(title, description, content=""):
@@ -703,15 +787,16 @@ class Vault:
                 pass
         return False
 
-    def read(self, key):
-        if key in self.session:
+    def read(self, key, shared=False):
+        """shared looks in the credential store first, where another window may have saved a newer value."""
+        if key in self.session and not (shared and self.keyring):
             return self.session[key]
         if self.keyring:
             try:
-                return self.keyring.get_password("mpv-rich-presence", key)
+                return self.keyring.get_password("mpv-rich-presence", key) or self.session.get(key)
             except Exception:
                 pass
-        return None
+        return self.session.get(key)
 
     def forget(self, key, persistent):
         if persistent:

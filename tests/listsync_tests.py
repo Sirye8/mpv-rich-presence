@@ -25,6 +25,12 @@ class ScoreTests(unittest.TestCase):
             ("POINT_100", 0, 0), ("POINT_3", 0, 0)):
             self.assertEqual(listsync.to_raw(score_format, value), raw, (score_format, value))
 
+    def test_every_choice_shows_as_it_was_picked(self):
+        for score_format, choices in (("POINT_100", range(101)), ("POINT_10", range(11)), ("POINT_5", range(6)),
+                                      ("POINT_3", range(4)), ("POINT_10_DECIMAL", [n / 10 for n in range(101)])):
+            for value in choices:
+                self.assertEqual(listsync.from_raw(score_format, listsync.to_raw(score_format, value)), value)
+
     def test_values_outside_a_format_are_refused(self):
         for score_format, value in (
             ("POINT_100", 101), ("POINT_100", -1), ("POINT_100", 8.5), ("POINT_10", 11), ("POINT_5", 6),

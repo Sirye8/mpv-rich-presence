@@ -24,12 +24,16 @@ from account import (
     EntryChanged,
     RateLimited,
     SessionExpired,
+    Unavailable,
     Vault,
     authorize,
+    delete_entry,
     graphql,
     plan_dates,
+    read_details,
     read_entry,
     read_extras,
+    save_entry,
     save_extras,
     save_progress,
 )
@@ -57,6 +61,7 @@ from providers import (
 from settings_transfer import export_settings, import_settings, summary as import_summary
 import account
 import lastfm
+import listsync
 import mal
 import service_status
 import sidecars
@@ -104,6 +109,39 @@ def plan_update(entry, episode, total, rewatch, phase, kept_status):
     )
 
 
+class AniListSite:
+    """AniList behind the calls that mal.Site offers for MyAnimeList."""
+
+    name = "AniList"
+
+    def read_entry(self, token, viewer, media):
+        return read_entry(token, viewer, media)
+
+    def final_status(self, status, base, target, total):
+        return status  # AniList completes an entry by itself.
+
+    def save_progress(self, *args, **options):
+        return save_progress(*args, **options)
+
+    def read_extras(self, token, entry):
+        return read_extras(token, entry["id"])
+
+    def save_extras(self, token, entry, **fields):
+        save_extras(token, entry["id"], **fields)
+
+    def read_details(self, token, entry):
+        return read_details(token, entry)
+
+    def save_entry(self, token, base, fields, valid):
+        return save_entry(token, base, fields, valid)
+
+    def delete_entry(self, token, base, valid):
+        delete_entry(token, base, valid)
+
+
+ANILIST = AniListSite()
+
+
 def step_targets(before, target, status):
     """Episodes to send one at a time, so AniList activity lists each watched episode."""
     if before is None or target <= before + 1 or (status == "REPEATING" and target == 1):
@@ -112,11 +150,17 @@ def step_targets(before, target, status):
 
 
 JOB_LABELS = {
-    "read": "Reading your AniList entry",
-    "write": "Updating AniList",
-    "accept": "Updating AniList",
-    "check-pending": "Checking the update on AniList",
-    "apply-pending": "Updating AniList",
+    "read": "Reading your list entry",
+    "write": "Updating your list",
+    "accept": "Updating your list",
+    "edit-entry": "Saving the list entry",
+    "remove-entry": "Removing the list entry",
+    "score": "Saving the score",
+    "mal-connect": "Connecting MyAnimeList",
+    "mal-disconnect": "Disconnecting MyAnimeList",
+    "mal-send": "Sending waiting MyAnimeList updates",
+    "check-pending": "Checking the update",
+    "apply-pending": "Updating your list",
     "skip": "Skipping the update",
     "rearm": "Starting a new viewing cycle",
     "connect": "Connecting AniList",
@@ -140,7 +184,7 @@ def failure_message(job, exc):
     """Say which action failed and what to try, without internal error text."""
     action = JOB_LABELS.get((job or {}).get("op"), "The request")
     if isinstance(exc, AnotherWindowBusy):
-        service = "Last.fm" if str((job or {}).get("op", "")).startswith("lastfm") else "AniList"
+        service = "Last.fm" if str((job or {}).get("op", "")).startswith("lastfm") else "your list"
         advice = f"Another mpv window is updating {service}. Try again in a moment."
     elif isinstance(exc, sqlite3.OperationalError) and "locked" in str(exc).lower():
         advice = "Saved data is busy in another mpv window. Try again in a moment."
@@ -171,9 +215,9 @@ LOCK_WAIT = 120
 
 
 @contextlib.contextmanager
-def serialized(directory):
-    # Last.fm shares this file on purpose: older versions running in other windows still use it.
-    path = directory / "anilist-write.lock"
+def serialized(directory, name="anilist-write.lock"):
+    # Every site shares this file on purpose: older versions running in other windows still use it.
+    path = directory / name
     with open(path, "a+b") as f:
         if os.name == "nt":
             import msvcrt
@@ -198,7 +242,7 @@ def serialized(directory):
                 break
             except OSError:
                 if time.monotonic() >= deadline:
-                    raise AnotherWindowBusy("Another mpv window is updating AniList.") from None
+                    raise AnotherWindowBusy("Another mpv window is updating your list.") from None
                 time.sleep(0.1)
         try:
             yield
@@ -211,6 +255,8 @@ class Worker:
         self.db_path = db_path
         self.db = sqlite3.connect(db_path, isolation_level=None, timeout=4)
         account.shared_limit = account.SharedLimit(db_path)
+        mal.shared_limit = account.SharedLimit(db_path, "MyAnimeList")
+        self.mal_site = mal.Site(self.mal_id)
         self.notice_page = ""
         self.directory = Path(db_path).parent
         self.window = window
@@ -303,11 +349,11 @@ class Worker:
             (finished.get("rewatch") and entry.get("repeat",0) <= finished.get("repeat",0))):
             return False
         sessions = {}
-        viewer,media=map(int,scope.split("/"))
-        if self.get("account","current").get("id")==viewer:
+        viewer,media=scope.split("/")
+        if str(self.tracker().get("id"))==viewer:
             for window, raw in self.db.execute("SELECT scope,value FROM records WHERE category='player'"):
                 player=json.loads(raw)
-                if player.get("media")==media and player.get("session") is not None:
+                if player.get("media")==int(media) and player.get("session") is not None:
                     sessions[window]=player["session"]
         self.put("watch-completed",scope,{"sessions":sessions,"time":time.time()})
         self.db.execute("DELETE FROM records WHERE (category IN ('watch','pending','skipped','history') AND scope LIKE ?) "
@@ -315,7 +361,7 @@ class Worker:
         return True
 
     def finish_watched_episode(self):
-        account=self.get("account","current")
+        account=self.tracker()
         if not account.get("id"):
             return
         events=self.db.execute("SELECT scope,value FROM records WHERE category='watch-eof'").fetchall()
@@ -355,12 +401,12 @@ class Worker:
                     continue
                 self.put("watch-finished",scope,dict(finished,retry=time.time()+DAY))
             try:
-                entry=read_entry(self.credential(account),account["id"],int(scope.split("/")[1]))
+                entry=self.site(account).read_entry(self.credential(account),account["id"],int(scope.split("/")[1]))
             except AccountError:
                 continue
             with serialized(self.directory), self.transaction():
                 current=self.get("watch-finished",scope)
-                if (self.get("account","current").get("generation")==account.get("generation") and
+                if (self.tracker().get("generation")==account.get("generation") and
                     current.get("time")==finished["time"] and not self.get("write-intent",scope)):
                     self.clear_completed_watch(scope,entry)
             break
@@ -383,7 +429,7 @@ class Worker:
 
     def reply(self, **fields):
         with self.transaction():
-            account = self.get("account", "current")
+            account = self.tracker()
             player = self.get("player", self.window)
             generation, session = account.get("generation"), player.get("session")
             if self.expected and self.expected != (generation, session):
@@ -402,11 +448,11 @@ class Worker:
                 fields["notice_page"] = self.notice_page
             response.update(fields)
             response["context"] = self.get("player", self.window).get("session")
-            response["generation"] = self.get("account", "current").get("generation")
+            response["generation"] = generation
             self.put("response", self.window, response)
 
     def context(self, job, media=False):
-        account = self.get("account", "current")
+        account = self.tracker()
         if job.get("account") != account.get("generation"):
             raise AccountError("Account changed. Review the action again.")
         player = self.get("player", self.window)
@@ -417,7 +463,37 @@ class Worker:
             raise AccountError("Playback or privacy settings changed.")
         return account, player
 
+    def tracker(self):
+        """The account whose list is tracked. With both sites it is AniList, and MyAnimeList follows.
+
+        profile_store::tracking_account in store.cpp makes the same choice. MyAnimeList's records are kept
+        under "mal:<id>", which v2.10 treats as another user's."""
+        anilist = self.get("account", "current")
+        chosen = self.update_options()["list"]
+        if chosen == "anilist" or (chosen != "myanimelist" and anilist.get("id")):
+            return anilist
+        current = self.get("mal-account", "current")
+        if not current.get("generation"):
+            return {} if chosen == "myanimelist" else anilist
+        return dict(current, id=f"mal:{current.get('id') or current['name']}", site="myanimelist")
+
+    def follows(self):
+        """Whether MyAnimeList also gets what is recorded on the tracked AniList account."""
+        return self.update_options()["list"] != "anilist" and self.tracker().get("site") != "myanimelist"
+
+    def site(self, account):
+        return self.mal_site if account.get("site") == "myanimelist" else ANILIST
+
+    def mark_expired(self, generation):
+        for category in ("account", "mal-account"):
+            current = self.get(category, "current")
+            if generation and current.get("generation") == generation and not current.get("expired"):
+                self.put(category, "current", dict(current, expired=True))
+
     def credential(self, account):
+        if account.get("site") == "myanimelist":
+            with mal.account_errors():
+                return self.mal_token(account)
         if account.get("expired"):
             raise SessionExpired("Session expired. Reconnect to AniList.")
         token = self.vault.read(account.get("generation", ""))
@@ -449,7 +525,7 @@ class Worker:
             and entry.get("id") == previous.get("id")
             and (entry.get("updatedAt") or 0) < (previous.get("updatedAt") or 0)
         ):
-            raise AccountError("AniList progress changed. Refresh and review the edit.")
+            raise AccountError(f"{self.site(account).name} progress changed. Refresh and review the edit.")
         cycle = self.get("cycle", scope)
         marker = [entry["id"], entry["repeat"]]
         phase = cycle.get("phase")
@@ -545,7 +621,7 @@ class Worker:
 
     def recover_write(self, account, scope, intent):
         base = intent["base"]
-        entry = read_entry(self.credential(account), base["viewer"], base["media"])
+        entry = self.site(account).read_entry(self.credential(account), base["viewer"], base["media"])
         expected = intent["expected"]
         if entry["id"] and all(entry[field] == value for field, value in expected.items()):
             self.finish_write(scope, intent, entry)
@@ -631,6 +707,9 @@ class Worker:
                     self.clear_completed_watch(scope,exc.entry,p["total"])
                 self.reply(entry=dict(exc.entry, session=p["session"]), proposal=None)
                 raise
+            except Unavailable:
+                self.mal_ahead(base, job["target"], p["total"], job.get("status"), job.get("repeat_count"))
+                raise
             self.finish_write(scope, intent, result)
             result, note = self.after_write(token, intent, result)
             self.reply(
@@ -656,7 +735,8 @@ class Worker:
         """Read AniList for a pending update so it can be applied without playing the episode."""
         prop = self.owned_pending(account, key)
         options = self.update_options()
-        entry = read_entry(self.credential(account), account["id"], prop["media"])
+        site = self.site(account)
+        entry = site.read_entry(self.credential(account), account["id"], prop["media"])
         scope = f"{account['id']}/{prop['media']}"
         now = time.time()
         with serialized(self.directory), self.transaction():
@@ -674,10 +754,10 @@ class Worker:
                 if options["already_done"] == "remove":
                     self.put("history", key, {"progress": entry["progress"]})
                     self.delete("pending", key)
-                    message = f"AniList already has episode {entry['progress']}. Removed the update."
+                    message = f"{site.name} already has episode {entry['progress']}. Removed the update."
                 else:
                     self.put("pending", key, dict(prop, review=dict(state="done", progress=entry["progress"], checked=now)))
-                    message = f"AniList already has episode {entry['progress']}."
+                    message = f"{site.name} already has episode {entry['progress']}."
             elif same:
                 # Only unrelated fields such as the score changed, so the update itself still holds.
                 self.put("pending", key, dict(prop, base=dict(entry), review=dict(state="ready", checked=now)))
@@ -697,11 +777,11 @@ class Worker:
                         revision=secrets.token_hex(8), needs_review=True,
                         review=dict(state="ready", rebuilt=not offline, checked=now)))
                     message = ("Checked. Review and apply the update." if offline else
-                               "AniList changed. The update was rebuilt from your current entry.")
+                               f"{site.name} changed. The update was rebuilt from your current entry.")
                 else:
                     self.put("pending", key, dict(prop, review=dict(
                         state="conflict", progress=entry["progress"], status=entry["status"], checked=now)))
-                    message = "AniList changed since this update was proposed. Play the episode or skip the update."
+                    message = f"{site.name} changed since this update was proposed. Play the episode or skip the update."
         self.reply(message=message)
 
     def apply_pending(self, account, job):
@@ -716,7 +796,7 @@ class Worker:
             or prop.get("offline")
             or "status" not in prop
         ):
-            raise AccountError("Select Review now to check this update against AniList first.")
+            raise AccountError("Select Review now to check this update against your list first.")
         newer = self.db.execute(
             "SELECT 1 FROM records WHERE category='pending' AND scope LIKE ? AND scope<>? "
             "AND json_extract(value,'$.account')=? AND json_extract(value,'$.episode')>?",
@@ -732,7 +812,7 @@ class Worker:
         def validate():
             with self.transaction():
                 if (
-                    self.get("account", "current").get("generation") != account["generation"]
+                    self.tracker().get("generation") != account["generation"]
                     or self.get("pending", key) != prop
                     or self.get("skipped", key)
                     or self.get("history", key)
@@ -764,9 +844,19 @@ class Worker:
                             state="conflict", progress=exc.entry["progress"], status=exc.entry["status"],
                             checked=time.time())))
                 raise
+            except Unavailable:
+                self.mal_ahead(prop["base"], prop["episode"], prop.get("total", 0), status, prop.get("repeat_count"))
+                raise
             self.finish_write(scope, intent, result)
             _, note = self.after_write(token, intent, result)
         self.reply(message="Progress saved." + note)
+
+    def mal_ahead(self, base, target, total, status, repeat_count):
+        """AniList could not take a confirmed update, so MyAnimeList gets it now and AniList on the next try."""
+        status = self.mal_site.final_status(status, base, target, total) or base.get("status") or "CURRENT"
+        self.mal_follow(dict(media=base["media"], status=status, progress=target,
+                             repeat=base.get("repeat", 0) if repeat_count is None else repeat_count),
+                        self.update_options()["dates"])
 
     def update_options(self):
         saved = self.get("anilist-updates", "global")
@@ -776,7 +866,17 @@ class Worker:
             changed="conflict" if saved.get("changed") == "conflict" else "rebuild",
             dates=saved.get("dates") is True,
             score_prompt=saved.get("score_prompt") is True,
+            # Unset means both sites as soon as MyAnimeList is connected, as v2.10 worked.
+            list=saved.get("list") if saved.get("list") in ("anilist", "myanimelist", "both") else None,
+            score_format=saved.get("score_format") if saved.get("score_format") in listsync.SCORE_FORMATS else None,
+            disagree=saved.get("disagree") if saved.get("disagree") in ("anilist", "myanimelist") else "ask",
         )
+
+    def score_format(self, account):
+        """How scores are chosen and shown. AniList gets the raw score, so a wrong choice cannot change its meaning."""
+        if account.get("site") == "myanimelist":
+            return "POINT_10"
+        return self.update_options()["score_format"] or account.get("score_format") or "POINT_10"
 
     def after_write(self, token, intent, result):
         """Fill in missing start and finish dates, and ask for a score on completion, when those are on.
@@ -784,17 +884,18 @@ class Worker:
         Returns the entry as AniList now has it and a note for the reply. Progress is already saved, so a
         failure here only adds a note."""
         options = self.update_options()
+        site = self.site(intent["account"])
         note = self.mal_follow(result, options["dates"])
         if not (options["dates"] or options["score_prompt"]) or not result.get("id"):
             return result, note
         try:
-            extras = read_extras(token, result["id"])
+            extras = site.read_extras(token, result)
             changes = plan_dates(result, extras, datetime.date.today()) if options["dates"] else {}
             if changes:
-                save_extras(token, result["id"], started=changes.get("startedAt"),
-                            completed=changes.get("completedAt"))
+                site.save_extras(token, result, started=changes.get("startedAt"),
+                                 completed=changes.get("completedAt"))
                 # The change moves updatedAt, so keep the cached entry current for the next update.
-                result = read_entry(token, result["viewer"], result["media"])
+                result = site.read_entry(token, result["viewer"], result["media"])
                 with self.transaction():
                     self.remember_entry(intent["account"], intent["player"], result,
                                         keep_status=intent["keep_status"])
@@ -802,7 +903,7 @@ class Worker:
                     name for key, name in (("startedAt", "start"), ("completedAt", "finish")) if key in changes
                 ) + " date."
             if options["score_prompt"] and result["status"] == "COMPLETED" and not extras.get("score"):
-                note += " Completed. Choose a score under AniList."
+                note += f" Completed. Choose a score under {site.name}."
         except AccountError as exc:
             note += f" Dates and score were not checked. {exc}"
         return result, note
@@ -838,10 +939,12 @@ class Worker:
 
     def send_steps(self, token, scope, base, target, total, status, repeat_count, intent, validate,
                    proposal, targets, cycle):
+        site = self.site(intent["account"])
         for step in targets:
             final = step == target
             # Intermediate episodes keep the entry active. A final Completed status or rewatch count waits for the last one.
             step_status = status if final or status in ("CURRENT", "REPEATING") else None
+            step_status = site.final_status(step_status, base, step, total)
             expected = dict(progress=step)
             if step_status is not None:
                 expected["status"] = step_status
@@ -863,18 +966,18 @@ class Worker:
                     self.wait_step(self.step_pause)
                 for attempt in range(3):
                     try:
-                        result = save_progress(token, base, step, total, validate, before_send=record_intent, **options)
+                        result = site.save_progress(token, base, step, total, validate, before_send=record_intent, **options)
                         break
                     except RateLimited as exc:
                         # A refused request changed nothing, so wait as AniList asks and send it again.
                         if attempt == 2:
                             raise
                         wait = min(max(exc.retry_after or 60, 1), 60)
-                        self.reply(message=f"AniList asked to slow down. Continuing in {wait} s.")
+                        self.reply(message=f"{site.name} asked to slow down. Continuing in {wait} s.")
                         self.wait_step(wait)
                         if self.get("write-intent", scope):
                             # The limit may have hit the check after a sent update. Confirm it before sending again.
-                            entry = read_entry(token, base["viewer"], base["media"])
+                            entry = site.read_entry(token, base["viewer"], base["media"])
                             with self.transaction():
                                 self.delete("write-intent", scope)
                             if entry["id"] and all(entry[f] == v for f, v in expected.items()):
@@ -889,7 +992,9 @@ class Worker:
                         self.put("pending", proposal["key"], dict(
                             proposal, base=dict(base), before=base["progress"],
                             revision=secrets.token_hex(8), needs_review=True, review=None))
-                raise AccountError(f"AniList is at episode {base['progress']}. {exc} "
+                # MyAnimeList gets what AniList has recorded so far.
+                self.mal_follow(base, self.update_options()["dates"])
+                raise AccountError(f"{site.name} is at episode {base['progress']}. {exc} "
                                    "Review the update again to send the rest.") from None
             if final:
                 return result, step_intent
@@ -985,7 +1090,7 @@ class Worker:
     def handle(self, job):
         op = job["op"]
         account, p = self.context(
-            job, op in ("read", "write", "search", "select", "accept", "rearm", "score")
+            job, op in ("read", "write", "search", "select", "accept", "rearm", "score", "edit-entry", "remove-entry")
         )
         if op in ("export-settings", "import-settings"):
             try:
@@ -1011,6 +1116,13 @@ class Worker:
                     self.delete("mal-account", "current")
                     if job.get("forget_queue"):
                         self.db.execute("DELETE FROM records WHERE category='mal-queue'")
+                    # Only MyAnimeList-only tracking keeps records under this user.
+                    categories = ["pending", "write-intent"]
+                    if job.get("forget_history"):
+                        categories += ["watch", "history", "skipped", "entry", "cycle", "watch-finished", "watch-completed"]
+                    for category in categories:
+                        self.db.execute("DELETE FROM records WHERE category=? AND scope LIKE ?",
+                                        (category, f"mal:{current.get('id') or current.get('name')}/%"))
             self.reply(message="Disconnected MyAnimeList.")
         elif op == "mal-send":
             current = self.get("mal-account", "current")
@@ -1068,8 +1180,10 @@ class Worker:
                         "Configure the exchange for your custom AniList client."
                     )
                 broker = PUBLIC_EXCHANGE
+            # The job carries the tracked account, which is MyAnimeList's when only that is connected.
+            account = self.get("account", "current")
             def valid():
-                if self.get("account", "current").get("generation") != job.get("account"):
+                if self.get("account", "current").get("generation") != account.get("generation"):
                     raise AccountError("Account changed. Start sign-in again.")
                 if job.get("attempt") and (
                     self.get("signin-request", self.window).get("id") != job["attempt"] or
@@ -1079,7 +1193,7 @@ class Worker:
 
             def review(token):
                 valid()
-                viewer = graphql("query{Viewer{id name avatar{medium}}}", {}, token)["Viewer"]
+                viewer = graphql("query{Viewer{id name avatar{medium} mediaListOptions{scoreFormat}}}", {}, token)["Viewer"]
                 if not isinstance(viewer, dict) or type(viewer.get("id")) is not int or not isinstance(viewer.get("name"), str):
                     raise AccountError("AniList did not return an account profile.")
                 return viewer
@@ -1095,6 +1209,7 @@ class Worker:
                             self.put("account", "current", dict(
                                 id=viewer["id"], name=viewer["name"], avatar=viewer.get("avatar"),
                                 generation=generation, persistent=persistent, window=self.window,
+                                score_format=(viewer.get("mediaListOptions") or {}).get("scoreFormat"),
                             ))
                             # Pending updates are stored under the AniList user ID. Keep the same
                             # user's updates when they sign in again; other users' stay hidden.
@@ -1126,6 +1241,7 @@ class Worker:
         elif op in ("disconnect", "reset"):
             with serialized(self.directory):
                 self.context(job)
+                account = self.get("account", "current")
                 if account.get("generation"):
                     self.vault.forget(account["generation"], account.get("persistent"))
                 with self.transaction():
@@ -1154,6 +1270,9 @@ class Worker:
                         lastfm_account = self.get("lastfm-account", "current")
                         if lastfm_account.get("generation"):
                             self.vault.forget("lastfm-" + lastfm_account["generation"], lastfm_account.get("persistent"))
+                        mal_account = self.get("mal-account", "current")
+                        if mal_account.get("generation"):
+                            self.vault.forget("mal-" + mal_account["generation"], mal_account.get("persistent"))
                         self.db.execute("DELETE FROM records WHERE category!='player'")
                         self.put("generation", "cache", {"id": secrets.token_hex(16)})
                         self.put("generation", "data", {"id": secrets.token_hex(12)})
@@ -1176,7 +1295,7 @@ class Worker:
                 with serialized(self.directory):
                     intent = self.get("write-intent", scope)
                     entry = (self.recover_write(account, scope, intent) if intent else
-                             read_entry(self.credential(account), account["id"], p["media"]))
+                             self.site(account).read_entry(self.credential(account), account["id"], p["media"]))
             except AccountError:
                 self.reply(read_state="offline", entry=cached, offline=True)
                 raise
@@ -1194,18 +1313,16 @@ class Worker:
                 last_read=time.time(),
                 **notice,
             )
+            self.read_list(account, p, entry, job)
         elif op == "score":
-            score = job.get("score")
-            if type(score) is not int or not 1 <= score <= 10:
-                raise AccountError("Choose a score from 1 to 10.")
-            with self.transaction():
-                self.context(job, True)
-                entry = self.get("entry", f"{account.get('id')}/{p.get('media')}")
-            if entry.get("status") != "COMPLETED" or not entry.get("id"):
-                raise AccountError("Scores can be set here once the entry is Completed.")
-            # scoreRaw is out of 100, so AniList shows it in whatever score format the account uses.
-            save_extras(self.credential(account), entry["id"], score=score * 10)
-            self.reply(message=f"Scored {score}/10 on AniList.")
+            entry = self.get("entry", f"{account.get('id')}/{p.get('media')}")
+            if not entry.get("id"):
+                raise AccountError("Add this anime to your list before scoring it.")
+            self.edit_entry(dict(job, base=entry, fields={"score": job.get("score")}))
+        elif op == "edit-entry":
+            self.edit_entry(job)
+        elif op == "remove-entry":
+            self.remove_entry(job)
         elif op == "rearm":
             if (
                 not p.get("tracking", {}).get("rewatch")
@@ -1432,7 +1549,9 @@ class Worker:
                 self.reply(search=dict(id=request, state="failed", error=error, results=[]))
             else:
                 valid()
-                self.reply(search=dict(id=request, state="ready", provider=provider, results=hits))
+                # A MyAnimeList page is only a way to find the AniList entry that recognition uses.
+                self.reply(search=dict(id=request, state="ready", results=hits,
+                                       provider="anilist" if provider == "myanimelist" else provider))
         elif op == "select":
             response = self.get("response", self.window)
             previous = response.get("search", {})
@@ -2206,7 +2325,7 @@ class Worker:
     def sample(self, credit_only=False):
         epoch = self.get("generation", "data")
         p = self.get("player", self.window)
-        a = self.get("account", "current")
+        a = self.tracker()
         self.expected = (a.get("generation"), p.get("session"))
         prev = self.previous
         key = (
@@ -2248,7 +2367,7 @@ class Worker:
         with self.transaction():
             if (
                 self.get("generation", "data") != epoch
-                or self.get("account", "current").get("generation") != a["generation"]
+                or self.tracker().get("generation") != a["generation"]
                 or self.get("player", self.window) != p
                 or self.cycle(a, p) != key
                 or self.completed_in_window(f"{a['id']}/{p['media']}",p)
@@ -2329,7 +2448,7 @@ class Worker:
             if time.monotonic() >= getattr(self, "recovery_retry", 0):
                 self.recovery_retry = time.monotonic() + 15
                 with serialized(self.directory):
-                    current = self.get("account", "current")
+                    current = self.tracker()
                     intent = self.get("write-intent", scope)
                     if current.get("generation")==a["generation"] and intent:
                         self.recover_write(current, scope, intent)
@@ -2375,10 +2494,12 @@ class Worker:
         # older viewing already has time or progress recorded for that episode.
         self.tracking_probe = (probe, now + 60)
         try:
-            entry = read_entry(self.credential(a), a["id"], p["media"])
+            entry = self.site(a).read_entry(self.credential(a), a["id"], p["media"])
         except SessionExpired:
             raise
-        except AccountError:
+        except AccountError as exc:
+            if ready and p["tracking"].get("mode") == "auto" and isinstance(exc, Unavailable):
+                self.mal_alone(p, episode)
             if ready and p["tracking"].get("keep_pending"):
                 with self.transaction():
                     self.tracked_context(job, episode, key)
@@ -2671,16 +2792,29 @@ class Worker:
             self.put("lastfm-queue", generation + scope[scope.find("/"):], dict(entry, account=generation, user=name))
 
     def mal_token(self, current):
-        """A current MyAnimeList access token, refreshed and saved again when it is about to expire."""
-        saved = self.vault.read("mal-" + current.get("generation", ""))
+        """A current MyAnimeList access token, refreshed and saved again well before it expires."""
+        key = "mal-" + current.get("generation", "")
+        saved = self.vault.read(key, shared=True)
         if current.get("expired") or not saved:
             raise mal.MalExpired("Connect MyAnimeList again in this window.")
-        saved = json.loads(saved)
-        fresh = mal.refresh(saved)
-        if fresh:
-            self.vault.write("mal-" + current["generation"], json.dumps(fresh), remember=bool(current.get("persistent")))
-            saved = fresh
-        return saved["access"]
+        tokens = json.loads(saved)
+        if not mal.refresh_due(tokens):
+            return tokens["access"]
+        # Refreshing ends the older refresh token, so only one window may do it at a time.
+        with serialized(self.directory, "mal-token.lock"):
+            tokens = json.loads(self.vault.read(key, shared=True) or saved)
+            if mal.refresh_due(tokens):
+                try:
+                    tokens = mal.refresh(tokens)
+                except mal.MalExpired:
+                    raise
+                except mal.MalError:
+                    # The current token still works for a while, so an outage of the sign-in service can wait.
+                    if tokens["expires"] <= time.time():
+                        raise
+                else:
+                    self.vault.write(key, json.dumps(tokens), remember=bool(current.get("persistent")))
+        return tokens["access"]
 
     def mal_id(self, media):
         """The MyAnimeList id of an AniList anime, from playback, the cache, or AniList itself."""
@@ -2697,56 +2831,101 @@ class Worker:
             self.put("mal-id", str(media), {"id": found, "activity": time.time()})
         return found
 
-    def mal_follow(self, entry, dates):
-        """Queue the AniList entry's progress and status for MyAnimeList, then try to send it."""
+    def mal_queue(self, current, entry, **values):
+        """Keep a MyAnimeList update until it is sent. It joins what already waits for the same anime.
+
+        v2.10 reads mal, media, status, progress, dates, time and account, so those are always there."""
+        found = self.mal_id(entry["media"])
+        if not found:
+            return False
+        with self.transaction():
+            waiting = self.get("mal-queue", str(found))
+            if waiting.get("account") != current["generation"]:
+                waiting = {}
+            edit = dict(waiting.get("edit") or {})
+            if values.get("follow"):
+                # Progress recorded later replaces an older edit of the same fields.
+                for name in ("status", "progress", "repeat"):
+                    edit.pop(name, None)
+            edit.update(values.pop("edit", None) or {})
+            follow = values.pop("follow", False) or bool(waiting) and waiting.get("follow", True)
+            self.put("mal-queue", str(found), dict(
+                mal=found, media=entry["media"], status=entry["status"], progress=entry["progress"],
+                repeat=entry.get("repeat") or 0, dates=values.get("dates", waiting.get("dates", False)),
+                time=time.time(), account=current["generation"], follow=follow, **({"edit": edit} if edit else {})))
+        return True
+
+    def mal_send(self, entry, **values):
+        """Queue an update for MyAnimeList and try to send it. Returns a note for the reply."""
         current = self.get("mal-account", "current")
-        if not current.get("generation") or not entry.get("media"):
+        if not current.get("generation") or not entry.get("media") or not self.follows():
             return ""
         try:
-            found = self.mal_id(entry["media"])
-            if not found:
+            if not self.mal_queue(current, entry, **values):
                 return " MyAnimeList has no entry for this anime."
-            with self.transaction():
-                # The latest AniList state replaces any older one still waiting for the same anime.
-                self.put("mal-queue", str(found), dict(
-                    mal=found, media=entry["media"], status=entry["status"], progress=entry["progress"],
-                    dates=dates, time=time.time(), account=current["generation"]))
-            self.mal_flush(current)
-            return ""
+            return self.mal_flush(current)
         except (mal.MalError, AccountError) as exc:
             return f" MyAnimeList update waits to be sent. {exc}"
+
+    def mal_follow(self, entry, dates):
+        """Queue the AniList entry's progress and status for MyAnimeList, then try to send it."""
+        return self.mal_send(entry, dates=dates, follow=True) if entry.get("status") else ""
 
     def mal_flush(self, current):
         rows = self.db.execute("SELECT scope,value FROM records WHERE category='mal-queue' ORDER BY scope").fetchall()
         waiting = [(scope, json.loads(value)) for scope, value in rows]
         waiting = [(scope, item) for scope, item in waiting if item.get("account") == current["generation"]]
         if not waiting:
-            return
+            return ""
+        note, refused = "", None
         try:
             token = self.mal_token(current)
             for scope, item in waiting:
-                remote = mal.read_status(token, item["mal"])
-                fields = mal.plan(item["status"], item["progress"], remote,
-                                  datetime.date.fromtimestamp(item["time"]), item.get("dates"))
-                if fields:
-                    mal.update(token, item["mal"], fields)
+                edit = item.get("edit") or {}
+                try:
+                    remote, total = mal.read_anime(token, item["mal"])
+                    fields = mal.plan(item["status"], item["progress"], remote,
+                                      datetime.date.fromtimestamp(item["time"]), item.get("dates"), total,
+                                      item.get("repeat")) if item.get("follow", True) else None
+                    # What was chosen by hand is sent as it is, even when it lowers progress.
+                    fields = dict(fields or {}, **listsync.mal_form(edit, total))
+                    if fields:
+                        mal.update(token, item["mal"], fields)
+                    if edit.get("notes"):
+                        remote, _ = mal.read_anime(token, item["mal"])
+                        if len(remote.get("comments") or "") < len(edit["notes"].strip()):
+                            note = " MyAnimeList shortened the notes."
+                except mal.MalMissing:
+                    pass  # Removed from MyAnimeList's catalog, so it can never be sent.
+                except mal.MalExpired:
+                    raise
+                except mal.MalError as exc:
+                    if exc.retry:
+                        raise
+                    # MyAnimeList refused this one. Keep it with the reason and send the others.
+                    refused = exc
+                    with self.transaction():
+                        if self.get("mal-queue", scope) == item:
+                            self.put("mal-queue", scope, dict(item, error=str(exc)))
+                    continue
                 with self.transaction():
                     if self.get("mal-queue", scope) == item:
                         self.delete("mal-queue", scope)
+            if refused:
+                raise refused
             self.mal_retry = 0
+            return note
         except mal.MalExpired:
             with self.transaction():
-                latest = self.get("mal-account", "current")
-                if latest.get("generation") == current["generation"]:
-                    self.put("mal-account", "current", dict(latest, expired=True))
+                self.mark_expired(current["generation"])
             raise
-        except mal.MalError:
+        except mal.MalError as exc:
             self.mal_retry = min(getattr(self, "mal_retry", 0) + 1, 6)
-            self.mal_next = time.monotonic() + 60 * 2 ** self.mal_retry
+            self.mal_next = time.monotonic() + max(60 * 2 ** self.mal_retry, exc.retry_after or 0)
             raise
 
     def mal_tick(self):
-        """Retry waiting MyAnimeList updates now and then, backing off while it stays unreachable."""
+        """Keep the sign-in alive and retry waiting updates, backing off while MyAnimeList is unreachable."""
         if time.monotonic() < getattr(self, "mal_next", 0):
             return
         self.mal_next = time.monotonic() + 60
@@ -2754,9 +2933,252 @@ class Worker:
         if not current.get("generation") or current.get("expired"):
             return
         try:
+            self.mal_token(current)
+        except mal.MalExpired:
+            if self.vault.read("mal-" + current["generation"], shared=True):
+                with self.transaction():
+                    self.mark_expired(current["generation"])
+            return
+        except mal.MalError:
+            return
+        if self.update_options()["list"] == "anilist":
+            return
+        try:
             self.mal_flush(current)
         except mal.MalError:
             pass
+
+    def mal_alone(self, player, episode):
+        """Record an episode on MyAnimeList while AniList cannot be reached. AniList gets it when it is back."""
+        current = self.get("mal-account", "current")
+        if not current.get("generation") or current.get("expired") or not self.follows():
+            return
+        try:
+            token = self.credential(dict(current, site="myanimelist"))
+            entry = self.mal_site.read_entry(token, "mal", player["media"])
+        except AccountError:
+            return
+        plan = plan_update(entry, episode, player.get("total") or 0, False, None, None)
+        if plan and plan["can_advance"]:
+            status = self.mal_site.final_status(plan["status"], entry, episode, player.get("total") or 0)
+            self.mal_follow(dict(entry, progress=episode, status=status or entry["status"],
+                                 repeat=plan["repeat_count"] or entry["repeat"]), self.update_options()["dates"])
+
+    # List entry editor ----------------------------------------------------------
+
+    def edit_fields(self, account, fields, total):
+        """Check an edit from the panel and turn it into the names listsync and account use."""
+        own = account.get("site") == "myanimelist"
+        checked = {}
+        for name, value in fields.items():
+            if name == "score":
+                try:
+                    checked["raw"] = listsync.to_raw(self.score_format(account), value)
+                except ValueError as exc:
+                    raise AccountError(str(exc)) from None
+                continue
+            if name == "status":
+                valid = value in listsync.STATUS
+            elif name == "progress":
+                valid = type(value) is int and 0 <= value <= (total or 100000)
+            elif name == "repeat":
+                valid = type(value) is int and 0 <= value <= 1000
+            elif name in ("startedAt", "completedAt"):
+                try:
+                    value = listsync.typed_date(value) if value else None
+                except (ValueError, AttributeError) as exc:
+                    raise AccountError(str(exc)) from None
+                valid = True
+            elif name in ("private", "hiddenFromStatusLists", "favourite"):
+                if own:
+                    raise AccountError("Only AniList has this field.")
+                valid = type(value) is bool
+            elif name in ("priority", "tags"):
+                if not own and not (self.follows() and self.get("mal-account", "current").get("generation")):
+                    raise AccountError("Only MyAnimeList has this field.")
+                valid = value in (0, 1, 2) and type(value) is int if name == "priority" else \
+                    isinstance(value, str) and len(value) <= 1000
+            elif name == "notes":
+                valid = isinstance(value, str) and len(value) <= 10000
+            else:
+                valid = False
+            if not valid:
+                raise AccountError("Check the edit. One of the values does not fit this field.")
+            checked[name] = value
+        return checked
+
+    def entry_context(self, job):
+        """The account, player and reviewed entry of an editor job."""
+        account, p = self.context(job, True)
+        base = job.get("base") or {}
+        if not account.get("id") or base.get("viewer") != account["id"] or base.get("media") != p["media"]:
+            raise AccountError("The edit no longer belongs to this entry.")
+        scope = f"{account['id']}/{p['media']}"
+        if unresolved := self.get("write-intent", scope):
+            self.recover_write(account, scope, unresolved)
+            raise AccountError("Previous update was confirmed. Refresh before making another change.")
+        return account, p, base, scope
+
+    def edit_entry(self, job):
+        """Send an edit of the list entry to the tracked list, and to MyAnimeList when it follows."""
+        with serialized(self.directory):
+            account, p, base, _ = self.entry_context(job)
+            site, valid = self.site(account), lambda: self.context(job, True)
+            fields = self.edit_fields(account, job["fields"], p.get("total") or 0)
+            if not fields:
+                raise AccountError("Nothing to change.")
+            mine = fields if site is self.mal_site else {
+                name: value for name, value in fields.items() if name not in ("priority", "tags")}
+            shared = {name: value for name, value in fields.items()
+                      if name not in ("private", "hiddenFromStatusLists", "favourite")}
+            failed, entry, details = None, dict(base), None
+            if mine:
+                try:
+                    entry, details = site.save_entry(self.credential(account), base, mine, valid)
+                except EntryChanged as exc:
+                    with self.transaction():
+                        self.remember_entry(account, p, exc.entry)
+                    self.reply(entry=dict(exc.entry, session=p["session"]))
+                    raise
+                except Unavailable as exc:
+                    # One site being down does not hold back the other.
+                    failed = exc
+                    entry = dict(base, **{k: v for k, v in mine.items() if k in ("status", "progress", "repeat")})
+            note = ""
+            if shared and site is ANILIST and entry.get("status"):
+                note = self.mal_send(entry, edit=shared)
+            if failed:
+                raise AccountError(f"{site.name} was not updated. {failed} Apply the edit again to retry.{note}")
+            if details:
+                self.accept_entry(account, p, entry, details)
+            self.reply(message="List entry saved." + note)
+
+    def accept_entry(self, account, p, entry, details):
+        with self.transaction():
+            self.remember_entry(account, p, entry)
+            self.clear_completed_watch(f"{account['id']}/{p['media']}", entry, p.get("total") or 0)
+            self.remember_format(account, details)
+        self.reply(entry=dict(entry, session=p["session"]), details=self.shown_details(entry, details),
+                   read_state="ready", last_write=time.time(), other=None, differences=None)
+
+    def remember_format(self, account, details):
+        current = self.get("account", "current")
+        if (account.get("site") != "myanimelist" and details.get("score_format")
+                and current.get("generation") == account.get("generation")
+                and current.get("score_format") != details["score_format"]):
+            self.put("account", "current", dict(current, score_format=details["score_format"]))
+
+    def shown_details(self, entry, details):
+        """Details as the panel shows them: dates as text, and the score in the format that is in use."""
+        account = self.tracker()
+        chosen = self.score_format(account)
+        score = details["score"] if details.get("score_format") == chosen else listsync.from_raw(chosen, details["raw"])
+        return dict(details, media=entry["media"], score=score, startedAt=listsync.mal_date(details["startedAt"]),
+                    completedAt=listsync.mal_date(details["completedAt"]))
+
+    def remove_entry(self, job):
+        with serialized(self.directory):
+            account, p, base, scope = self.entry_context(job)
+            site = self.site(account)
+            current = self.get("mal-account", "current")
+            also = site is ANILIST and self.follows() and current.get("generation") and job.get("both")
+            site.delete_entry(self.credential(account), base, lambda: self.context(job, True))
+            with self.transaction():
+                self.delete("entry", scope)
+                self.clear_proposals(scope)
+                self.delete("watch-finished", scope)
+            message = f"Removed from {site.name}."
+            found = self.mal_id(p["media"])
+            if found and also:
+                with self.transaction():
+                    self.delete("mal-queue", str(found))
+                try:
+                    with mal.account_errors():
+                        mal.remove(self.mal_token(current), found)
+                    message = "Removed from AniList and MyAnimeList."
+                except AccountError as exc:
+                    message += f" MyAnimeList still has it. {exc}"
+            self.reply(message=message, details=None, other=None, differences=None)
+        self.handle(dict(job, op="read", quiet=True))
+
+    def read_other(self, account, p, entry, details):
+        """With both lists, read MyAnimeList's entry too and report where the lists disagree."""
+        current = self.get("mal-account", "current")
+        if not self.follows() or not current.get("generation"):
+            return dict(other=None, differences=None)
+        if current.get("expired"):
+            return dict(other={"error": "MyAnimeList needs reconnecting."}, differences=None)
+        try:
+            token = self.credential(dict(current, site="myanimelist"))
+            mal_id, remote = self.mal_site.anime(token, p["media"])
+        except AccountError as exc:
+            return dict(other={"error": str(exc)}, differences=None)
+        other = listsync.entry_from_mal(remote, "mal", p["media"], mal_id)
+        info = listsync.details_from_mal(remote)
+        total = self.mal_site.totals[p["media"]]
+        differences = listsync.differences(dict(entry, raw=details["raw"]), dict(other, raw=info["raw"]),
+                                           p.get("total") or 0, total)
+        waiting = self.get("mal-queue", str(mal_id))
+        if waiting and waiting.get("account") == current["generation"]:
+            differences = {}  # The update that settles it is still on its way.
+        return dict(other=dict(other, **{key: info[key] for key in ("score", "raw", "priority", "tags")}, total=total),
+                    differences=differences or None)
+
+    def settle(self, account, p, entry, details, found, use, automatic=False):
+        """Make one list match the other. Returns whether anything was sent, and a note.
+
+        An automatic choice never lowers progress. That is left for the viewer to decide."""
+        other, differences = found["other"], found["differences"] or {}
+        keep, change = (0, 1) if use == "anilist" else (1, 0)
+        source, target = (entry, other) if use == "anilist" else (other, entry)
+        if not source.get("id"):
+            raise AccountError("That list does not have this anime.")
+        fields = {name: pair[keep] for name, pair in differences.items()}
+        if not target.get("id"):
+            fields = {name: source[name] for name in ("status", "progress", "repeat")}
+            raw = details["raw"] if use == "anilist" else other["raw"]
+            if raw:
+                fields["raw"] = raw
+        elif automatic:
+            if "progress" in differences and differences["progress"][keep] < differences["progress"][change]:
+                fields.pop("progress")
+                fields.pop("status", None)
+        if not fields:
+            return False, ""
+        if use == "anilist":
+            return True, self.mal_send(entry, edit=fields)
+        if p.get("total") and "progress" in fields:
+            fields["progress"] = listsync.episodes(fields["progress"], p["total"], fields.get("status") == "COMPLETED")
+        with serialized(self.directory):
+            saved, info = ANILIST.save_entry(self.credential(account), entry, fields, lambda: None)
+        self.accept_entry(account, p, saved, info)
+        return True, ""
+
+    def read_list(self, account, p, entry, job):
+        """After an entry is read: its other fields, and MyAnimeList's side when both lists are kept."""
+        try:
+            details = self.site(account).read_details(self.credential(account), entry)
+        except SessionExpired:
+            raise
+        except AccountError:
+            return
+        with self.transaction():
+            self.context(job, True)
+            self.remember_format(account, details)
+        found = self.read_other(account, p, entry, details)
+        use = job.get("use") or self.update_options()["disagree"]
+        if job.get("use") or (found["differences"] and use != "ask"):
+            sent, note = self.settle(account, p, entry, details, found, use, automatic=not job.get("use"))
+            if sent:
+                self.reply(message="The lists now match." if not note else "AniList is unchanged." + note)
+                entry = self.site(account).read_entry(self.credential(account), account["id"], p["media"])
+                details = self.site(account).read_details(self.credential(account), entry)
+                with self.transaction():
+                    self.context(job, True)
+                    self.remember_entry(account, p, entry)
+                self.reply(entry=dict(entry, session=p["session"]))
+                found = self.read_other(account, p, entry, details)
+        self.reply(details=self.shown_details(entry, details), **found)
 
     def mal_connect(self, job):
         started = time.time()
@@ -2784,6 +3206,9 @@ class Worker:
                     if previous.get("name") == details["name"]:
                         self.db.execute("UPDATE records SET value=json_set(value,'$.account',?) "
                                         "WHERE category='mal-queue'", (generation,))
+                    self.db.execute("UPDATE records SET value=json_set(value,'$.account',?) "
+                                    "WHERE category='pending' AND scope LIKE ?",
+                                    (generation, f"mal:{details.get('id') or details['name']}/%"))
                 if previous.get("generation"):
                     self.vault.forget("mal-" + previous["generation"], previous.get("persistent"))
             self.mal_next = 0
@@ -2946,7 +3371,7 @@ class Worker:
                 if row:
                     job = json.loads(row[1])
                     self.notice_page = job.get("notice_page", "")
-                    if job["op"] not in ("connect", "disconnect", "reset"):
+                    if job["op"] not in ("connect", "disconnect", "reset", "mal-connect", "mal-disconnect"):
                         self.expected = (job.get("account"), job.get("session"))
                     self.handle(job)
                 else:
@@ -2976,7 +3401,7 @@ class Worker:
                             future=self.lookup_pool.submit(self.background_lookup,p,attempts,context[1:])
                             lookups.append((context,future))
                             retry_at=None
-                    a = self.get("account", "current")
+                    a = self.tracker()
                     self.propose(a, p)
                     self.lastfm_tick(p)
                     self.mal_tick()
@@ -2986,15 +3411,9 @@ class Worker:
             except AccountError as exc:
                 if isinstance(exc, SessionExpired) and self.expected:
                     with self.transaction():
-                        current = self.get("account", "current")
-                        if current.get("generation") == self.expected[
-                            0
-                        ] and not current.get("expired"):
-                            self.put("account", "current", dict(current, expired=True))
+                        self.mark_expired(self.expected[0])
                 if job:
-                    if job.get("quiet") or job.get("account") != self.get(
-                        "account", "current"
-                    ).get("generation"):
+                    if job.get("quiet") or job.get("account") != self.tracker().get("generation"):
                         continue
                 self.reply(message=str(exc), offline=True)
             except Exception as exc:

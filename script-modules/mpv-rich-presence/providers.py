@@ -607,11 +607,23 @@ def music_art(sources):
     return ""
 
 
+ANIME_FIELDS = "{id format seasonYear title{romaji english native} coverImage{large}}"
+
+
+def anime_rows(data):
+    return [dict(id=m["id"], name=m["title"]["romaji"], kind="anime",
+                 title="%s (%s, %s)" % (m["title"]["romaji"], m["seasonYear"] or "?", m["format"]))
+            for m in data["Page"]["media"]]
+
+
 def candidate_by_id(provider, identifier, settings, throttle):
     """One search result for a TMDB or TVmaze ID, in the same shape as candidates()."""
     if type(identifier) is not int or not 0 < identifier < 2**31:
         raise AccountError("Enter a positive numeric ID.")
     throttle(provider)
+    if provider == "myanimelist":
+        return anime_rows(graphql("query($id:Int!){Page(perPage:10){media(idMal:$id,type:ANIME)" + ANIME_FIELDS + "}}",
+                                  {"id": identifier}))
     if provider in ("tmdb-movie", "tmdb-tv"):
         kind = provider.split("-")[1]
         try:
@@ -631,7 +643,7 @@ def candidate_by_id(provider, identifier, settings, throttle):
         return [dict(id=m["id"], kind="tv", name=m["name"], year=(m.get("premiered") or "")[:4],
                      show_type=m.get("type", ""), title="%s (%s)" % (m["name"], (m.get("premiered") or "?")[:4]),
                      cover=(m.get("image") or {}).get("original", ""), link=m["url"])]
-    raise AccountError("ID lookups support TMDB and TVmaze. Use Search for other providers.")
+    raise AccountError("ID lookups support MyAnimeList, TMDB and TVmaze. Use Search for other providers.")
 
 
 def candidates(provider, query, settings, throttle, *, artist="", album=""):
@@ -643,20 +655,10 @@ def candidates(provider, query, settings, throttle, *, artist="", album=""):
         return wikidata_movies(query, throttle)
     if provider == "anilist":
         data = graphql(
-            """query($q:String!){Page(perPage:10){media(search:$q,type:ANIME){
-            id format seasonYear title{romaji english native} coverImage{large}}}}""",
+            "query($q:String!){Page(perPage:10){media(search:$q,type:ANIME)" + ANIME_FIELDS + "}}",
             {"q": query},
         )
-        return [
-            dict(
-                id=m["id"],
-                name=m["title"]["romaji"],
-                title="%s (%s, %s)"
-                % (m["title"]["romaji"], m["seasonYear"] or "?", m["format"]),
-                kind="anime",
-            )
-            for m in data["Page"]["media"]
-        ]
+        return anime_rows(data)
     if provider in ("tmdb-movie", "tmdb-tv"):
         kind = provider.split("-")[1]
         params = {"query": query}
