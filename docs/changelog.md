@@ -7,19 +7,24 @@ Every change, version by version. The [release notes](https://github.com/Sirye8/
 ### New
 
 - **Tracking list.** Choose AniList, MyAnimeList or Both on the **Anime lists** page. MyAnimeList now works without an AniList account: anime is still matched through AniList's public catalog, and watch time, Ask, Automatic, pending updates, stepping, dates and rewatches go to MyAnimeList. If you had both connected in v2.10, you start on Both. See [Track on MyAnimeList](user-guide.md#track-on-myanimelist).
-- **List entry editor.** Change the status, episodes, score, rewatches, start and finish dates, notes, **Private**, **Hide from status lists** and **Favourite** of the matched anime, and MyAnimeList's **Priority** and **Tags**. **Apply entry** lists every change first. The entry is read again before anything is sent, and nothing is sent if it changed in the meantime.
+- **My list.** Browse everything on your list from the **Anime lists** page, as rows or as a grid of covers. Filter by status, sort by last update, title or score, and search by any of an anime's titles. See [Browse and edit your list](user-guide.md#browse-and-edit-your-list).
+- **List entry editor.** Change the status, episodes, score, rewatches, start and finish dates, notes, **Private**, **Hide from status lists** and **Favourite** of any anime on your list, and MyAnimeList's **Priority** and **Tags**. It doesn't have to be playing. The entry is read again before anything is sent, and nothing is sent if it changed in the meantime.
+- **+1.** One click records the next episode, on **Now playing**, **Anime lists** and every row of **My list**.
+- **Undo last change.** Puts back what each list had before the last change, including recorded episodes and removed entries. Custom lists and advanced scores of a removed entry don't come back.
 - **Add and remove.** Add the matched anime to your list with a starting status, or remove it from one list or both.
-- **Scores in your own format.** The panel reads the scoring system of your AniList account. **Score format** can override it. The 100-point list goes in steps of 1, and you can type a score instead. MyAnimeList gets the score converted to 1 to 10, and the confirmation shows it.
+- **Scores in your own format.** The panel reads the scoring system of your AniList account. **Score format** can override it. The score is a slider in steps of 1 for 100 points, and you can type a score instead. MyAnimeList gets it converted to 1 to 10.
 - **When the lists disagree.** With both lists, the page shows different episode counts, statuses and scores next to each other, with a choice of which values to keep. Two settings let AniList or MyAnimeList win automatically. That never lowers progress.
 - **MyAnimeList links.** **Enter ID or link** accepts a MyAnimeList link or `mal:` ID, and **My MyAnimeList profile** is a new button for the Discord card.
 - If one site is down, the other still gets the update. The missed one is sent later or offered again.
 
 ### Panel
 
-- The **AniList** page is now called **Anime lists**, since it covers both sites. Each account has its own heading.
+- The **AniList** page is now called **Anime lists**, since it covers both sites. Sign-in moved to its own **Accounts** page.
 - With MyAnimeList as the only list, the page's rows, its help and the prompts say MyAnimeList and use its status names, such as Plan to watch and On hold.
 - **Diagnostics** shows which list is tracked and whether each account is connected.
-- **Status on Apply** and the separate 1 to 10 score row are replaced by the entry editor. **Now playing** keeps its episode buttons and **Apply progress**.
+- **Status on Apply**, **Apply progress** and the separate 1 to 10 score row are replaced by the entry editor. **Now playing** shows the anime with its cover and a **+1** button.
+- Episode counts read "4 of 26" with a progress bar instead of "4 / 26".
+- Panel images no longer stay on screen after closing the panel with animations off.
 
 ### Fixed
 

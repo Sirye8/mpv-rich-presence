@@ -28,7 +28,7 @@
 - **Knows what you're playing.** Anime is matched on AniList, including seasons, sequels and absolute episode numbers. Movies and TV are matched on TMDB, with Wikidata and TVmaze as fallbacks. Music is matched on MusicBrainz, with optional AcoustID fingerprinting. Kodi, Jellyfin and Plex `.nfo` files are read too.
 - **Cards that look right.** Each card shows cover art, the episode or year, a progress bar and up to two buttons, such as **View on AniList**, **View on TMDB**, **View on Last.fm** or a link to your own profile.
 - **Tracks anime on AniList, MyAnimeList or both.** Counts real watch time and updates your list manually, after asking, or automatically. A jump from episode 1 to 5 is sent one episode at a time, so your activity lists every episode.
-- **Edits your list entry.** Change the status, score, dates, notes and more without leaving mpv. Scores use your AniList account's own system, such as 0 to 100 or 5 stars, and are converted for MyAnimeList.
+- **Edits your whole list.** Browse it as rows or covers, record an episode with one click, and change the status, score, dates or notes of any anime. The last change can be undone. Scores use your AniList account's own system, such as 0 to 100 or 5 stars, and are converted for MyAnimeList.
 - **Last.fm scrobbling.** Scrobbles with Now Playing updates, an offline queue and **Love**.
 - **An in-player panel.** Press **Alt+p** to see and change everything, with a live preview of the Discord card while you edit.
 - **Private when you want.** Hide a file or folder, filter folders, hide Discord for an hour or start a private session that stops lookups and tracking.
@@ -64,8 +64,8 @@ Press **Alt+p** in mpv. Use the mouse, or the arrow keys with Enter and Escape. 
 
 | Section | What it's for |
 | --- | --- |
-| **Now playing** | The live card and its preview, AniList progress, Last.fm status, **Why this match?** and **Hide Discord for 1 hour**. |
-| **Anime lists** | Connect AniList, MyAnimeList or both, see watch time, edit your list entry, choose a tracking mode and review **Pending updates**. |
+| **Now playing** | The live card and its preview, your list progress, Last.fm status, **Why this match?** and **Hide Discord for 1 hour**. |
+| **Anime lists** | Browse and edit your list, connect AniList, MyAnimeList or both, see watch time, choose a tracking mode and review **Pending updates**. |
 | **Last.fm** | Connect, scrobble, love tracks and review queued plays. |
 | **Appearance** | Card text, artwork, buttons, timers and presets, with a live preview. The panel's theme and position are here too. |
 | **Recognition & folders** | Choose providers for a file or folder, pin a match, fix episode numbering and read `.nfo` files. |
@@ -79,8 +79,12 @@ Press **Alt+p** in mpv. Use the mouse, or the arrow keys with Enter and Escape. 
     <td align="center" width="50%"><img src="screenshots/panel-buttons.png" alt="Button 2 set to My AniList profile, with the card preview showing both buttons"><br><sub><b>Buttons</b> update the preview before you apply</sub></td>
   </tr>
   <tr>
+    <td align="center"><img src="screenshots/panel-my-list.png" alt="My list as rows with covers, progress bars and +1 buttons"><br><sub><b>My list</b> records an episode with one click</sub></td>
+    <td align="center"><img src="screenshots/panel-my-list-covers.png" alt="My list as a grid of covers"><br><sub>The same list as <b>covers</b></sub></td>
+  </tr>
+  <tr>
     <td align="center"><img src="screenshots/panel-pending.png" alt="Pending updates with the two update settings and a checked update ready to apply"><br><sub><b>Pending updates</b> can be checked and applied without replaying</sub></td>
-    <td align="center"><img src="screenshots/panel-entry.png" alt="The list entry editor with status, a score out of 100, dates and notes, and two changes ready to apply"><br><sub><b>Your list entry</b>, edited and ready to apply</sub></td>
+    <td align="center"><img src="screenshots/panel-entry.png" alt="The entry editor with status buttons, counters, a score slider and one change ready to save"><br><sub><b>Your list entry</b>, edited and ready to save</sub></td>
   </tr>
   <tr>
     <td align="center"><img src="screenshots/panel-help.png" alt="Hover help for Media recognition listing every option"><br><sub>Hover help explains every option</sub></td>
@@ -92,7 +96,7 @@ More screens are in the [user guide](docs/user-guide.md#use-the-panel).
 
 ## AniList, MyAnimeList and Last.fm
 
-**AniList:** open **Alt+p → Anime lists → Connect account** and approve in your browser. No developer app or API key is needed.
+**AniList:** open **Alt+p → Anime lists → Accounts → Connect account** and approve in your browser. No developer app or API key is needed.
 
 **MyAnimeList:** on the same page, choose **Connect MyAnimeList** and approve in your browser. You can use it with AniList or on its own. **Tracking list** decides where updates go: AniList, MyAnimeList or both.
 
@@ -101,13 +105,13 @@ Then choose a **Tracking** mode:
 | Mode | What happens |
 | --- | --- |
 | Off (default) | Nothing is counted or sent. |
-| Manual | Watch time is counted, and you set progress yourself with **−** / **+** and **Apply progress**. |
+| Manual | Watch time is counted, and you set progress yourself with **+1** or in the entry editor. |
 | Ask | A small prompt offers the update at the threshold, at the end of the episode or before you leave. **Later** keeps it in **Pending updates**. |
 | Automatic | Consecutive episodes are updated on their own, and anything unusual is asked about first. |
 
 **Last.fm:** open **Alt+p → Last.fm → Connect Last.fm**, approve, and turn on **Scrobbling**. Tracks scrobble after half their length or four minutes. Plays made offline are sent later.
 
-Details: [tracking guide](docs/user-guide.md#track-episodes-and-rewatches) · [Ask and pending updates](docs/user-guide.md#review-ask-updates) · [MyAnimeList](docs/user-guide.md#track-on-myanimelist) · [edit your entry](docs/user-guide.md#edit-your-list-entry) · [Last.fm](docs/user-guide.md#scrobble-to-lastfm)
+Details: [tracking guide](docs/user-guide.md#track-episodes-and-rewatches) · [Ask and pending updates](docs/user-guide.md#review-ask-updates) · [MyAnimeList](docs/user-guide.md#track-on-myanimelist) · [browse and edit your list](docs/user-guide.md#browse-and-edit-your-list) · [Last.fm](docs/user-guide.md#scrobble-to-lastfm)
 
 ## Configuration
 

@@ -44,8 +44,8 @@ Press **Alt+p**. Up and Down move between the rows you can use, Enter selects, a
 
 | Page | Use it to |
 | --- | --- |
-| Now playing | Inspect the current card, step AniList progress, see the scrobble status and pending updates, hide Discord for an hour, correct a match or choose which window shares. |
-| Anime lists | Connect AniList or MyAnimeList, see watch time, edit your list entry, change tracking settings or review a proposal. |
+| Now playing | Inspect the current card, record the next episode, see the scrobble status and pending updates, hide Discord for an hour, correct a match or choose which window shares. |
+| Anime lists | Browse and edit your list, connect AniList or MyAnimeList, see watch time, change tracking settings or review a proposal. |
 | Last.fm | Connect, turn scrobbling on, love the current track and review queued and recent scrobbles. |
 | Appearance | Preview a preset or edit artwork, language, numbering, timers, links, buttons and card layouts. **Apply** saves the preview. |
 | Recognition & folders | Choose a provider scope, pin an AniList match, adjust episode numbering or fingerprint a local track. |
@@ -153,11 +153,11 @@ For streams, **Appearance → Card text** with the **Streams** layout has separa
 
 ## Connect AniList
 
-Open **Alt+p → Anime lists → Connect account**, then approve on AniList in your browser. Check the account name and avatar on the next page and choose **Connect**. The page reports when mpv has saved the connection. Use **Use another account** if the profile is wrong, switch on AniList, and reconnect from mpv. You can cancel from the browser or the Anime lists page. **Connect for this session** keeps the credential in memory until the account helper exits.
+Open **Alt+p → Anime lists → Accounts → Connect account**, then approve on AniList in your browser. Check the account name and avatar on the next page and choose **Connect**. The page reports when mpv has saved the connection. Use **Use another account** if the profile is wrong, switch on AniList, and reconnect from mpv. You can cancel from the browser or the Accounts page. **Connect for this session** keeps the credential in memory until the account helper exits.
 
-Select **Account** on the Anime lists page to open your profile in the default browser. The row shows your avatar when its image is available.
+Select **Account** on the Accounts page to open your profile in the default browser. The row shows your avatar when its image is available.
 
-![Anime lists page with the connected account, the matched anime and watch time](../screenshots/panel-anilist.png)
+![Anime lists page with the anime that is playing, My list, Undo last change, the connected accounts and watch time](../screenshots/panel-anilist.png)
 
 Windows uses Credential Manager for a saved sign-in. Linux can use Python keyring with Secret Service. If credential storage is unavailable, sign-in lasts for the worker session. **Disconnect** removes the local credential. Use AniList's connected app settings to revoke access remotely.
 
@@ -167,7 +167,7 @@ To use a personal app, register a separate client in [AniList developer settings
 
 ## Track on MyAnimeList
 
-Open **Alt+p → Anime lists**, go down to **MyAnimeList** and choose **Connect MyAnimeList**. Approve mpv-rich-presence on MyAnimeList in your browser. The browser comes back to `http://localhost:47654/callback`, and mpv keeps the sign-in in the operating system's credential store, the same as AniList's. No client secret is involved.
+Open **Alt+p → Anime lists → Accounts** and choose **Connect MyAnimeList**. Approve mpv-rich-presence on MyAnimeList in your browser. The browser comes back to `http://localhost:47654/callback`, and mpv keeps the sign-in in the operating system's credential store, the same as AniList's. No client secret is involved.
 
 **Tracking list** decides where your progress goes:
 
@@ -184,36 +184,51 @@ Everything in [Track episodes and rewatches](#track-episodes-and-rewatches) work
 - The two sites sometimes count a season's episodes differently. Each list keeps to its own count.
 - If an anime has no MyAnimeList entry, it's skipped and the message says so.
 
-**When the lists disagree** decides what happens when the episode count, status or score is different. **Ask** shows both values with **Use AniList values** and **Use MyAnimeList values**. **AniList wins** and **MyAnimeList wins** copy the values when the entry is read, but never lower progress on their own. A score only counts as different when rounding can't explain it, so 85 on AniList and 9 on MyAnimeList agree. If the anime is on only one of the lists, the page offers to add it to the other.
+**When the lists disagree** decides what happens when the episode count, status or score is different. **Ask** shows both values with **Use AniList values** and **Use MyAnimeList values**. **AniList wins** and **MyAnimeList wins** copy the values when the entry is read, but never lower progress on their own. A score only counts as different when rounding can't explain it, so 85 on AniList and 9 on MyAnimeList agree. If the anime is on only one of the lists, its entry page offers to add it to the other.
 
 ![AniList and MyAnimeList with different episode counts and scores, and a choice of which values to use](../screenshots/panel-lists-differ.png)
 
 **Disconnect MyAnimeList** removes the sign-in from this device and drops updates that are still waiting. Your lists stay as they are. To revoke access completely, remove the app in your MyAnimeList account settings.
 
+## Browse and edit your list
+
+**Anime lists → My list** shows everything on your list, not only what's playing. The buttons at the top choose the status, the order (last updated, title or score), rows or covers, a search by any of the anime's titles, **Undo** and **Refresh**. The list shows 40 anime at a time. mpv keeps it for ten minutes before reading it again, and **Refresh** reads it right away.
+
+| Rows | Covers |
+| :---: | :---: |
+| ![My list as rows, each with a cover, the progress and a +1 button](../screenshots/panel-my-list.png) | ![My list as a grid of covers with progress bars](../screenshots/panel-my-list-covers.png) |
+
+- **+1**, or the **+** key on a selected row, records the next episode without opening the entry. Planned, paused and dropped anime move to Watching, and the last episode completes the anime.
+- Select an anime to open its entry. You can edit it while something else is playing.
+- With both accounts connected, My list shows your AniList list. Edits still go to both sites.
+- In a private session My list is paused.
+
 ## Edit your list entry
 
-The **Your list** part of the **Anime lists** page shows the matched anime as it is on your list. Change what you want, then choose **Apply entry**. It shows every change, and nothing is sent until you confirm. If the entry changed on the site in the meantime, mpv shows the new values instead of overwriting them.
+Select the anime on **Now playing**, **Anime lists** or **My list**. Change what you want, then choose **Save**. Resting on **Save** shows every change. If the entry changed on the site in the meantime, mpv shows the new values instead of overwriting them. A jump of more than one episode asks first when **Step through episodes** is on, because each episode gets its own activity.
 
-![The list entry editor with a score out of 100, dates and notes, and two changes ready to apply](../screenshots/panel-entry.png)
+![The entry editor with status buttons, episode and rewatch counters, a score slider and one change ready to save](../screenshots/panel-entry.png)
 
 | Row | Notes |
 | --- | --- |
-| Episodes watched, Status | Choosing **Completed** also sets the last episode, unless you picked a number. |
-| Score | In your scoring system, see below. |
+| Status, Episodes watched | Select a number to type it. Choosing **Completed** also sets the last episode, unless you picked a number. |
+| Score | In your scoring system, see below. Drag the slider, use Left and Right, or select the row to type. A mark shows the saved score. |
 | Rewatches | How often you finished a rewatch. |
 | Start date, Finish date | **Today**, a typed date or **Clear**. A year, or a year and month, is enough. |
-| Notes | Line breaks show as ↵ while you edit. MyAnimeList calls these comments and can shorten long ones. mpv tells you when it does. |
+| Notes | Under **More fields**, like the rows below. Line breaks show as ↵ while you edit. MyAnimeList calls these comments and can shorten long ones. mpv tells you when it does. |
 | Private, Hide from status lists, Favourite | AniList only. |
 | Priority, Tags | MyAnimeList only. |
 
-**Reset entry edit** discards your changes. When the anime isn't on your list yet, **Add to list** adds it with the status you choose. **Remove from AniList**, **Remove from MyAnimeList** and **Remove from both lists** delete the entry on the site after a confirmation. That can't be undone.
+**Discard edits** drops your changes. When the anime isn't on your list yet, choose a status and then **Add to list**. **Remove from AniList**, **Remove from MyAnimeList** and **Remove from both lists** delete the entry on the site after a confirmation.
+
+**Undo last change** puts back what your list had before the last change mpv made, on every list it went to. That includes episodes recorded by tracking and entries you removed. It covers one change, and it does nothing if the entry was changed again since. A removed entry comes back without its custom lists and advanced scores, and undo doesn't delete posts from your activity feed.
 
 **Score format** starts on **Same as my AniList account**. mpv reads the setting each time it reads your entry, so a change on AniList is picked up by **Refresh list entry**. You can choose another format for mpv alone:
 
 | Format | Choices | Sent to MyAnimeList |
 | --- | --- | --- |
-| 100 points | 0 to 100, from the list or typed | 85 becomes 9 |
-| 10 points with decimals | 0 to 10, half points from the list or any decimal typed | 7.5 becomes 8 |
+| 100 points | 0 to 100, in steps of 1 | 85 becomes 9 |
+| 10 points with decimals | 0 to 10, in steps of 0.1 | 7.5 becomes 8 |
 | 10 points | 1 to 10 | The same number |
 | 5 stars | 1 to 5 | 4 stars becomes 8 |
 | 3 smileys | Sad, neutral, happy | 4, 6 or 9 |
@@ -258,7 +273,7 @@ If MyAnimeList is your only list, everything said about AniList here applies to 
 - **Fill in start and finish dates** is off by default. With it on, the first update that records an episode sets today as the start date, and completing the anime sets today as the finish date. Only empty dates are filled. A date already on AniList is never changed.
 - **Ask for a score when completed** is off by default. With it on, completing an anime that has no score adds a reminder to the update message. You can set the score any time in the [entry editor](#edit-your-list-entry).
 
-Use the minus and plus buttons around **Episodes watched**, or Left and Right on that row, to adjust the proposed count. **Apply progress** opens a confirmation with the account, title and proposed change. The worker rechecks the entry before saving. Ordinary progress edits preserve status, score, notes and repeat count. To change those, [edit the list entry](#edit-your-list-entry).
+Open the entry and use the minus and plus buttons beside **Episodes watched**, or Left and Right on that row, to adjust the count, then choose **Save**. **+1** on **Now playing** and **Anime lists** records the next episode right away. mpv reads the entry again before saving. Changing only the episodes keeps your score, notes and repeat count. To change those, [edit the list entry](#edit-your-list-entry).
 
 Watch tracking uses the matched AniList entry and its resolved season-relative episode number. It needs one identifiable episode. For an entry outside Watching or Rewatching, the first eligible update offers to switch it to Watching or retain the current status. If you keep the status, Automatic mode can advance consecutive episodes until the status changes. A new list entry needs approval.
 
