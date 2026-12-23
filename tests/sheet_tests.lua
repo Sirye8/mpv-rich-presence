@@ -725,6 +725,120 @@ local function verify()
     find("Now playing","Apply progress").run()
     hub.adjust(-2)
     assert(not find("Now playing","Apply progress"),"Apply progress stayed without an edit")
+    -- The entry editor collects a draft, names both lists' values, and disappears once the entry matches.
+    local function pick_value(id,value) find("AniList",id).run(); select_choice(value) end
+    snapshot.account.score_format="POINT_100"
+    snapshot.mal={account={name="MalViewer"}}
+    snapshot.service.details={media=42,score=80,raw=80,startedAt="",completedAt="",notes="One\nTwo",private=false,
+        hiddenFromStatusLists=false,favourite=false}
+    snapshot.service.other={id=7,media=42,progress=3,status="CURRENT",total=11,priority=0,tags=""}
+    menu.update(snapshot)
+    assert(find("AniList","Score").label=="Score   80 / 100" and find("AniList","Tracking list").label=="Tracking list   Both")
+    assert(find("AniList","Score format").label=="Score format   From AniList · 100 points")
+    find("AniList","Score").run()
+    assert(#choices==102 and choices[1].label=="No score" and choices[3].label=="100 / 100" and choices[102].label=="1 / 100")
+    assert(choices[18].label=="85 / 100" and choices[18].detail:find("MyAnimeList gets 9 / 10",1,true))
+    select_choice("85")
+    assert(find("AniList","Score").label=="Score   85 / 100 · was 80 / 100")
+    typed="100.5"; pick_value("Score","type")
+    assert(find("AniList","Score").label:find("85 / 100",1,true),"A score outside the format was kept")
+    typed="One↵Three"; find("AniList","Notes").run()
+    typed="2026-13x"; pick_value("Start date","type")
+    assert(find("AniList","Start date").label=="Start date   None")
+    typed="2026-04"; pick_value("Start date","type")
+    typed="b , a"; find("AniList","Tags").run()
+    typed=nil
+    find("AniList","Private").run()
+    find("AniList","Rewatches").adjust(1)
+    pick_value("Priority","2")
+    assert(find("AniList","Apply entry").label=="Apply entry   7 changes")
+    find("AniList","Apply entry").run()
+    assert(confirmation():find("Score 80 / 100 → 85 / 100 (MyAnimeList 9)",1,true) and confirmation():find("AniList and MyAnimeList",1,true))
+    find("Confirm","Confirm").run()
+    local sent=job.fields
+    assert(job.op=="edit-entry" and sent.score==85 and sent.notes=="One\nThree" and sent.startedAt=="2026-04" and sent.tags=="b, a"
+        and sent.private==true and sent["repeat"]==1 and sent.priority==2 and sent.progress==nil and sent.status==nil)
+    assert(find("AniList","Apply entry").label=="Apply entry   7 changes","A failed save would lose the draft")
+    for key,value in pairs({score=85,raw=85,notes="One\nThree",startedAt="2026-04",private=true}) do snapshot.service.details[key]=value end
+    snapshot.service.entry["repeat"]=1
+    snapshot.service.other.priority,snapshot.service.other.tags=2,"b, a"
+    menu.update(snapshot)
+    assert(find("AniList","Apply entry").label=="Apply entry   " or find("AniList","Apply entry").label=="Apply entry")
+    -- Completing an entry moves progress to the last episode, and progress still goes through the stepping update.
+    pick_value("Status","COMPLETED"); pick_value("Score","0")
+    assert(find("AniList","Episodes watched").label=="Episodes watched   12")
+    find("AniList","Apply entry").run()
+    assert(confirmation():find("Episodes 3 → 12 (MyAnimeList 11)",1,true) and confirmation():find("Watching → Completed",1,true))
+    find("Confirm","Confirm").run()
+    assert(job.op=="write" and job.target==12 and job.status=="COMPLETED" and job.fields.score==0)
+    find("AniList","Reset entry edit").run()
+    -- Lists that disagree show both values, and nothing is sent without a choice.
+    snapshot.service.differences={progress={3,5},raw={85,60}}
+    menu.update(snapshot)
+    assert(find("AniList","Episodes differ").label=="Episodes differ   AniList 3 · MyAnimeList 5" and not find("AniList","Status differs"))
+    assert(find("AniList","Score differs").label=="Score differs   AniList 85 / 100 · MyAnimeList 6 / 10")
+    find("AniList","Use MyAnimeList values").run()
+    find("Confirm","Confirm").run()
+    assert(job.op=="read" and job.use=="myanimelist")
+    snapshot.service.differences=nil
+    snapshot.service.other={media=42,progress=0}
+    menu.update(snapshot)
+    find("AniList","Add to MyAnimeList").run(); find("Confirm","Confirm").run()
+    assert(job.use=="anilist" and not find("AniList","Remove from both lists"))
+    snapshot.service.other={error="This anime is not on MyAnimeList."}
+    menu.update(snapshot)
+    assert(find("AniList","MyAnimeList entry").status=="warn" and not find("AniList","Priority"))
+    find("AniList","Remove from AniList").run()
+    assert(confirmation():find("cannot be undone",1,true))
+    find("Confirm","Confirm").run()
+    assert(job.op=="remove-entry" and not job.both)
+    find("AniList","Tracking list").run(); select_choice("anilist")
+    assert(applied.values.list=="anilist")
+    snapshot.anilist_updates={list="anilist",score_format="POINT_5"}
+    menu.update(snapshot)
+    assert(not find("AniList","MyAnimeList entry") and not find("AniList","When the lists disagree"))
+    find("AniList","Score").run()
+    assert(#choices==6 and choices[2].label=="5 stars" and not choices[2].detail:find("MyAnimeList",1,true))
+    snapshot.anilist_updates={score_format="POINT_10_DECIMAL"}
+    menu.update(snapshot)
+    find("AniList","Score").run()
+    assert(#choices==22 and choices[3].label=="10.0 / 10" and choices[4].label=="9.5 / 10")
+    -- An anime on neither list can be added with a status.
+    snapshot.service.entry.id=nil
+    menu.update(snapshot)
+    pick_value("Add to list","PLANNING")
+    find("Confirm","Confirm").run()
+    assert(job.op=="edit-entry" and job.fields.status=="PLANNING" and job.fields.progress==nil)
+    -- With MyAnimeList alone the same page uses its name, its statuses and 1 to 10.
+    local before={account=snapshot.account,service=snapshot.service,updates=snapshot.anilist_updates,mal=snapshot.mal}
+    snapshot.account={id="mal:9",name="MalViewer",generation="m1",site="myanimelist"}
+    snapshot.mal={account={name="MalViewer"}}
+    snapshot.anilist,snapshot.anilist_updates={},nil
+    snapshot.service={entry={media=42,viewer="mal:9",session=8,progress=3,id=7,status="PAUSED",["repeat"]=0},
+        details={media=42,score=8,raw=80,startedAt="",completedAt="",notes="",priority=0,tags=""}}
+    menu.update(snapshot)
+    assert(job.op=="read" and job.account=="m1","The MyAnimeList entry was not read")
+    assert(model.page_name("AniList")=="MyAnimeList" and model.page_name("Appearance")=="Appearance")
+    assert(find("AniList","List entry").label:find("On hold",1,true) and find("AniList","Score").label=="Score   8 / 10")
+    assert(not find("AniList","Private") and not find("AniList","Score format") and find("AniList","Priority"))
+    assert(find("Pending updates","If already on AniList").label:find("If already on MyAnimeList",1,true))
+    assert(find("AniList","Connect account").tip and find("AniList","Account").label=="Account   Not signed in")
+    assert(find("AniList","Remove from MyAnimeList") and find("AniList","Tracking list").label=="Tracking list   MyAnimeList")
+    for _,item in ipairs(model.rows("AniList")) do
+        assert(item.fixed or not item.label:find("AniList",1,true),"A MyAnimeList page named AniList: "..item.label)
+    end
+    find("AniList","Disconnect MyAnimeList").run()
+    assert(menu.page=="Disconnect MyAnimeList")
+    find("Disconnect MyAnimeList","Forget local watch history").run(); find("Confirm","Confirm").run()
+    assert(job.op=="mal-disconnect" and job.forget_queue and job.forget_history)
+    snapshot.account,snapshot.service,snapshot.anilist_updates,snapshot.mal=before.account,before.service,before.updates,before.mal
+    snapshot.anilist_updates,snapshot.anilist,snapshot.mal=nil,nil,nil
+    snapshot.service.entry.id,snapshot.service.details,snapshot.service.other=9,nil,nil
+    menu.update(snapshot)
+    typed="https://myanimelist.net/anime/52991/Sousou_no_Frieren"
+    find("Recognition & folders","Enter ID or link").run()
+    assert(job.op=="search" and job.provider=="myanimelist" and job.identifier==52991)
+    typed=nil
     snapshot.recognition_options={confirm_fingerprint=true}
     menu.update(snapshot)
     assert(find("Recognition & folders","AcoustID fingerprinting").label=="AcoustID fingerprinting   Ask","Old switch did not carry over")

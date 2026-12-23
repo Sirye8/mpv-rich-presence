@@ -6,6 +6,12 @@ return function(make_sheet, send, options, review_entry)
     local statuses={CURRENT="Watching",PLANNING="Planning",PAUSED="Paused",
         DROPPED="Dropped",COMPLETED="Completed",REPEATING="Rewatching"}
 
+    -- A MyAnimeList entry is reviewed in the same words, under its own name.
+    local function named(text)
+        local key=prompt and prompt.proposal and tostring(prompt.proposal.key or "")
+        return key and key:match("^mal:") and (text:gsub("AniList","MyAnimeList")) or text
+    end
+
     local function release_end(command)
         local commands={}
         if keep_open then
@@ -71,7 +77,7 @@ return function(make_sheet, send, options, review_entry)
             local base=p.base or {}
             local rows={}
             local function row(id,label,tip,action,primary)
-                rows[#rows+1]={id=id,label=label,tip=tip,run=action,disabled=not action,primary=primary}
+                rows[#rows+1]={id=id,label=named(label),tip=named(tip),run=action,disabled=not action,primary=primary}
             end
             if p.review_only then
                 row("episode",p.title or "Anime","The AniList entry currently matched to this file.")
@@ -116,7 +122,7 @@ return function(make_sheet, send, options, review_entry)
         if not (w and w>0 and h>0) and not mp.get_property_bool("terminal",true) then return false end
         prompt,busy,notice=offer,false,nil
         set_timeout(prompt.seconds)
-        local ok,err=pcall(popup.show,prompt.proposal.review_only and "Review AniList match" or "AniList update")
+        local ok,err=pcall(popup.show,prompt.proposal.review_only and "Review AniList match" or named("AniList update"))
         if not ok then
             mp.msg.warn("Could not show AniList review: "..tostring(err))
             if popup.open then popup.close() else prompt=nil; set_timeout(0) end

@@ -239,6 +239,8 @@ return function(model)
         return left,left+width,left+(wide and 220 or 0),wide,position,min_top,max_bottom
     end
 
+    -- A page can be shown under another name while its key stays the same.
+    local function named(page) return model.page_name and model.page_name(page) or page end
     function ui.text_columns(size)
         local w,h = dimensions()
         if not w then return 72 end
@@ -749,7 +751,7 @@ return function(model)
                 ui.hits,layout={},nil
                 remove_overlay()
             end
-            local lines={ui.page}
+            local lines={named(ui.page)}
             for i,row in ipairs(rows) do lines[#lines+1]=(i==mem.focus and "> " or "  ")..row.label end
             if dropdown then
                 lines[#lines+1]=dropdown.id
@@ -791,7 +793,7 @@ return function(model)
         local previous = layout
         layout = {w=math.floor(w),h=math.floor(h),left=left,top=top,right=right,bottom=bottom,pane=pane,wide=wide,
             min_top=min_top,max_bottom=max_bottom,
-            title=fit(editing and editing.prompt or (ui.page=="Menu" and "Rich Presence" or ui.page),20,right-pane-(model.compact and 57 or 36)),
+            title=fit(editing and editing.prompt or (ui.page=="Menu" and "Rich Presence" or named(ui.page)),20,right-pane-(model.compact and 57 or 36)),
             page=ui.page,direction=previous and previous.direction or 1,
             bounds=bounds_key,focus=mem.id,nav={},rows={},footer={}}
         ui.hits={}
@@ -814,7 +816,7 @@ return function(model)
                     if model.before_leave and model.before_leave(ui.page,go)==false then return end
                     go()
                 end,page,model.help and model.help(page))
-                item.display=display(page,15,item.r-item.x-21)
+                item.display=display(named(page),15,item.r-item.x-21)
                 item.focused=ui.sidebar==i
             end
         end
@@ -830,10 +832,10 @@ return function(model)
             local item
             if row.stepper then
                 local buttons={}
-                for _,button in ipairs({{-1,"−","Decrease the episode count by one.",pane+19,pane+60},
-                    {1,"+","Increase the episode count by one.",right-55,right-11}}) do
+                for _,button in ipairs({{-1,"−","Decrease by one.",pane+19,pane+60},
+                    {1,"+","Increase by one.",right-55,right-11}}) do
                     hit(buttons,button[4],y,button[5],y+row_height,i,key..button[2],
-                        function() row.adjust(button[1]) end,button[2],button[3].." Use Apply progress to review and save.")
+                        function() row.adjust(button[1]) end,button[2],button[3].." Nothing is sent until you apply it.")
                 end
                 item=hit(layout.rows,pane+8,y,right-8,y+row_height,i,key,nil,row.label,row.tip)
                 item.stepper=buttons

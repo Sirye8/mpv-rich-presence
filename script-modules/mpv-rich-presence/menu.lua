@@ -37,7 +37,8 @@ return function(make_sheet, send, options, help)
     local button_sites={off="Off",provider="Matched provider",custom="Custom link",anilist="AniList",
         myanimelist="MyAnimeList",tmdb="TMDB",imdb="IMDb",tvmaze="TVmaze",wikidata="Wikidata",musicbrainz="MusicBrainz",
         lastfm="Last.fm",stream="Stream page",["search-youtube"]="Search on YouTube",["search-google"]="Search on Google",
-        ["anilist-profile"]="My AniList profile",["lastfm-profile"]="My Last.fm profile"}
+        ["anilist-profile"]="My AniList profile",["lastfm-profile"]="My Last.fm profile",
+        ["myanimelist-profile"]="My MyAnimeList profile"}
     local button_site_help={off="No button in this position.",
         provider="Link to the entry that recognition matched: AniList, TMDB, TVmaze, Wikidata, MusicBrainz or the stream page.",
         custom="Your own label and public https link. Placeholders in the link are URL-encoded.",
@@ -47,6 +48,7 @@ return function(make_sheet, send, options, help)
         lastfm="The Last.fm track page, built from the recognized artist and title.",stream="The public YouTube or Twitch page.",
         ["search-youtube"]="A YouTube search for the title, even without a match.",["search-google"]="A Google search for the title, even without a match.",
         ["anilist-profile"]="Your connected AniList profile, for any media. Your account name becomes public on the card. Left off while AniList is not connected.",
+        ["myanimelist-profile"]="Your connected MyAnimeList profile, for any media. Your account name becomes public on the card. Left off while MyAnimeList is not connected.",
         ["lastfm-profile"]="Your connected Last.fm profile, for any media. Your account name becomes public on the card. Left off while Last.fm is not connected."}
     local layout_sites={all={"anilist","myanimelist","tmdb","imdb","tvmaze","wikidata","lastfm","musicbrainz","stream"},
         anime={"anilist","myanimelist"},movie={"tmdb","imdb","wikidata"},tv={"tmdb","imdb","tvmaze"},
@@ -54,7 +56,7 @@ return function(make_sheet, send, options, help)
     local function button_values(with_custom)
         local values={"off","provider"}
         for _,site in ipairs(layout_sites[layout] or {}) do values[#values+1]=site end
-        values[#values+1]="anilist-profile"; values[#values+1]="lastfm-profile"
+        values[#values+1]="anilist-profile"; values[#values+1]="myanimelist-profile"; values[#values+1]="lastfm-profile"
         values[#values+1]="search-youtube"; values[#values+1]="search-google"
         if with_custom then values[#values+1]="custom" end
         return values
@@ -96,7 +98,8 @@ return function(make_sheet, send, options, help)
         ["Edit text"]=true,["Card text"]=true,["Artwork & badge"]=true,["Timer & pause"]=true,["Card links"]=true}
     local timer_names={progress="Progress",remaining="Remaining",session="Session",off="Off"}
     local text_target, unapplied, search_provider
-    local search_names={anilist="AniList",["tmdb-movie"]="TMDB movies",["tmdb-tv"]="TMDB TV",tvmaze="TVmaze",musicbrainz="MusicBrainz"}
+    local search_names={anilist="AniList",["tmdb-movie"]="TMDB movies",["tmdb-tv"]="TMDB TV",tvmaze="TVmaze",musicbrainz="MusicBrainz",
+        myanimelist="MyAnimeList"}
     local search_help={anilist="Anime titles. Choosing a result pins its AniList ID.",
         ["tmdb-movie"]="Films from TMDB.",["tmdb-tv"]="TV shows from TMDB. A result is saved for this file.",
         tvmaze="TV shows from TVmaze, including air-date episodes.",musicbrainz="Recordings from MusicBrainz, using the file's artist tag when present."}
@@ -131,6 +134,7 @@ return function(make_sheet, send, options, help)
         return text
     end
     local edit, edit_key, edit_base, list_status
+    local entry_draft={}
     local status, status_timer, search
     local search_number=0
     local filter=""
@@ -154,7 +158,7 @@ return function(make_sheet, send, options, help)
         panel={"Panel settings","The saved panel position and optional Discord pin handoff. Clearing this record uses the default for each."},
         ["panel-theme"]={"Panel theme","The saved panel palette, opacity and blur. Clearing this record restores Dark glass."},
         ["save-scopes"]={"Saved scope selections","The Save for choice remembered separately by each settings page. Clearing it restores each page's initial choice."},
-        ["anilist-updates"]={"AniList update settings","Whether progress jumps are sent one episode at a time, whether start and finish dates are filled in, whether completion asks for a score, and how Review now handles updates already on AniList or changed there. Clearing it restores the defaults."},
+        ["anilist-updates"]={"AniList update settings","Whether progress jumps are sent one episode at a time, whether start and finish dates are filled in, whether completion asks for a score, which list is tracked, the score format, and how Review now handles updates already on AniList or changed there. Clearing it restores the defaults."},
         ["watch-retention"]={"Watch retention settings","The number of months local watch records are kept without playback activity. Clearing it restores the three-month default."},
         ["folder-filter"]={"Folder filter override","The saved folder filter mode or list. Removing it restores both values from rich-presence.conf."},
         ["recognition-options"]={"Optional recognition settings","Clear the switches for conditional TV folder rules and local metadata files. Saved rules and the sidecar files stay available."},
@@ -192,6 +196,39 @@ return function(make_sheet, send, options, help)
     end
     local list_status_labels={CURRENT="Watching",PLANNING="Planning",PAUSED="Paused",DROPPED="Dropped",
         COMPLETED="Completed",REPEATING="Rewatching"}
+    -- A Tracking list of MyAnimeList alone uses its names for the same statuses.
+    local mal_status_labels={CURRENT="Watching",PLANNING="Plan to watch",PAUSED="On hold",DROPPED="Dropped",
+        COMPLETED="Completed",REPEATING="Rewatching"}
+    local list_names={anilist="AniList",myanimelist="MyAnimeList",both="Both"}
+    local score_formats={account="Same as my AniList account",POINT_100="100 points",POINT_10_DECIMAL="10 points with decimals",
+        POINT_10="10 points",POINT_5="5 stars",POINT_3="3 smileys"}
+    local smileys={"Sad :(","Neutral :|","Happy :)"}
+    local priorities={[0]="Low","Medium","High"}
+    local function score_text(format,value)
+        if not value or value==0 then return "Not scored" end
+        if format=="POINT_100" then return value.." / 100" end
+        if format=="POINT_10_DECIMAL" then return string.format("%.1f / 10",value) end
+        if format=="POINT_5" then return value==1 and "1 star" or value.." stars" end
+        if format=="POINT_3" then return smileys[value] or tostring(value) end
+        return value.." / 10"
+    end
+    -- Mirrors to_raw and mal_score in listsync.py, to show what MyAnimeList will get.
+    local function mal_score(format,value)
+        if value==0 then return 0 end
+        local raw=format=="POINT_100" and value or format=="POINT_5" and value*20
+            or format=="POINT_3" and ({35,60,85})[value] or value*10
+        return math.max(1,math.floor(raw/10+.5))
+    end
+    local function mal_alone() return (snap.account or {}).site=="myanimelist" end
+    -- With MyAnimeList as the only list, its pages say MyAnimeList instead of AniList.
+    local list_pages={AniList=true,["Pending updates"]=true,["Now playing"]=true,["Disconnect account"]=true}
+    local function site_words(value)
+        if type(value)=="string" then return (value:gsub("AniList","MyAnimeList")) end
+        if type(value)~="table" then return value end
+        local result={}
+        for k,v in pairs(value) do result[k]=site_words(v) end
+        return result
+    end
     local tracking_mode_labels={off="Off",manual="Manual",ask="Ask",auto="Auto"}
     local ask_timing_labels={threshold="At threshold",["end"]="End of episode",leave="Before leaving"}
     local ask_positions={"top-right","top-center","top-left","bottom-right","bottom-center","bottom-left"}
@@ -435,6 +472,17 @@ return function(make_sheet, send, options, help)
         end
         local card=snap.card or {}
         local tracking=snap.tracking or {}
+        local updates=snap.anilist_updates or {}
+        local function save_update(values) request("apply",{category="anilist-updates",values=values,scope="global"}); refresh() end
+        local alone=mal_alone()
+        local site=alone and "MyAnimeList" or "AniList"
+        local list_status_labels=alone and mal_status_labels or list_status_labels
+        local mal_account=(snap.mal or {}).account or {}
+        local both=not alone and account.id and mal_account.name and updates.list~="anilist"
+        local details=valid_entry and type(answer.details)=="table" and answer.details.media==snap.match and answer.details or nil
+        local other=both and valid_entry and type(answer.other)=="table" and answer.other or nil
+        local score_format=alone and "POINT_10" or updates.score_format~="account" and updates.score_format
+            or account.score_format or "POINT_10"
         local function review_update(prop,from_list)
             local base=prop.base or {}
             local episode=tostring(prop.episode)
@@ -445,7 +493,7 @@ return function(make_sheet, send, options, help)
             elseif prop.status=="REPEATING" then action="Resume rewatch and update"
             elseif prop.status=="CURRENT" then action=base.id and "Update and switch to Watching" or "Add to Watching and update" end
             local function submit(keep)
-                local message=(account.name or "AniList").." · "..((prop.title and prop.title~="") and prop.title or snap.title or "Anime")
+                local message=(account.name or site).." · "..((prop.title and prop.title~="") and prop.title or snap.title or "Anime")
                     .." · "..progress
                 if prop.status and not keep then
                     message=message.." · "..(list_status_labels[base.status] or "Not on your list")
@@ -958,7 +1006,7 @@ return function(make_sheet, send, options, help)
             row("Search   "..(prefill~="" and prefill or "Enter a title"),function()
                 ui.text("Search "..search_names[provider],prefill,function(q) start_search(provider,q,scope) end)
             end,true,nil,"Search")
-            row("Enter ID or link",function() ui.text("AniList, TMDB or TVmaze ID or link","",function(s)
+            row("Enter ID or link",function() ui.text("AniList, MyAnimeList, TMDB or TVmaze ID or link","",function(s)
                 s=s:match("^%s*(.-)%s*$")
                 local id=tonumber(s:match("^https://anilist%.co/anime/(%d+)") or (provider=="anilist" and s:match("^%d+$")))
                 if id then
@@ -971,7 +1019,11 @@ return function(make_sheet, send, options, help)
                     target=number and "tvmaze" or nil
                 end
                 if not target and s:match("^%d+$") and provider~="anilist" and provider~="musicbrainz" then target,number=provider,s end
-                if not target then return notice("Enter an AniList, TMDB or TVmaze ID or link.") end
+                if not target then
+                    number=s:match("^https://myanimelist%.net/anime/(%d+)") or s:lower():match("^mal%s*:?%s*(%d+)$")
+                    target=number and "myanimelist" or nil
+                end
+                if not target then return notice("Enter an AniList, MyAnimeList, TMDB or TVmaze ID or link.") end
                 start_search(target,"",scope,tonumber(number))
             end) end)
             local offset=(snap.correction or {}).offset or 0
@@ -1161,30 +1213,65 @@ return function(make_sheet, send, options, help)
                 entry.tip="Remove this directory from the list after reviewing the full path. In Whitelist mode this removes access. In Blacklist mode it removes a block."
             end
         elseif page=="AniList" then
-            if account.name and tonumber(account.id) then
-                local username=account.name:match("^[A-Za-z0-9_-]+$") and account.name or tostring(account.id)
-                link("Account","https://anilist.co/user/"..username,
-                    "Open the connected account's AniList profile.",account.name)
-                list[#list].avatar=account.avatar and account.avatar.medium
-            else
-                row("Account   Not signed in")
+            local function anilist_rows()
+                local user=snap.anilist or (not alone and account) or {}
+                if user.name and tonumber(user.id) then
+                    local username=user.name:match("^[A-Za-z0-9_-]+$") and user.name or tostring(user.id)
+                    link("Account","https://anilist.co/user/"..username,
+                        "Open the connected account's AniList profile.",user.name)
+                    list[#list].avatar=user.avatar and user.avatar.medium
+                else
+                    row("Account   Not signed in")
+                end
+                if user.name then
+                    local item=state_row("Connection",user.expired and "Needs reconnecting" or
+                        user.persistent and "Saved on this device" or "This session only",user.expired and "warn" or nil)
+                    item.tip="Read only. Saved connections use the operating system's credential store. Session-only connections expire when the helper or mpv exits."
+                end
+                row(user.expired and "Reconnect to AniList" or user.name and "Switch or reconnect account" or "Connect account",function() service("connect") end)
+                if answer.signin then
+                    local item=row("Cancel browser sign-in",function() request("cancel_connect",{id=answer.signin}) end)
+                    item.tip="Cancel this browser attempt and discard the pending connection. A previously connected account stays active."
+                end
+                if user.name then
+                    if not alone then row("Refresh list entry",function() service("read") end) end
+                    row("Disconnect",function() ui.push("Disconnect account") end)
+                else
+                    row("Connect for this session",function() service("connect",{session_only=true}) end)
+                end
             end
-            if account.name then
-                local item=row("Connection   "..(account.persistent and "Saved on this device" or "This session only"))
-                item.tip="Read only. Saved connections use the operating system's credential store. Session-only connections expire when the helper or mpv exits."
+            local function mal_rows()
+                if mal_account.name then
+                    link("MyAnimeList account","https://myanimelist.net/profile/"..mal_account.name,
+                        "Open the connected MyAnimeList profile.",mal_account.name)
+                    if mal_account.avatar and mal_account.avatar~="" then list[#list].avatar=mal_account.avatar end
+                    local item=state_row("MyAnimeList connection",mal_account.expired and "Needs reconnecting" or
+                        mal_account.persistent and "Saved on this device" or "This session only",mal_account.expired and "warn" or nil)
+                    item.tip="Read only. Saved connections use the operating system's credential store. Session-only connections end when mpv closes."
+                else
+                    row("MyAnimeList   Not connected")
+                end
+                if answer.mal_signin then
+                    row("Cancel MyAnimeList sign-in",function() request("mal_cancel"); refresh() end)
+                else
+                    row(mal_account.name and (mal_account.expired and "Reconnect MyAnimeList" or "Switch MyAnimeList account")
+                        or "Connect MyAnimeList",function() service("mal-connect") end)
+                end
+                if alone then row("Refresh list entry",function() service("read") end) end
+                if mal_account.name then
+                    local queued=(snap.mal or {}).queued or 0
+                    if queued>0 then
+                        row("Waiting MyAnimeList updates   "..queued,function() service("mal-send") end)
+                    end
+                    row("Disconnect MyAnimeList",function()
+                        if alone then return ui.push("Disconnect MyAnimeList") end
+                        confirm("Disconnect MyAnimeList "..mal_account.name.."? Updates still waiting are discarded.",function()
+                            service("mal-disconnect",{forget_queue=true,notice_page="AniList"})
+                        end)
+                    end)
+                end
             end
-            row(account.expired and "Reconnect to AniList" or account.name and "Switch or reconnect account" or "Connect account",function() service("connect") end)
-            if answer.signin then
-                local item=row("Cancel browser sign-in",function() request("cancel_connect",{id=answer.signin}) end)
-                item.tip="Cancel this browser attempt and discard the pending connection. A previously connected account stays active."
-            end
-            if not account.name then
-                row("Connect for this session",function() service("connect",{session_only=true}) end)
-            end
-            if account.name then
-                row("Refresh list entry",function() service("read") end)
-                row("Disconnect",function() ui.push("Disconnect account") end)
-            end
+            if alone then mal_rows() else anilist_rows() end
             step_rows()
             row("Anime   "..((snap.match or 0)>0 and (snap.title or "Unknown title") or "No match"))
             row("Playing episode   "..(snap.episode and snap.episode~="" and snap.episode or "Unknown"))
@@ -1192,7 +1279,7 @@ return function(make_sheet, send, options, help)
             local elapsed=watch.elapsed or 0
             local mode=tracking.mode or "off"
             local watch_status
-            if not account.id then watch_status="Connect AniList"
+            if not account.id then watch_status="Connect "..(updates.list=="myanimelist" and "MyAnimeList" or "AniList")
             elseif mode=="off" then watch_status="Tracking is off"..(elapsed>0 and (" · "..duration(elapsed).." saved") or "")
             elseif not snap.allowed then watch_status="Tracking blocked"
             elseif (snap.match or 0)==0 then watch_status="No anime match"
@@ -1221,24 +1308,205 @@ return function(make_sheet, send, options, help)
             if answer.read_state=="loading" then row("List status   Loading…") end
             if answer.read_state=="offline" and not valid_entry then row("List status   Offline · no confirmed progress") end
             if valid_entry then
+                heading("Your list")
                 row(entry.id and ("List entry   "..entry.progress.." / "..(snap.total>0 and snap.total or "?")..
                     " · "..(list_status_labels[entry.status] or entry.status or "?")..(answer.offline and " · Offline" or "")) or "List status   Not on your list")
+                local differences=type(answer.differences)=="table" and answer.differences or {}
+                if other and other.error then
+                    state_row("MyAnimeList entry",other.error,"warn")
+                elseif other then
+                    row("MyAnimeList entry   "..(other.id and (other.progress.." / "..((other.total or 0)>0 and other.total or "?")
+                        .." · "..(list_status_labels[other.status] or "?")) or "Not on your list"))
+                    local function settle(use,label,question)
+                        row(label,function() confirm(question.." · "..snap.title,function() service("read",{use=use}) end) end)
+                    end
+                    if next(differences) then
+                        for _,field in ipairs({{"progress","Episodes differ"},{"status","Status differs"},{"raw","Score differs"}}) do
+                            local pair=differences[field[1]]
+                            if pair then
+                                local mine,theirs=tostring(pair[1]),tostring(pair[2])
+                                if field[1]=="status" then mine,theirs=list_status_labels[pair[1]] or mine,list_status_labels[pair[2]] or theirs
+                                elseif field[1]=="raw" then
+                                    mine=details and score_text(score_format,details.score) or pair[1].." / 100"
+                                    theirs=score_text("POINT_10",math.floor(pair[2]/10))
+                                end
+                                state_row(field[2],"AniList "..mine.." · MyAnimeList "..theirs,"warn")
+                            end
+                        end
+                        settle("anilist","Use AniList values","Copy the differing values from AniList to MyAnimeList")
+                        settle("myanimelist","Use MyAnimeList values","Copy the differing values from MyAnimeList to AniList")
+                    elseif entry.id and not other.id then settle("anilist","Add to MyAnimeList","Add your AniList entry to MyAnimeList")
+                    elseif other.id and not entry.id then settle("myanimelist","Add to AniList","Add your MyAnimeList entry to AniList") end
+                end
+                local statuses={"CURRENT","PLANNING","COMPLETED","REPEATING","PAUSED","DROPPED"}
+                if not entry.id then
+                    choice("Add to list",statuses,"",function(v)
+                        confirm("Add "..snap.title.." to "..(both and "AniList and MyAnimeList" or site).." as "..list_status_labels[v],function()
+                            service("edit-entry",{base=copy(entry),fields={status=v,progress=v=="COMPLETED" and snap.total>0 and snap.total or nil}})
+                        end)
+                    end,"Choose",list_status_labels)
+                end
+                -- A draft that matches the entry is not a change, so it disappears once it is saved.
+                local saved={status=entry.status,["repeat"]=entry["repeat"] or 0}
+                for key,value in pairs(details or {}) do saved[key]=value end
+                for key,value in pairs(entry_draft) do if value==saved[key] then entry_draft[key]=nil end end
+                if list_status==entry.status then list_status=nil end
+                local function value_of(key) if entry_draft[key]~=nil then return entry_draft[key] end; return saved[key] end
+                local function shown(key,format)
+                    local text=format(value_of(key))
+                    return entry_draft[key]~=nil and text.." · was "..format(saved[key]) or text
+                end
+                local changes={}
+                local function describe(key,label,format)
+                    if entry_draft[key]~=nil then changes[#changes+1]=label.." "..format(saved[key]).." → "..format(entry_draft[key]) end
+                end
+                local function plain(value) return value==nil and "?" or value=="" and "None" or (tostring(value):gsub("\n"," ")) end
+                local function on_off(value) return value and "On" or "Off" end
                 progress_row(page)
-                local submit=submit_progress
-                choice("Status on Apply",{"unchanged","CURRENT","COMPLETED","REPEATING","PAUSED","DROPPED","PLANNING"},
-                    list_status or "unchanged",function(v) list_status=v~="unchanged" and v or nil end,
-                    nil,list_status_labels)
-                row("Apply progress",function() submit(edit or entry.progress) end,true)
-                row("Reset progress edit",function() edit=entry.progress; edit_base=copy(entry) end)
-                if snap.watch_episode and tonumber(snap.episode) then row("Mark current episode watched",function() submit(tonumber(snap.episode)) end) end
-                if entry.id and entry.status=="COMPLETED" then
-                    local scores={}
-                    for n=10,1,-1 do scores[#scores+1]=tostring(n) end
-                    choice("Score",scores,"",function(v) service("score",{score=tonumber(v)}) end,"Choose",
-                        setmetatable({},{__index=function(_,v) return v.." / 10" end}))
+                choice("Status",statuses,list_status or entry.status or "",function(v)
+                    list_status=v
+                    if v=="COMPLETED" and snap.total>0 and not edit then edit=snap.total; edit_base=copy(entry) end
+                end,(list_status_labels[list_status or entry.status] or "Choose")
+                    ..(list_status and entry.status and " · was "..list_status_labels[entry.status] or ""),list_status_labels)
+                if details then
+                    local function score_label(value) return score_text(score_format,value) end
+                    local scores,names,tips={"0"},{["0"]="No score"},{["0"]="Clear the score."}
+                    if score_format=="POINT_100" or score_format=="POINT_10_DECIMAL" then
+                        scores[2],names.type,tips.type="type","Type a score",score_format=="POINT_100" and "Enter 0 to 100." or "Enter 0 to 10, with one decimal at most."
+                    end
+                    local highest=({POINT_100=100,POINT_5=5,POINT_3=3})[score_format] or 10
+                    for n=highest,score_format=="POINT_10_DECIMAL" and .5 or 1,score_format=="POINT_10_DECIMAL" and -.5 or -1 do
+                        local key=tostring(n); scores[#scores+1]=key
+                        names[key]=score_label(n)
+                        tips[key]="Score it "..names[key].."."..(both and " MyAnimeList gets "..mal_score(score_format,n).." / 10." or "")
+                    end
+                    choice("Score",scores,tostring(value_of("score") or 0),function(v)
+                        if v~="type" then entry_draft.score=tonumber(v); return end
+                        ui.text(tips.type,tostring(value_of("score") or 0),function(text)
+                            local n=tonumber(text)
+                            if not n or n<0 or n>highest or (highest==100 and n or n*10)%1>1e-6 and (highest==100 and n or n*10)%1<1-1e-6 then
+                                return notice(tips.type)
+                            end
+                            entry_draft.score=n
+                        end)
+                    end,shown("score",score_label),names,nil,tips)
+                    if entry_draft.score~=nil then
+                        changes[#changes+1]="Score "..score_label(saved.score).." → "..score_label(entry_draft.score)
+                            ..(both and " (MyAnimeList "..(entry_draft.score==0 and "none" or mal_score(score_format,entry_draft.score))..")" or "")
+                    end
+                    local rewatches=row("Rewatches   "..shown("repeat",tostring),nil,false,function(n)
+                        entry_draft["repeat"]=math.max(0,math.min(1000,value_of("repeat")+n))
+                    end)
+                    rewatches.stepper,rewatches.disabled=true,false
+                    rewatches.tip=help("Rewatches",page,true)
+                    describe("repeat","Rewatches",tostring)
+                    for _,field in ipairs({{"startedAt","Start date"},{"completedAt","Finish date"}}) do
+                        local key,label=field[1],field[2]
+                        choice(label,{"today","type","clear"},"",function(v)
+                            if v=="today" then entry_draft[key]=os.date("%Y-%m-%d")
+                            elseif v=="clear" then entry_draft[key]=""
+                            else ui.text("Year, or year-month, or year-month-day",value_of(key) or "",function(text)
+                                text=text:match("^%s*(.-)%s*$")
+                                if text=="" or text:match("^%d%d%d%d$") or text:match("^%d%d%d%d%-%d%d$")
+                                    or text:match("^%d%d%d%d%-%d%d%-%d%d$") then entry_draft[key]=text
+                                else notice("Enter a date such as 2026-12-23, 2026-12 or 2026.") end
+                            end) end
+                        end,shown(key,plain),{today="Today",type="Type a date",clear="Clear"})
+                        describe(key,label,plain)
+                    end
+                    -- The editor is one line, so line breaks are shown as a mark and turned back afterwards.
+                    row("Notes   "..shown("notes",plain),function()
+                        ui.text("Notes",(value_of("notes") or ""):gsub("\n","↵"),function(text)
+                            entry_draft.notes=text:gsub("↵","\n"):match("^%s*(.-)%s*$")
+                        end)
+                    end)
+                    describe("notes","Notes",plain)
+                    if not alone then
+                        for _,field in ipairs({{"private","Private"},{"hiddenFromStatusLists","Hide from status lists"},{"favourite","Favourite"}}) do
+                            local key,label=field[1],field[2]
+                            switch(label,value_of(key)==true,function() entry_draft[key]=not value_of(key) end)
+                            describe(key,label,on_off)
+                        end
+                    end
+                    if alone or other and other.id then
+                        if not alone then saved.priority,saved.tags=other.priority or 0,other.tags or "" end
+                        for _,key in ipairs({"priority","tags"}) do if entry_draft[key]==saved[key] then entry_draft[key]=nil end end
+                        local function priority_name(value) return priorities[value or 0] end
+                        choice("Priority",{"0","1","2"},tostring(value_of("priority") or 0),function(v) entry_draft.priority=tonumber(v) end,
+                            shown("priority",priority_name),{["0"]="Low",["1"]="Medium",["2"]="High"})
+                        describe("priority","Priority",priority_name)
+                        row("Tags   "..shown("tags",plain),function()
+                            ui.text("Tags, separated by commas",value_of("tags") or "",function(text)
+                                local tags={}
+                                for tag in text:gmatch("[^,]+") do
+                                    tag=tag:match("^%s*(.-)%s*$")
+                                    if tag~="" then tags[#tags+1]=tag end
+                                end
+                                entry_draft.tags=table.concat(tags,", ")
+                            end)
+                        end)
+                        describe("tags","Tags",plain)
+                    else entry_draft.priority,entry_draft.tags=nil,nil end
+                end
+                local target=edit and edit~=entry.progress and edit or nil
+                if list_status then table.insert(changes,1,"Status "..(list_status_labels[entry.status] or "Not on your list").." → "..list_status_labels[list_status]) end
+                if target then
+                    local total=other and other.id and (other.total or 0) or 0
+                    table.insert(changes,1,"Episodes "..entry.progress.." → "..target
+                        ..(total>0 and target>total and " (MyAnimeList "..total..")" or ""))
+                end
+                local function save_entry(progress)
+                    local fields=copy(entry_draft)
+                    local base=edit_base or copy(entry)
+                    -- Moving forward goes through the progress update, which can send one episode at a time.
+                    if progress and progress>entry.progress then
+                        service("write",{base=base,target=progress,status=list_status,fields=next(fields) and fields or nil})
+                    else
+                        fields.progress,fields.status=progress,list_status
+                        service("edit-entry",{base=base,fields=fields})
+                    end
+                    list_status,edit,edit_base=nil,nil,nil
+                end
+                row("Apply entry"..(#changes>0 and "   "..#changes..(#changes==1 and " change" or " changes") or ""),function()
+                    if #changes==0 then return notice("Change something in the entry first.") end
+                    confirm((entry.id and "" or "Create entry · ")..(both and "AniList and MyAnimeList" or account.name or site).." · "..snap.title
+                        .." · "..table.concat(changes," · "),function() save_entry(target) end)
+                end,true)
+                if #changes>0 then
+                    row("Reset entry edit",function() edit,edit_base,list_status,entry_draft=nil,nil,nil,{} end)
+                end
+                if snap.watch_episode and tonumber(snap.episode) and tonumber(snap.episode)~=entry.progress then
+                    row("Mark current episode watched",function() submit_progress(tonumber(snap.episode)) end)
+                end
+                if entry.id then
+                    local function remove(label,where,args)
+                        row(label,function()
+                            confirm("Remove "..snap.title.." from "..where.."? Its progress, score, dates and notes there are deleted. This cannot be undone.",function()
+                                args.base=copy(entry); service("remove-entry",args)
+                            end)
+                        end)
+                    end
+                    remove("Remove from "..site,site,{})
+                    if other and other.id then remove("Remove from both lists","AniList and MyAnimeList",{both=true}) end
                 end
             end
             scope_row()
+            if account.name or mal_account.name then
+                -- Unset follows the sign-ins, as tracking_account in store.cpp does.
+                local chosen=updates.list or (alone and "myanimelist" or mal_account.name and "both" or "anilist")
+                choice("Tracking list",{"anilist","myanimelist","both"},chosen,function(v) save_update({list=v}) end,nil,list_names)
+                if both then
+                    choice("When the lists disagree",{"ask","anilist","myanimelist"},updates.disagree or "ask",
+                        function(v) save_update({disagree=v}) end,nil,{ask="Ask",anilist="AniList wins",myanimelist="MyAnimeList wins"})
+                end
+                if not alone then
+                    local format=updates.score_format or "account"
+                    choice("Score format",{"account","POINT_100","POINT_10_DECIMAL","POINT_10","POINT_5","POINT_3"},format,
+                        function(v) save_update({score_format=v}); entry_draft.score=nil end,
+                        format=="account" and "From AniList · "..(account.score_format and score_formats[account.score_format]
+                            or "not read yet, using 10 points") or nil,score_formats)
+                end
+            end
             choice("Tracking",{"off","manual","ask","auto"},mode,function(v) apply("tracking",{mode=v}) end,
                 nil,tracking_mode_labels)
             if mode=="ask" then
@@ -1275,7 +1543,6 @@ return function(make_sheet, send, options, help)
             switch("Keep offline proposals",tracking.keep_pending==true,function()
                 apply("tracking",{keep_pending=not tracking.keep_pending})
             end)
-            local updates=snap.anilist_updates or {}
             switch("Step through episodes",updates.step~=false,function()
                 request("apply",{category="anilist-updates",values={step=updates.step==false},scope="global"}); refresh()
             end)
@@ -1307,52 +1574,27 @@ return function(make_sheet, send, options, help)
                 review_update(p)
                 row("Later",ui.back); row("Skip this episode",function() service("skip",{proposal=p.key}) end)
             end
-            -- MyAnimeList follows what AniList records, so it has no tracking settings of its own.
-            local mal=snap.mal or {}
-            local mal_account=mal.account or {}
-            heading("MyAnimeList")
-            if mal_account.name then
-                link("MyAnimeList account","https://myanimelist.net/profile/"..mal_account.name,
-                    "Open the connected MyAnimeList profile.",mal_account.name)
-                if mal_account.avatar and mal_account.avatar~="" then list[#list].avatar=mal_account.avatar end
-                local item=row("MyAnimeList connection   "..(mal_account.expired and "Needs reconnecting" or
-                    mal_account.persistent and "Saved on this device" or "This session only"))
-                item.tip="Read only. Saved connections use the operating system's credential store. Session-only connections end when mpv closes."
-            else
-                row("MyAnimeList   Not connected")
-            end
-            if answer.mal_signin then
-                row("Cancel MyAnimeList sign-in",function() request("mal_cancel"); refresh() end)
-            else
-                row(mal_account.name and (mal_account.expired and "Reconnect MyAnimeList" or "Switch MyAnimeList account")
-                    or "Connect MyAnimeList",function() service("mal-connect") end)
-            end
-            if mal_account.name then
-                if (mal.queued or 0)>0 then
-                    row("Waiting MyAnimeList updates   "..mal.queued,function() service("mal-send") end)
-                end
-                row("Disconnect MyAnimeList",function()
-                    confirm("Disconnect MyAnimeList "..mal_account.name.."? Updates still waiting are discarded.",function()
-                        service("mal-disconnect",{forget_queue=true,notice_page="AniList"})
-                    end)
-                end)
-            end
-        elseif page=="Disconnect account" then
-            if not account.name then row("Account   Not signed in"); return list end
-            row("Account   "..account.name)
+            heading(alone and "AniList" or "MyAnimeList")
+            local rest=#list
+            if alone then anilist_rows() else mal_rows() end
+            if alone then for n=rest,#list do list[n].fixed=true end end
+        elseif page=="Disconnect account" or page=="Disconnect MyAnimeList" then
+            local mine=page=="Disconnect MyAnimeList"
+            local user=mine and mal_account or snap.anilist or account
+            local op,args=mine and "mal-disconnect" or "disconnect",{forget_queue=mine or nil,notice_page="AniList"}
+            if not user.name then row("Account   Not signed in"); return list end
+            row("Account   "..user.name)
             row("Keep local watch history",function()
-                confirm("Disconnect "..account.name.."? Keep local watch history and cancel queued updates.",function()
-                    service("disconnect",{notice_page="AniList"}); ui.back()
+                confirm("Disconnect "..user.name.."? Keep local watch history and cancel queued updates.",function()
+                    service(op,args); ui.back()
                 end)
             end)
             row("Forget local watch history",function()
-                confirm("Disconnect "..account.name.." and forget local history? This clears local watch times, cached progress and pending updates.",function()
-                    service("disconnect",{forget_history=true,notice_page="AniList"}); ui.back()
+                confirm("Disconnect "..user.name.." and forget local history? This clears local watch times, cached progress and pending updates.",function()
+                    args.forget_history=true; service(op,args); ui.back()
                 end)
             end)
         elseif page=="Pending updates" then
-            local updates=snap.anilist_updates or {}
-            local function save_update(values) request("apply",{category="anilist-updates",values=values,scope="global"}); refresh() end
             choice("If already on AniList",{"label","remove"},updates.already_done or "label",
                 function(v) save_update({already_done=v}) end,nil,{label="Label it",remove="Remove it"})
             choice("If changed on AniList",{"rebuild","conflict"},updates.changed or "rebuild",
@@ -1470,7 +1712,7 @@ return function(make_sheet, send, options, help)
                     ui.text("Filter this category",filter,function(v) filter=v end)
                 end)
                 if filter~="" then row("Clear search",function() filter="" end) end
-                if cat=="cache" or cat=="watch" or cat=="pending" or cat=="skipped" or cat=="history" or cat=="entry" or cat=="lastfm-queue" then
+                if cat=="cache" or cat=="watch" or cat=="pending" or cat=="skipped" or cat=="history" or cat=="entry" or cat=="lastfm-queue" or cat=="mal-queue" then
                     row("Clear all   "..count,function() clear() end).tip=description.." This applies to every record in this category."
                 end
             end
@@ -1490,10 +1732,10 @@ return function(make_sheet, send, options, help)
                     elseif cat=="lastfm-history" then
                         title,value="Recent scrobbles",tostring(item.tracks or 0)..((item.tracks==1) and " play" or " plays")
                     elseif cat=="watch" or cat=="history" or cat=="pending" or cat=="skipped" or cat=="entry" then
-                        local _,media,episode,cycle=item.scope:match("^(%d+)/(%d+)/(%d+)/(%d+)$")
+                        local _,media,episode,cycle=item.scope:match("^([^/]+)/(%d+)/(%d+)/(%d+)$")
                         if media then title,value="AniList "..media,"Episode "..episode.." · Cycle "..(tonumber(cycle)+1)
                         else
-                            media=item.scope:match("^%d+/(%d+)$")
+                            media=item.scope:match("^[^/]+/(%d+)$")
                             if media then title,value="AniList "..media,label end
                         end
                     end
@@ -1543,6 +1785,10 @@ return function(make_sheet, send, options, help)
             state_row("Discord connection",sdk=="Published" and "Connected" or sdk=="Cleared" and "Card cleared" or sdk,
                 sdk=="Published" and "ok" or (sdk:match("^Error") or sdk:match("timed out")) and "error" or nil)
             if (snap.last_published or 0)>0 then row("Last Discord publish   "..clock_time(snap.last_published)) end
+            for _,user in ipairs({{"AniList account",snap.anilist or {}},{"MyAnimeList account",mal_account}}) do
+                state_row(user[1],user[2].expired and "Needs reconnecting" or user[2].name and "Connected" or "Not connected",
+                    user[2].expired and "warn" or user[2].name and "ok" or nil)
+            end
             state_row("Settings",snap.configured and "Loaded" or "Waiting",snap.configured and "ok" or "warn")
             if options.helper_status then row("Python helper   "..options.helper_status()) end
             -- Hosted services show their last outcome and when it happened.
@@ -1566,10 +1812,17 @@ return function(make_sheet, send, options, help)
             row("Tracking   "..(snap.track_allowed and "Eligible" or "Off or excluded"))
             if answer.last_read then row("Last list read   "..os.date("%H:%M:%S",math.floor(answer.last_read))) end
             if answer.last_write then row("Last list write   "..os.date("%H:%M:%S",math.floor(answer.last_write))) end
+            local synced=account.id and (both and "Both" or site) or "Not connected"
+            row("Tracking list   "..synced,nil,false,nil,"Tracking list")
             row("AniList ID   "..tostring(snap.match or 0)); row("Preset   "..((snap.appearance or {}).preset or "original"))
             row("Account operation   "..(answer.message or "None"))
         end
-        if status then row(status,nil,false,nil,"Message") end
+        if status then row(status,nil,false,nil,"Message").fixed=true end
+        if alone and list_pages[page] then
+            for _,item in ipairs(list) do
+                if not item.fixed then item.label,item.tip=site_words(item.label),site_words(item.tip) end
+            end
+        end
         return list
     end
     ui=make_sheet({sections=sections,rows=rows,refresh=refresh,notice=notice,scale=options.menu_scale,
@@ -1583,6 +1836,7 @@ return function(make_sheet, send, options, help)
                 large_image=type(card.large_image)=="string" and card.large_image:match("^https://") and card.large_image or nil,
                 small_image=type(card.small_image)=="string" and card.small_image:match("^https://") and card.small_image or nil}
         end,
+        page_name=function(page) return list_pages[page] and mal_alone() and site_words(page) or page end,
         animate=options.menu_animations,help=help,changed=clear_notice,position=function()
             return snap.panel_position and snap.panel_position~="" and snap.panel_position or config_position
         end,
@@ -1600,13 +1854,15 @@ return function(make_sheet, send, options, help)
             ui.push("Unapplied changes")
             return false
         end,
-        closed=function() draft={}; edit=nil; edit_base=nil; list_status=nil; pending=nil; clear_notice(); if ui.terminal then mp.set_property("term-status-msg",ui.old_term or "") end end})
+        closed=function() draft={}; edit=nil; edit_base=nil; list_status=nil; entry_draft={}; pending=nil; clear_notice(); if ui.terminal then mp.set_property("term-status-msg",ui.old_term or "") end end})
     ui.update=function(value)
         if not ui.open then return end
         local key=tostring(value.session).."/"..tostring(value.match).."/"..tostring((value.account or {}).generation)
-        if key~=edit_key then edit=nil; edit_base=nil; list_status=nil; pending=nil; draft={}; edit_key=key end
+        if key~=edit_key then edit=nil; edit_base=nil; list_status=nil; entry_draft={}; pending=nil; draft={}; edit_key=key end
         if (snap.session~=value.session or (snap.account or {}).generation~=(value.account or {}).generation)
             and ui.dismiss_choices then ui.dismiss_choices(false) end
+        -- The rows differ by tracked list, so a page opened before the first snapshot starts at its top.
+        if mal_alone()~=((value.account or {}).site=="myanimelist") and ui.memory then ui.memory[ui.page]=nil end
         snap=value
         for page,scope in pairs(scopes) do
             if (snap.save_scopes or {})[page]==scope then scopes[page]=nil end
