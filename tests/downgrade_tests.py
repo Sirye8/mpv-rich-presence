@@ -3,7 +3,7 @@
 
 Usage: python downgrade_tests.py <new package dir> <old package dir> <mpv>
 
-The older release creates the database, then the new build switches it to WAL. The older release must
+The older release creates the database, and the new build uses it in WAL mode. The older release must
 still load it, read every row and save changes, also while a new window has
 it open. Then the new build must load what the older one saved.
 """
@@ -24,7 +24,19 @@ actions = Path(__file__).with_name("menu_actions.lua").resolve()
 # Recent activity keeps these rows out of the watch-retention cleanup in every version.
 NOW = int(time.time())
 SENTINELS = {("watch", "7/8/1/0"): {"seconds": 41, "activity": NOW},
-             ("history", "7/8/1/0"): {"episodes": [1, 2], "activity": NOW}}
+             ("history", "7/8/1/0"): {"episodes": [1, 2], "activity": NOW},
+             # Both sign-ins, settings and updates still waiting to be sent, as v2.10 saves them. The
+             # sign-ins are made up and marked expired, so no window contacts either site.
+             ("account", "current"): {"id": 7, "name": "Viewer", "generation": "a1", "persistent": True, "expired": True},
+             ("mal-account", "current"): {"id": 9, "name": "Viewer", "generation": "m1", "persistent": True, "expired": True},
+             ("pending", "7/8/2/0"): {"key": "7/8/2/0", "media": 8, "episode": 2, "before": 1, "account": "a1", "window": "w",
+                                      "title": "Fixture", "status": None, "revision": "r1", "needs_review": True, "total": 12,
+                                      "base": {"id": 5, "viewer": 7, "media": 8, "progress": 1, "status": "CURRENT",
+                                               "repeat": 0, "updatedAt": 1}, "activity": NOW},
+             ("mal-queue", "80"): {"mal": 80, "media": 8, "status": "CURRENT", "progress": 1, "dates": False,
+                                   "time": NOW, "account": "m1"},
+             ("tracking", "global"): {"mode": "ask", "threshold": 10},
+             ("anilist-updates", "global"): {"step": False, "dates": True, "score_prompt": True}}
 
 
 def install(config, package):
@@ -49,6 +61,8 @@ def run(config, mode, label, wait=None):
         wait()
         process.terminate()
     process.wait(timeout=20)
+    # The helper follows mpv out a moment later. Until then Windows keeps its files locked.
+    time.sleep(2)
     text = log.read_text(encoding="utf-8", errors="replace")
     assert "Configuration complete received from bridge" in text, f"{label}: the plugin did not start\n{text[-4000:]}"
     assert "stack traceback" not in text, f"{label}: a script failed\n{text[-4000:]}"
@@ -59,7 +73,8 @@ def run(config, mode, label, wait=None):
 def check(database, label, journal="wal"):
     with contextlib.closing(sqlite3.connect(database)) as db:
         assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok", f"{label}: integrity check failed"
-        assert db.execute("PRAGMA journal_mode").fetchone()[0] == journal, f"{label}: journal mode changed"
+        if journal:
+            assert db.execute("PRAGMA journal_mode").fetchone()[0] == journal, f"{label}: journal mode changed"
         for (category, scope), value in SENTINELS.items():
             row = db.execute("SELECT value FROM records WHERE category=? AND scope=?", (category, scope)).fetchone()
             assert row and json.loads(row[0]) == value, f"{label}: {category} row lost"
@@ -76,8 +91,9 @@ with tempfile.TemporaryDirectory() as directory:
     run(config, "cancel", "old-first")
     with contextlib.closing(sqlite3.connect(database)) as db, db:
         for (category, scope), value in SENTINELS.items():
-            db.execute("INSERT INTO records VALUES(?,?,?)", (category, scope, json.dumps(value)))
-    check(database, "old first", journal="delete")
+            db.execute("INSERT OR REPLACE INTO records VALUES(?,?,?)", (category, scope, json.dumps(value)))
+    # v2.9 and earlier do not use WAL.
+    check(database, "old first", journal=None)
 
     install(config, new)
     run(config, "apply", "new-first")
