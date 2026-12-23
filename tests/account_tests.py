@@ -2241,6 +2241,24 @@ class TrackingTests(unittest.TestCase):
             with older.transaction():
                 self.assertEqual(sorted(import_settings(older.db,str(path),target=target)[1]),expected)
 
+    def test_v211_settings_wait_for_older_targets_and_sign_ins_stay_out(self):
+        chosen={"list":"myanimelist","disagree":"ask","score_format":"POINT_100","dates":True}
+        self.worker.put("appearance","global",{"button_slots":[{"site":"anilist"},{"site":"myanimelist-profile"}]})
+        self.worker.put("anilist-updates","global",chosen)
+        for category in ("mal-account","mal-queue","mal-id","rate-limit"):
+            self.worker.put(category,"current",{"name":"private"})
+        path=self.worker.directory/"v211.json"
+        export_settings(self.worker.db,str(path))
+        self.assertNotIn("private",path.read_text(encoding="utf-8"))
+        held=["anilist-updates.disagree","anilist-updates.list","anilist-updates.score_format","appearance.button_slots"]
+        for target,expected in (((2,10),held),((2,11),[])):
+            older=Worker(":memory:","older",{})
+            self.addCleanup(older.db.close)
+            older.db.execute("CREATE TABLE records(category TEXT, scope TEXT, value TEXT, PRIMARY KEY(category,scope))")
+            with older.transaction():
+                self.assertEqual(sorted(import_settings(older.db,str(path),target=target)[1]),expected)
+            self.assertEqual(older.get("anilist-updates","global"),{"dates":True} if expected else chosen)
+
     def test_imported_pins_keep_only_https_images(self):
         path=self.worker.directory/"pins.json"
         pin=dict(id=14, name="Fixture", provider="tmdb-tv", kind="tv", cover="https://image.tmdb.org/t/p/w500/a.jpg",

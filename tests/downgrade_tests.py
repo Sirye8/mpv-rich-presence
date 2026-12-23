@@ -98,6 +98,16 @@ with tempfile.TemporaryDirectory() as directory:
     install(config, new)
     run(config, "apply", "new-first")
     assert check(database, "new")["appearance"]["preset"] == "clean"
+    # What this build adds: MyAnimeList's own records and the list choices. The older release must keep them.
+    pending = SENTINELS["pending", "7/8/2/0"]
+    SENTINELS.update({("watch", "mal:9/8/1/0"): {"seconds": 17, "activity": NOW},
+                      ("pending", "mal:9/8/2/0"): dict(pending, key="mal:9/8/2/0", account="m1",
+                                                       base=dict(pending["base"], viewer="mal:9")),
+                      ("anilist-updates", "global"): {"step": False, "dates": True, "score_prompt": True, "list": "both",
+                                                      "disagree": "ask", "score_format": "POINT_100"}})
+    with contextlib.closing(sqlite3.connect(database)) as db, db:
+        for (category, scope), value in SENTINELS.items():
+            db.execute("INSERT OR REPLACE INTO records VALUES(?,?,?)", (category, scope, json.dumps(value)))
 
     install(config, old)
     run(config, "position", "old")
