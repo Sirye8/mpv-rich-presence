@@ -164,13 +164,32 @@ namespace mpvrp
 
     static constexpr auto saved_records = " FROM records WHERE (category IN "
         "('appearance','exclude','privacy','match','tracking','sources','provider','panel','panel-theme','folder-filter','cache','tv-rule','recognition-options','save-scopes','watch-retention','anilist-updates','scrobbling','lastfm-queue','lastfm-history','mal-queue') "
-        "OR (category IN ('watch','pending','history','skipped','entry') AND substr(scope,1,instr(scope,'/')-1)="
-        "CAST((SELECT json_extract(value,'$.id') FROM records WHERE category='account' AND scope='current') AS TEXT))) ";
+        "OR (category IN ('watch','pending','history','skipped','entry') AND substr(scope,1,instr(scope,'/')-1)=?)) ";
+
+    json profile_store::tracking_account() const
+    {
+        auto anilist = get("account", "current");
+        const auto chosen = get("anilist-updates", "global").value("list", std::string{});
+        if (chosen == "anilist" || (chosen != "myanimelist" && anilist.contains("id"))) return anilist;
+        auto account = get("mal-account", "current");
+        if (!account.contains("generation")) return chosen == "myanimelist" ? json::object() : anilist;
+        const auto id = account.value("id", json(nullptr));
+        account["id"] = "mal:" + (id.is_number_integer() && id != 0 ? id.dump() : account.value("name", std::string{}));
+        account["site"] = "myanimelist";
+        return account;
+    }
+
+    std::string profile_store::viewer_key(const json& account)
+    {
+        const auto id = account.value("id", json(nullptr));
+        if (id.is_string()) return id.get<std::string>();
+        return id.is_number_integer() && id > 0 ? id.dump() : std::string{};
+    }
 
     json profile_store::record_counts() const
     {
         auto result = json::object();
-        auto stmt = prepare(db, std::string("SELECT category,count(*)") + saved_records + "GROUP BY category", {});
+        auto stmt = prepare(db, std::string("SELECT category,count(*)") + saved_records + "GROUP BY category", {viewer_key(tracking_account())});
         int code;
         while ((code = sqlite3_step(stmt.get())) == SQLITE_ROW)
             result[column(stmt.get(),0)] = sqlite3_column_int(stmt.get(),1);
@@ -181,7 +200,7 @@ namespace mpvrp
     json profile_store::records(const std::string& category) const
     {
         auto result = json::array();
-        auto stmt = prepare(db, std::string("SELECT category,scope,value") + saved_records + "AND category=? ORDER BY scope", {category});
+        auto stmt = prepare(db, std::string("SELECT category,scope,value") + saved_records + "AND category=? ORDER BY scope", {viewer_key(tracking_account()),category});
         int code;
         while ((code = sqlite3_step(stmt.get())) == SQLITE_ROW)
         {
@@ -224,8 +243,7 @@ namespace mpvrp
     {
         auto rows = json::array();
         auto stmt = prepare(db, "SELECT scope,value FROM records WHERE category='pending' AND "
-            "json_extract(value,'$.account')=(SELECT json_extract(value,'$.generation') FROM records "
-            "WHERE category='account' AND scope='current') ORDER BY rowid");
+            "json_extract(value,'$.account')=? ORDER BY rowid", {tracking_account().value("generation",std::string{})});
         int code;
         while ((code = sqlite3_step(stmt.get())) == SQLITE_ROW)
         {
@@ -280,9 +298,9 @@ namespace mpvrp
         return json::object();
     }
 
-    json profile_store::episode_watch(int viewer, int media, const std::string& episode) const
+    json profile_store::episode_watch(const std::string& viewer, int media, const std::string& episode) const
     {
-        const auto series = std::to_string(viewer) + "/" + std::to_string(media);
+        const auto series = viewer + "/" + std::to_string(media);
         auto stmt = prepare(db, "SELECT value FROM records WHERE category='watch' AND scope=? || "
                                 "COALESCE((SELECT json_extract(value,'$.number') FROM records "
                                 "WHERE category='cycle' AND scope=?),0)", {series + "/" + episode + "/",series});

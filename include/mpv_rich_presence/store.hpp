@@ -24,7 +24,11 @@ namespace mpvrp
         int version() const;
         int settings_revision() const;
         nlohmann::json get(const std::string& category, const std::string& scope) const;
-        nlohmann::json episode_watch(int viewer, int media, const std::string& episode) const;
+        nlohmann::json episode_watch(const std::string& viewer, int media, const std::string& episode) const;
+        // The account whose list is tracked. backend.py's tracker() makes the same choice.
+        nlohmann::json tracking_account() const;
+        // The first part of that account's record keys, empty when none is connected.
+        static std::string viewer_key(const nlohmann::json& account);
         void put(const std::string& category, const std::string& scope, const nlohmann::json& value);
         void put_catalog(const std::string& key, const nlohmann::json& value, int64_t expires,
                          const nlohmann::json& epoch);

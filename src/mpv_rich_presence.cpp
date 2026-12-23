@@ -590,11 +590,11 @@ static nlohmann::json current_ask_proposal(rich_presence_state& state)
     const auto player = state.store->get("player", state.instance_id);
     if (player.value("session", UINT64_MAX) != state.file_session)
         return {};
-    const auto account = state.store->get("account", "current");
-    const int viewer = account.value("id", 0);
+    const auto account = state.store->tracking_account();
+    const auto viewer = profile_store::viewer_key(account);
     const int media = player.value("media", 0);
     const auto episode = player.value("episode", std::string{});
-    if (viewer <= 0 || media <= 0 || account.value("expired", false))
+    if (viewer.empty() || media <= 0 || account.value("expired", false))
         return {};
     {
         std::lock_guard lock(state.anime_mutex);
@@ -1393,7 +1393,7 @@ auto mpv_open_cplugin_impl(mpv_handle* ctx) -> int
         if (player.value("session",UINT64_MAX)!=state.file_session || !player.value("watch",false) ||
             !player.value("watch_episode",false) || total<=0 || player.value("media",0)<=0 ||
             player.value("episode",std::string{})!=std::to_string(total)) return;
-        const auto account=state.store->get("account","current");
+        const auto account=state.store->tracking_account();
         if (!account.contains("generation") || account.value("expired",false)) return;
         const auto duration=player.value("duration",0.0);
         if (duration<=0) return;
@@ -1415,7 +1415,7 @@ auto mpv_open_cplugin_impl(mpv_handle* ctx) -> int
     chrono::steady_clock::time_point next_data_read{}, next_lease_check{};
     nlohmann::json pin_cache = nlohmann::json::object(), auto_cache = nlohmann::json::object(),
         lastfm_track_cache = nlohmann::json::object();
-    std::string anilist_user_cache, lastfm_user_cache;
+    std::string anilist_user_cache, lastfm_user_cache, mal_user_cache;
     // Main event loop
 
     while (true)
@@ -1616,9 +1616,11 @@ auto mpv_open_cplugin_impl(mpv_handle* ctx) -> int
             lastfm_track_cache = state.lastfm_fields ? state.store->get("lastfm-track", state.instance_id) : nlohmann::json::object();
             anilist_user_cache = state.store->get("account","current").value("name",std::string{});
             lastfm_user_cache = state.store->get("lastfm-account","current").value("name",std::string{});
+            mal_user_cache = state.store->get("mal-account","current").value("name",std::string{});
         }
         media.anilist_user = anilist_user_cache;
         media.lastfm_user = lastfm_user_cache;
+        media.mal_user = mal_user_cache;
         if (state.store)
         {
             const auto& pin = pin_cache;
@@ -1919,10 +1921,10 @@ auto mpv_open_cplugin_impl(mpv_handle* ctx) -> int
                     if (key.ends_with("_layout") && value.is_object() && value.contains("preset")) draft.erase(key);
                 draft.merge_patch(state.preview);
             }
-            auto account = state.store ? state.store->get("account","current") : nlohmann::json::object();
+            auto account = state.store ? state.store->tracking_account() : nlohmann::json::object();
             auto episode_watch = nlohmann::json::object();
-            const int viewer = account.value("id",0);
-            if (state.store && state.panel_page=="AniList" && allowed && viewer>0 && watch_episode)
+            const auto viewer = profile_store::viewer_key(account);
+            if (state.store && state.panel_page=="AniList" && allowed && !viewer.empty() && watch_episode)
             {
                 const auto record = state.store->episode_watch(viewer,media.anilist_id,media.episode);
                 // The window that counts watch time can differ from the one publishing to Discord.
@@ -1968,7 +1970,8 @@ auto mpv_open_cplugin_impl(mpv_handle* ctx) -> int
                     {"exception",state.folder_session_exception ? "window" : folder_exception_active(state) ? "file" : "off"}
                 }},
                 {"service",state.store ? state.store->get("response",state.instance_id) : nlohmann::json::object()},
-                {"account",std::move(account)},{"watch_episode",watch_episode},
+                {"account",std::move(account)},
+                {"anilist",state.store ? state.store->get("account","current") : nlohmann::json::object()},{"watch_episode",watch_episode},
                 {"episode_review",episode_review},
                 {"hosted",state.store && state.panel_page=="Diagnostics" ? state.store->get("service-status","global") : nlohmann::json::object()},
                 {"metadata_origin",resolved ? candidate.value("metadata_origin",nlohmann::json::object()) : nlohmann::json::object()},

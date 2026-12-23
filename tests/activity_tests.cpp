@@ -492,8 +492,13 @@ int main(int argc, char** argv)
     show.lastfm_user = "Listener_1";
     if (button(format_activity(show, {{"button_slots",json::array({{{"site","lastfm-profile"}}})}}),0,"url")
         != "https://www.last.fm/user/Listener_1") return 1;
+    show.mal_user = "Viewer-1";
+    profile = format_activity(show, {{"button_slots",json::array({{{"site","myanimelist-profile"}}})}});
+    if (button(profile,0,"url") != "https://myanimelist.net/profile/Viewer-1" ||
+        button(profile,0,"label") != "My MyAnimeList") return 1;
     show.anilist_user.clear();
     show.lastfm_user.clear();
+    show.mal_user.clear();
     if (format_activity(show, {{"button_slots",json::array({{{"site","custom"},{"label","Bad"},{"url","http://example.com"}}})}}).contains("buttons")) return 1;
 
     playback film;
@@ -568,13 +573,33 @@ int main(int argc, char** argv)
         if (queued.size() != 1 || queued.at(0).value("track",std::string{}) != "T" ||
             queued.at(0).value("timestamp",0.0) != 1700000000.0) return 1;
         if (store.records("lastfm-history").at(0).value("tracks",0) != 2) return 1;
-        if (store.episode_watch(7,18,"2").value("elapsed",0.0) != 73.0) return 1;
-        if (store.episode_watch(7,18,"3") != nlohmann::json::object()) return 1;
+        if (store.episode_watch("7",18,"2").value("elapsed",0.0) != 73.0) return 1;
+        if (store.episode_watch("7",18,"3") != nlohmann::json::object()) return 1;
         store.put("cycle","7/18",{{"number",1}});
-        if (!store.episode_watch(7,18,"2").empty()) return 1;
+        if (!store.episode_watch("7",18,"2").empty()) return 1;
         store.put("watch","7/18/2/1",{{"elapsed",10.0},{"first_watched",123000.0},{"last_watched",133000.0}});
-        if (store.episode_watch(7,18,"2").value("last_watched",0.0) != 133000.0) return 1;
-        if (store.episode_watch(8,18,"2").value("elapsed",0.0) != 12.0) return 1;
+        if (store.episode_watch("7",18,"2").value("last_watched",0.0) != 133000.0) return 1;
+        if (store.episode_watch("8",18,"2").value("elapsed",0.0) != 12.0) return 1;
+        // The tracked list decides whose records are used. backend.py's tracker() has the same table.
+        const auto tracked = [&](const char* chosen) {
+            if (*chosen) store.put("anilist-updates","global",{{"list",chosen}});
+            else store.clear("anilist-updates","global");
+            return profile_store::viewer_key(store.tracking_account());
+        };
+        if (tracked("") != "7" || tracked("both") != "7" || tracked("anilist") != "7" || !tracked("myanimelist").empty()) return 1;
+        store.put("mal-account","current",{{"id",9},{"name","Viewer"},{"generation","m1"}});
+        if (tracked("") != "7" || tracked("both") != "7" || tracked("anilist") != "7" || tracked("myanimelist") != "mal:9") return 1;
+        store.put("watch","mal:9/18/2/0",{{"elapsed",31.0}});
+        store.put("pending","mal:9/18/2/0",{{"account","m1"},{"episode",2}});
+        if (store.records("watch").size() != 1 || store.records("watch").at(0).at("scope") != "mal:9/18/2/0" ||
+            store.pending().size() != 1 || store.episode_watch("mal:9",18,"2").value("elapsed",0.0) != 31.0) return 1;
+        const auto anilist = store.get("account","current");
+        store.clear("account","current");
+        if (tracked("") != "mal:9" || tracked("both") != "mal:9" || !tracked("anilist").empty()) return 1;
+        store.put("mal-account","current",{{"name","Viewer"},{"generation","m1"}});
+        if (tracked("") != "mal:Viewer") return 1;
+        store.clear("mal-account","current");
+        store.put("account","current",anilist);
         store.put("player","old-window",{{"session",2}});
         store.put("privacy","global",{{"mode","hidden"},{"block_lookup",true}});
         store.put("privacy","file:/media/track.flac",{{"mode","hidden"},{"block_lookup",true}});

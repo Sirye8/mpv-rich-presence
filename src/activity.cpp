@@ -100,6 +100,11 @@ namespace mpvrp
             static const std::regex name(R"([A-Za-z0-9_-]{1,64})");
             return {"AniList", std::regex_match(m.anilist_user, name) ? "https://anilist.co/user/" + m.anilist_user + "/" : ""};
         }
+        if (site == "myanimelist-profile")
+        {
+            static const std::regex name(R"([A-Za-z0-9_-]{1,64})");
+            return {"MyAnimeList", std::regex_match(m.mal_user, name) ? "https://myanimelist.net/profile/" + m.mal_user : ""};
+        }
         if (site == "lastfm-profile")
         {
             static const std::regex name(R"([A-Za-z0-9_.-]{1,64})");

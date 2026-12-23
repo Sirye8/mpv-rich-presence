@@ -15,8 +15,9 @@ SOURCES = frozenset("auto anime movie-tv movie tv original local tmdb-movie tmdb
 POSITIONS = frozenset(f"{side}-{edge}" for side in ("top", "bottom") for edge in ("left", "center", "right"))
 BUTTON_SITES = frozenset(
     "off provider custom anilist myanimelist tmdb imdb tvmaze wikidata musicbrainz lastfm stream search-youtube search-google"
-    " anilist-profile lastfm-profile".split())
-PROFILE_SITES = {"anilist-profile", "lastfm-profile"}
+    " anilist-profile lastfm-profile myanimelist-profile".split())
+# Profile buttons, with the first release that knows each.
+PROFILE_SITES = {"anilist-profile": (2, 7), "lastfm-profile": (2, 7), "myanimelist-profile": (2, 11)}
 LAYOUTS = frozenset(f"{name}_layout" for name in "anime audio video movie tv recording stream".split())
 APPEARANCE = {
     "preset": {"original", "clean", "detailed", "private"},
@@ -48,6 +49,7 @@ INTRODUCED |= {("appearance", key): (2, 6) for key in ("stream_channel", "stream
 INTRODUCED |= {("recognition-options", "fingerprint"): (2, 6)}
 INTRODUCED |= {("anilist-updates", key): (2, 7) for key in ("step", "already_done", "changed")}
 INTRODUCED |= {("anilist-updates", key): (2, 10) for key in ("dates", "score_prompt")}
+INTRODUCED |= {("anilist-updates", key): (2, 11) for key in ("list", "disagree", "score_format")}
 INTRODUCED |= {("appearance", key): (2, 3) for key in
               "button_slots large_image small_image large_image_url large_text_template small_text_template while_paused pause_timeout".split()}
 
@@ -88,7 +90,9 @@ FIELDS = {
               "episode": integer(1, 9999), "not_anime": bool},
     "watch-retention": {"months": integer(0, 120)},
     "anilist-updates": {"step": bool, "dates": bool, "score_prompt": bool,
-                        "already_done": {"label", "remove"}, "changed": {"rebuild", "conflict"}},
+                        "already_done": {"label", "remove"}, "changed": {"rebuild", "conflict"},
+                        "list": {"anilist", "myanimelist", "both"}, "disagree": {"ask", "anilist", "myanimelist"},
+                        "score_format": {"account", "POINT_100", "POINT_10_DECIMAL", "POINT_10", "POINT_5", "POINT_3"}},
     "save-scopes": {page: {"global", "folder", "file"} for page in
                     ("Appearance", "Recognition & folders", "Privacy & windows", "AniList", "Last.fm")},
 }
@@ -108,7 +112,7 @@ PIN_FIELDS = {
 }
 TV_FIELDS = {"provider": {"tmdb-tv", "tvmaze"}, "hit": dict, "year": str, "dedicated": bool, "titles": strings}
 CATEGORIES = frozenset(FIELDS) | {"provider", "tv-rule"}
-PRIVATE_CATEGORIES = frozenset("account watch cycle history pending skipped entry cache rate job player auto response pin write-intent flight generation watch-completed watch-sweep watch-finished watch-eof cancel refresh search-request signin-request signin-cancel listen lastfm-account lastfm-queue lastfm-history lastfm-status lastfm-track lastfm-cancel service-status step-progress step-cancel".split())
+PRIVATE_CATEGORIES = frozenset("account watch cycle history pending skipped entry cache rate job player auto response pin write-intent flight generation watch-completed watch-sweep watch-finished watch-eof cancel refresh search-request signin-request signin-cancel listen lastfm-account lastfm-queue lastfm-history lastfm-status lastfm-track lastfm-cancel service-status step-progress step-cancel rate-limit mal-account mal-queue mal-id mal-cancel".split())
 
 
 def data_path(path):
@@ -163,8 +167,8 @@ def split_fields(category, value, legacy):
         elif key in rules and (item is not None or category=="provider") and supports(rules[key], item) and not (
             (legacy and INTRODUCED.get((category, key), (0, 0)) > legacy)
             or (legacy and legacy < (2, 6) and category == "panel-theme" and key == "preset" and item == "contrast")
-            or (legacy and legacy < (2, 7) and key == "button_slots" and any(
-                {slot.get("site"), slot.get("fallback")} & PROFILE_SITES for slot in item))
+            or (legacy and key == "button_slots" and any(
+                PROFILE_SITES.get(slot.get(part), (0, 0)) > legacy for slot in item for part in ("site", "fallback")))
             or (legacy == (2, 0) and (category in ("watch-retention", "save-scopes") or
                 (category == "panel-theme" and (key == "method" or (key == "strength" and item > 12)))))
         ):

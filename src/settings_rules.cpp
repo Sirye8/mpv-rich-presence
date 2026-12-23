@@ -63,7 +63,7 @@ namespace mpvrp
                 {
                     static const std::set<std::string> sites{"off","provider","custom","anilist","myanimelist","tmdb","imdb",
                         "tvmaze","wikidata","musicbrainz","lastfm","stream","search-youtube","search-google",
-                        "anilist-profile","lastfm-profile"};
+                        "anilist-profile","myanimelist-profile","lastfm-profile"};
                     if (!val.is_array() || val.size()>2) return false;
                     for (auto& slot : val)
                     {
@@ -92,7 +92,11 @@ namespace mpvrp
             if (category == "watch-retention" && !(key=="months" && val.is_number_integer() && val>=0 && val<=120)) return false;
             if (category == "anilist-updates" && !(((key=="step" || key=="dates" || key=="score_prompt") && val.is_boolean()) ||
                 (key=="already_done" && (val=="label" || val=="remove")) ||
-                (key=="changed" && (val=="rebuild" || val=="conflict")))) return false;
+                (key=="changed" && (val=="rebuild" || val=="conflict")) ||
+                (key=="list" && (val=="anilist" || val=="myanimelist" || val=="both")) ||
+                (key=="disagree" && (val=="ask" || val=="anilist" || val=="myanimelist")) ||
+                (key=="score_format" && (val=="account" || val=="POINT_100" || val=="POINT_10_DECIMAL" ||
+                    val=="POINT_10" || val=="POINT_5" || val=="POINT_3")))) return false;
             if (category == "save-scopes" && !((key=="Appearance" || key=="Recognition & folders" || key=="Privacy & windows" || key=="AniList" || key=="Last.fm") &&
                 (val=="global" || val=="folder" || val=="file"))) return false;
             if (category=="panel-theme")
