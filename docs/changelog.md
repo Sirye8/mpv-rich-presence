@@ -25,6 +25,9 @@ Every change, version by version. The [release notes](https://github.com/Sirye8/
 - **Status on Apply**, **Apply progress** and the separate 1 to 10 score row are replaced by the entry editor. **Now playing** shows the anime with its cover and a **+1** button.
 - Arrows, checks, plus, minus and close signs are now drawn icons instead of text characters, so they look the same with every font. A change such as episode 4 to 5 shows the new value in a pill.
 - Episode counts read "4 of 26" with a progress bar instead of "4 / 26".
+- The ask prompt uses the colors from **Panel look**. It always had the default ones before, even with **High contrast** on.
+- **Apply** on the **Appearance** page is only the button at the bottom, no longer a row as well. The keyboard still reaches it below the last row.
+- Text is measured more closely, so status dots sit next to their text and long titles are cut later.
 - Panel images no longer stay on screen after closing the panel with animations off.
 
 ### Fixed
