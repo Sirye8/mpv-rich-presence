@@ -241,17 +241,19 @@ return function(make_sheet, send, options, help)
     local function undo_text(change,labels)
         if change.removed then return "Removed "..change.title end
         if change.added then return "Added "..change.title end
-        local parts={}
+        -- Names come first, so the text ends with a new value when there is one.
+        local parts,moves={},{}
         for _,key in ipairs({"progress","status","raw","repeat","startedAt","completedAt","notes","private","hiddenFromStatusLists",
             "favourite","priority","tags"}) do
             local was,now=(change.before or {})[key],(change.after or {})[key]
             if was~=nil then
-                if key=="progress" then parts[#parts+1]="episode "..was.." → "..tostring(now)
-                elseif key=="status" then parts[#parts+1]=(labels[was] or "?").." → "..(labels[now] or "?")
+                if key=="progress" then moves[#moves+1]="episode "..was.." → "..tostring(now)
+                elseif key=="status" then moves[#moves+1]=(labels[was] or "?").." → "..(labels[now] or "?")
                 else parts[#parts+1]=undo_names[key] end
             end
         end
         for _,key in ipairs(change.names or {}) do parts[#parts+1]=undo_names[key] end
+        for _,move in ipairs(moves) do parts[#parts+1]=move end
         return change.title.." · "..table.concat(parts,", ")
     end
     local function mal_alone() return (snap.account or {}).site=="myanimelist" end
@@ -562,7 +564,8 @@ return function(make_sheet, send, options, help)
         end
         local function undo_row()
             if not change then return end
-            row("Undo last change   "..undo_text(change,list_status_labels),undo_change)
+            local text=undo_text(change,list_status_labels)
+            row("Undo last change   "..text,undo_change).change=text:find(" → ",1,true)~=nil
         end
         local function review_update(prop,from_list)
             local base=prop.base or {}
@@ -595,9 +598,9 @@ return function(make_sheet, send, options, help)
                     else service("accept",{proposal=prop.key,keep_status=keep}) end
                 end)
             end
-            row(action.."   "..progress,function() submit(false) end,true)
+            row(action.."   "..progress,function() submit(false) end,true).change=true
             if prop.status=="CURRENT" and base.id then
-                row("Update progress only   "..progress,function() submit(true) end)
+                row("Update progress only   "..progress,function() submit(true) end).change=true
             end
         end
         if page=="Menu" then

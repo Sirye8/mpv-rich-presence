@@ -168,7 +168,19 @@ local function verify()
     assert(not find_hit("choice:1") and ui.open,"Moving away should close only the dropdown")
     ui.close()
 
+    -- A changed value is drawn as the old value, an arrow shape and the new value on its own.
     width,height=1280,720
+    local changes=sheet({sections={},animate=false,rows=function()
+        return {{id="one",label="Progress · Episode gap   4 → 7",change=true},{id="two",label="Undo   Show · episode 5 → 6, Planning → Watching",change=true},
+            {id="three",label="Undo   "..string.rep("Long title ",40).."1 → 2",change=true},{id="four",label="Button   TMDB → IMDb"}}
+    end,refresh=function() end,closed=function() end})
+    changes.show("Changes")
+    for _,text in ipairs({"}7\n","}Progress · Episode gap\n","}Show · episode 5 ","}Watching\n","}TMDB ","Long title"}) do
+        assert(paint:find(text,1,true),"A changed value was not drawn: "..text)
+    end
+    assert(not paint:find("→",1,true) and paint:find("\\p3}m ",1,true),"An arrow was drawn as text")
+    changes.close()
+
     local count=3
     local function adjust(delta) count=count+delta end
     local stepper=sheet({sections={},animate=false,rows=function()
@@ -224,7 +236,7 @@ local function verify()
     local wait=timers[#timers]
     wait.killed=true
     wait.fn()
-    assert(paint:find("Options",1,true) and paint:find("• Generic",1,true) and paint:find("Hidden",1,true),
+    assert(paint:find("Options",1,true) and paint:find("Generic",1,true) and not paint:find("•",1,true) and paint:find("Hidden",1,true),
         "Choice help did not show distinct options and the current selection")
     clock=clock+.2
     animation().fn()
@@ -887,7 +899,7 @@ local function verify()
         undo={id="u1",title="Other show",before={progress=4,raw=0},after={progress=5,raw=80},names={}}}
     menu.update(snapshot)
     assert(edit("Save entry"),"Edits of an anime from My list were lost with the file")
-    assert(edit("Undo last change").label=="Undo last change   Other show · episode 4 → 5, score")
+    assert(edit("Undo last change").label=="Undo last change   Other show · score, episode 4 → 5")
     edit("Undo last change").run()
     assert(job.op=="undo" and job.change=="u1")
     snapshot.service.undo={id="u2",title="Other show",removed=true,before={},after={},names={}}
@@ -1022,6 +1034,7 @@ local function verify()
     assert(popup_model.compact and popup_model.position()=="bottom-left")
     assert(popup_model.footer()=="Later · 10 s")
     assert(popup_row("status").label=="Status   Paused → Watching")
+    assert(popup_row("status").change and popup_row("progress").change and not popup_row("update").change)
     popup_row("keep").run()
     assert(popup_request.ask_prompt=="first" and popup_request.job.op=="accept" and popup_request.job.keep_status)
     assert(not popup_row("update") and popup_model.footer():find("Saving",1,true))

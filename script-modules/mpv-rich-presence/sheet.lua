@@ -32,6 +32,7 @@ local function within(ranges,code)
 end
 local function advance(ch)
     if #ch>=2 then
+        if ch=="→" then return 1.18 end
         local code=codepoint(ch)
         if within(zero_width,code) then return 0 end
         if within(wide,code) then return 1 end
@@ -77,32 +78,67 @@ local function box(ass, x,y,r,b, color, opacity, radius, rim, rim_color)
     ass:draw_start(); ass:round_rect_cw(x,y,r,b,radius or 8); ass:draw_stop()
 end
 
--- Icons are filled outlines drawn in panel coordinates, so they look the same with every font.
--- ASS fills each path, so a chevron is a thin six-point shape rather than an open line.
-local function shape(ass, points, color, opacity)
-    ass:new_event(); ass:an(7); ass:pos(0,0)
-    ass:append("{\\shad0\\bord0\\1c&H"..color.."&\\1a&H"..alpha(opacity).."&}")
-    ass:draw_start(); ass:move_to(points[1],points[2])
-    for i=3,#points,2 do ass:line_to(points[i],points[i+1]) end
-    ass:draw_stop()
+-- Icons are drawn in panel coordinates, so they look the same with every font. ASS only fills paths,
+-- so a line is a thin box with round ends, turned around its middle.
+local function stroke(ass, ax,ay,bx,by, color, opacity)
+    local x,y,half=(ax+bx)/2,(ay+by)/2,.9
+    local length=math.sqrt((bx-ax)^2+(by-ay)^2)/2+half
+    ass:new_event(); ass:an(7); ass:pos(x,y)
+    ass:append(string.format("{\\org(%.2f,%.2f)\\frz%.1f\\shad0\\bord0\\1c&H%s&\\1a&H%s&}",
+        x,y,-math.deg(math.atan2(by-ay,bx-ax)),color,alpha(opacity)))
+    ass:draw_start(); ass:round_rect_cw(-length,-half,length,half,half); ass:draw_stop()
+end
+local function badge(ass,cx,cy,size,color,opacity)
+    box(ass,cx-size,cy-size,cx+size,cy+size,color,opacity,size)
 end
 local icons={}
--- Each icon fits a box about 9 px wide, centred on cx,cy.
-function icons.right(ass,cx,cy,color,opacity)
-    local x,y,s,t=cx-3,cy-4.5,4.5,1.7
-    shape(ass,{x,y, x+t,y, x+s+t,y+s, x+t,y+2*s, x,y+2*s, x+s,y+s},color,opacity)
+-- Arrows sit in a soft circle, tinted with the icon's own color so it shows on every row fill.
+local function arrow(lines)
+    return function(ass,cx,cy,color,opacity)
+        badge(ass,cx,cy,9,color,.17*opacity)
+        for _,l in ipairs(lines) do stroke(ass,cx+l[1],cy+l[2],cx+l[3],cy+l[4],color,opacity) end
+    end
 end
-function icons.down(ass,cx,cy,color,opacity)
-    local x,y,s,t=cx-4.5,cy-2.5,4.5,1.7
-    shape(ass,{x,y, x+s,y+s, x+2*s,y, x+2*s,y+t, x+s,y+s+t, x,y+t},color,opacity)
+icons.right=arrow({{-1.5,-3.5,2,0},{2,0,-1.5,3.5}})
+icons.down=arrow({{-3.5,-1.5,0,2},{0,2,3.5,-1.5}})
+icons.external=arrow({{-3,3,3,-3},{-1.5,-3,3,-3},{3,-3,3,1.5}})
+-- Signs are filled circles with the mark cut in a contrasting color.
+function icons.check(ass,cx,cy,color,opacity,mark)
+    badge(ass,cx,cy,7.5,color,opacity)
+    stroke(ass,cx-3.4,cy+.2,cx-1,cy+2.6,mark,opacity)
+    stroke(ass,cx-1,cy+2.6,cx+3.4,cy-2.4,mark,opacity)
 end
-function icons.external(ass,cx,cy,color,opacity)
-    local x,y,s,t=cx-4.5,cy-4.5,9,1.6
-    shape(ass,{x,y+s-t, x+s-t-1.2,y+t+1.2, x+s-1.2,y+t+2.4, x+t,y+s},color,opacity)
-    shape(ass,{x+3.2,y, x+s,y, x+s,y+s-3.2, x+s-t,y+s-3.2, x+s-t,y+t, x+3.2,y+t},color,opacity)
+function icons.empty(ass,cx,cy,color,opacity)
+    box(ass,cx-6.5,cy-6.5,cx+6.5,cy+6.5,color,0,6.5,.75*opacity,color)
 end
-function icons.dot(ass,cx,cy,color,opacity)
-    box(ass,cx-3.5,cy-3.5,cx+3.5,cy+3.5,color,opacity,3.5)
+function icons.current(ass,cx,cy,color,opacity)
+    box(ass,cx-4.5,cy-4.5,cx+4.5,cy+4.5,color,0,4.5,opacity,color)
+    badge(ass,cx,cy,2.5,color,opacity)
+end
+function icons.minus(ass,cx,cy,color,opacity,mark)
+    badge(ass,cx,cy,8.5,color,opacity)
+    stroke(ass,cx-3.6,cy,cx+3.6,cy,mark,opacity)
+end
+function icons.plus(ass,cx,cy,color,opacity,mark)
+    icons.minus(ass,cx,cy,color,opacity,mark)
+    stroke(ass,cx,cy-3.6,cx,cy+3.6,mark,opacity)
+end
+function icons.close(ass,cx,cy,color,opacity,mark)
+    badge(ass,cx,cy,11,color,opacity)
+    stroke(ass,cx-3.4,cy-3.4,cx+3.4,cy+3.4,mark,opacity)
+    stroke(ass,cx+3.4,cy-3.4,cx-3.4,cy+3.4,mark,opacity)
+end
+function icons.dot(ass,cx,cy,color,opacity) badge(ass,cx,cy,3.5,color,opacity) end
+-- An arrow inside text is drawn as part of the line, so it always sits between its words.
+-- The drawing is in quarter pixels and stands on the baseline.
+local function text_arrow(size)
+    local n=size/15*4
+    local function p(...)
+        local out={}
+        for i,v in ipairs({...}) do out[i]=string.format("%d",math.floor(v*n+.5)) end
+        return table.concat(out," ")
+    end
+    return "{\\p3}m "..p(0,3.2).." l "..p(7.4,3.2,4.9,.7,6,-.4,10.4,4,6,8.4,4.9,7.3,7.4,4.8,0,4.8).."{\\p0}"
 end
 
 -- The user's osd-font, so text looks like mpv's own OSD. With mpv's default font, Windows keeps
@@ -120,6 +156,7 @@ function update_font()
     font_scale=name=="Segoe UI" and 1 or 1.1
 end
 local function label(ass, x,y, text, size, color, opacity, align, bold, clip)
+    text=text:gsub("→"," "..text_arrow(size).." ")
     ass:new_event(); ass:an(align or 7); ass:pos(x,y)
     ass:append("{\\fn"..font.."\\fs"..size.."\\b"..(bold and 1 or 0).."\\bord0\\shad0\\q2\\1c&H"..color..
         "&\\alpha&H"..alpha(opacity).."&"..(clip or "").."}"..text)
@@ -312,6 +349,16 @@ return function(model)
         label(ass,align_right and r or x-shift,y,cell.full,size,color,opacity,align_right and 9 or nil,bold,clip)
     end
 
+    -- "4 → 5" with the last new value in a pill at the edge of the row.
+    local function draw_change(ass,item,y,fill,ink,quiet,opacity)
+        local before,new=item.value_text:match("^(.+) → (.-)$")
+        local r=item.value_right
+        local x=r-math.max(22,measure(new,14)+16)
+        box(ass,x,y-1,r,y+17,fill,opacity,9)
+        label(ass,(x+r)/2,y,escape(new),14,ink,opacity,8,true)
+        label(ass,x-6,y,escape(before).." →",14,quiet,opacity,9)
+    end
+
     -- Accent for what is watched. Without a known total there is nothing to measure against.
     local function progress_bar(ass,x,y,r,progress,total,opacity)
         if not total or total<=0 then return end
@@ -379,7 +426,7 @@ return function(model)
                         if chosen then box(ass,cx-2,cy-1,cr+2,cb+1,theme.accent,0,9,.9*content,theme.accent) end
                         label(ass,(cx+cr-(cell.dropdown and 14 or 0))/2,cy+6+rise,fit(cell.title,13,cr-cx-(cell.dropdown and 24 or 6)),13,
                             fill and theme.ink or theme.text,content,8,cell.selected)
-                        if cell.dropdown then icons.down(ass,cr-13,cy+14+rise,theme.accent,.85*content) end
+                        if cell.dropdown then icons.down(ass,cr-13,cy+14+rise,fill and theme.ink or theme.accent,content) end
                     end
                 end
             elseif item.plain then
@@ -417,10 +464,9 @@ return function(model)
                 for _,button in ipairs(item.stepper) do
                     local active=hovered==button.key and motion.hover or 0
                     local down=pressed==button.key
-                    if active>0 or down then box(ass,button.x+2,y+5,button.r-2,b-5,theme.focus,(down and 1 or .9*active)*content,9) end
                     local cx,cy=(button.x+button.r)/2,(y+b)/2
-                    box(ass,cx-5,cy-.9,cx+5,cy+.9,theme.accent,content,.5)
-                    if button==plus then box(ass,cx-.9,cy-5,cx+.9,cy+5,theme.accent,content,.5) end
+                    if active>0 or down then badge(ass,cx,cy,11,theme.accent,(down and .5 or .3*active)*content) end
+                    icons[button==plus and "plus" or "minus"](ass,cx,cy,theme.accent,content,theme.ink)
                 end
                 label(ass,(minus.r+plus.x)/2,y+5+rise,escape(item.value_text),15,item.changed and theme.accent or theme.text,content,8,true)
             elseif item.slider then
@@ -459,14 +505,18 @@ return function(model)
                 -- Accent marks what can be changed. Read-only values use body text, status its own color.
                 local status = item.status and (theme[item.status] or default_theme[item.status])
                 local color = item.primary and theme.ink or status or (item.disabled and theme.text or theme.accent)
-                draw_cell(ass,item,item.value,item.label_right+12,y+6+rise,item.value_right,14,color,content,true)
+                if item.change and item.value.overflow==0 then
+                    local filled=item.primary or is_pressed
+                    draw_change(ass,item,y+6+rise,filled and theme.ink or theme.accent,filled and theme.accent or theme.ink,
+                        filled and theme.ink or theme.muted,content)
+                else draw_cell(ass,item,item.value,item.label_right+12,y+6+rise,item.value_right,14,color,content,true) end
                 if status then
                     local start=item.value.overflow>0 and item.label_right+12 or item.value_right-measure(item.value_text,14)
                     icons.dot(ass,start-8,y+14+rise,status,content)
                 end
             end
             if item.icon then
-                icons[item.icon](ass,r-14,y+14+rise,theme.accent,.85*content)
+                icons[item.icon](ass,r-17,y+14+rise,is_pressed and theme.ink or theme.accent,content)
             end
             if item.toggle~=nil then
                 local sx = r-46
@@ -478,9 +528,13 @@ return function(model)
         for _,item in ipairs(layout.footer) do
             local emphasis = hovered==item.key and motion.hover or 0
             local inset = pressed==item.key and 1 or 0
-            box(ass,item.x+inset,item.y+inset,item.r-inset,item.b-inset,
-                item.primary and theme.accent or theme.hover,(item.primary and .95 or .38+.48*emphasis)*shell)
-            label(ass,item.x+12,item.y+5+inset,escape(item.title),14,item.primary and theme.ink or theme.accent,shell,nil,true)
+            if item.icon then
+                icons[item.icon](ass,(item.x+item.r)/2,(item.y+item.b)/2+inset,theme.hover,(.7+.3*emphasis)*shell,theme.text)
+            else
+                box(ass,item.x+inset,item.y+inset,item.r-inset,item.b-inset,
+                    item.primary and theme.accent or theme.hover,(item.primary and .95 or .38+.48*emphasis)*shell)
+                label(ass,item.x+12,item.y+5+inset,escape(item.title),14,item.primary and theme.ink or theme.accent,shell,nil,true)
+            end
         end
         if layout.scroll then
             local scroll = layout.scroll
@@ -531,8 +585,9 @@ return function(model)
                 if emphasis>0 then box(ass,item.x,item.y+y_offset,item.r,item.b+y_offset,theme.focus,emphasis*opacity,7) end
                 local color=item.disabled and theme.muted or item.selected and theme.accent or theme.text
                 local item_opacity=item.disabled and .58*opacity or opacity
-                if item.selected then label(ass,item.x+8,item.y+6+y_offset,"✓",14,color,item_opacity) end
-                draw_cell(ass,item,item.display,item.x+29,item.y+5+y_offset,item.r-8,15,color,item_opacity,false,item.selected)
+                icons[item.selected and "check" or "empty"](ass,item.x+15,item.y+14+y_offset,
+                    item.selected and theme.accent or theme.muted,item_opacity,theme.ink)
+                draw_cell(ass,item,item.display,item.x+31,item.y+5+y_offset,item.r-8,15,color,item_opacity,false,item.selected)
             end
             if popup.scroll then
                 local bar=popup.scroll
@@ -549,6 +604,7 @@ return function(model)
                 local line_y=line.y-tip.scroll
                 if line_y>=8 and line_y+line.size+3<=tip.height-(tip.max_scroll>0 and 25 or 4) then
                     label(ass,tip.x+line.x,y+line_y,line.text,line.size,line.color,opacity,nil,line.bold)
+                    if line.current then icons.current(ass,tip.x+17,y+line_y+7,line.color,opacity) end
                 end
             end
             if tip.max_scroll>0 then
@@ -664,10 +720,11 @@ return function(model)
             for _,option in ipairs(options) do
                 local color = option.selected and theme.accent or theme.text
                 local name = option.label:sub(1,1):upper()..option.label:sub(2):gsub("-", " ")
-                local marker = option.selected and "• " or ""
-                local option_label=wrap(marker..name,column-16,13)
+                local indent = option.selected and 15 or 0
+                local option_label=wrap(name,column-16-indent,13)
                 for i,value in ipairs(option_label) do
-                    line(value,12,height+(i-1)*16,13,color,true)
+                    line(value,12+indent,height+(i-1)*16,13,color,true)
+                    lines[#lines].current=option.selected and i==1
                 end
                 local detail = wrap(option.detail,description_width,13)
                 for i,value in ipairs(detail) do
@@ -1025,6 +1082,7 @@ return function(model)
             item.focused,item.disabled,item.primary,item.toggle,item.adjust,item.plain = mem.focus==i and not ui.sidebar,row.disabled,row.primary,row.toggle,row.adjust,row.plain
             item.editor,item.dropdown,item.heading,item.status=row.editor,row.dropdown,row.heading,row.status
             item.avatar=row.avatar
+            item.change=row.change
             if row.media then
                 local m=row.media
                 local h=tall-y-8
@@ -1042,7 +1100,7 @@ return function(model)
             item.action=item.fn~=nil and not item.icon and not row.adjust and not row.stepper and row.toggle==nil and not row.primary
                 and not item.media and not item.slider
             local label_left=item.x+(row.plain and 5 or 13)
-            local inset=row.avatar and 52 or item.icon and 26 or 11
+            local inset=row.avatar and 52 or item.icon and 33 or 11
             item.label_right=item.r-inset
             if row.toggle~=nil then
                 item.label_right=item.r-49
@@ -1050,7 +1108,7 @@ return function(model)
                 item.value_right=item.label_right
                 local space=item.value_right-label_left-12
                 local title_width=measure(title,15)+6
-                local value_width=measure(value,14)+4+(row.status and 13 or 0)
+                local value_width=measure(value,14)+4+(row.status and 13 or row.change and 18 or 0)
                 local value_space=math.min(value_width,space-math.min(title_width,math.floor(space*.48)))
                 item.label_right=item.value_right-value_space-12
                 item.value=display(value,14,value_space)
@@ -1068,8 +1126,8 @@ return function(model)
             local save=hit(layout.footer,mid+3,bottom-35,right-8,bottom-7,"save","save",function() stop_edit(true) end,"Done","Use the entered value.")
             save.primary=true
         elseif model.compact then
-            hit(layout.footer,right-38,top+6,right-8,top+34,"close","close",ui.close,"×",
-                "Dismiss this prompt and keep the update for later.")
+            hit(layout.footer,right-38,top+6,right-8,top+34,"close","close",ui.close,"Close",
+                "Dismiss this prompt and keep the update for later.").icon="close"
             hit(layout.footer,pane+8,bottom-35,right-8,bottom-7,"later","later",ui.close,
                 model.footer()..(ui.keyboard and "" or " · Tab for keys"),
                 "Keep this update for later and let mpv continue.")
@@ -1119,7 +1177,7 @@ return function(model)
                 local size=visible*step+pad*2
                 local edge=anchor.r
                 local width=190
-                for _,entry in ipairs(dropdown.entries) do width=math.max(width,measure(entry.label,15)+56) end
+                for _,entry in ipairs(dropdown.entries) do width=math.max(width,measure(entry.label,15)+58) end
                 width=math.min(width,anchor.cell and inner or anchor.r-anchor.x,320)
                 if anchor.cell then edge=math.max(anchor.r,pane+8+width) end
                 local y=upward and anchor.y-gap-size or anchor.b+gap
@@ -1137,7 +1195,7 @@ return function(model)
                     local top=y+pad+(i-dropdown.top)*step
                     local item=hit(popup.rows,popup.x+pad,top,edge-(dropdown.limit>1 and 11 or pad),top+step-1,
                         i,"choice:"..i,not entry.disabled and function() choose_entry(i) end or nil,entry.label,entry.detail)
-                    item.display=display(entry.label,15,width-53)
+                    item.display=display(entry.label,15,width-55)
                     item.focused,item.selected,item.disabled=i==dropdown.focus,entry.selected,entry.disabled
                 end
                 if dropdown.limit>1 then

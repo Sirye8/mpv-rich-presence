@@ -76,8 +76,8 @@ return function(make_sheet, send, options, review_entry)
             local p=prompt.proposal
             local base=p.base or {}
             local rows={}
-            local function row(id,label,tip,action,primary)
-                rows[#rows+1]={id=id,label=named(label),tip=named(tip),run=action,disabled=not action,primary=primary}
+            local function row(id,label,tip,action,primary,change)
+                rows[#rows+1]={id=id,label=named(label),tip=named(tip),run=action,disabled=not action,primary=primary,change=change}
             end
             if p.review_only then
                 row("episode",p.title or "Anime","The AniList entry currently matched to this file.")
@@ -92,12 +92,12 @@ return function(make_sheet, send, options, review_entry)
             local progress=tostring(p.before).." → "..p.episode
             row("episode",(p.title and p.title~="" and p.title or "Anime").."   Episode "..p.episode,
                 "The AniList entry and episode selected by recognition.")
-            row("progress","Progress   "..progress..(p.episode>p.before+1 and " · Episode gap" or ""),
-                "Review the absolute progress value before updating AniList.")
+            row("progress","Progress"..(p.episode>p.before+1 and " · Episode gap" or "").."   "..progress,
+                "Review the absolute progress value before updating AniList.",nil,nil,true)
             if p.status then
                 local status=(statuses[base.status] or "New entry").." → "..statuses[p.status]
                 if p.repeat_count then status=status.." · Rewatches "..(base["repeat"] or 0).." → "..p.repeat_count end
-                row("status","Status   "..status,"The list status and rewatch count that this update would set.")
+                row("status","Status   "..status,"The list status and rewatch count that this update would set.",nil,nil,true)
             end
             if notice then row("notice",notice,"Result of the last update attempt.") end
             if not busy then
