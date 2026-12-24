@@ -186,7 +186,13 @@ def read_anime(token, mal_id, opener=None):
     if not isinstance(result, dict):
         raise MalError("MyAnimeList returned an incomplete entry.")
     status = result.get("my_list_status")
-    return status if isinstance(status, dict) else {}, result.get("num_episodes") or 0
+    status = dict(status) if isinstance(status, dict) else {}
+    # MyAnimeList takes notes and tags as plain text but answers with them HTML-encoded.
+    if status.get("comments"):
+        status["comments"] = html.unescape(status["comments"])
+    if status.get("tags"):
+        status["tags"] = [html.unescape(tag) for tag in status["tags"]]
+    return status, result.get("num_episodes") or 0
 
 
 # What tells whether an entry is still as this plugin left it. MyAnimeList may shorten notes and reorder tags.
