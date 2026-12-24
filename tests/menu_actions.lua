@@ -30,6 +30,8 @@ elseif mode=="custom" then
     actions={"menu","DOWN","DOWN","DOWN","DOWN","ENTER","DOWN","DOWN","ENTER","ESC","END","ENTER"}
 else actions[#actions+1]="ESC" end
 actions[#actions+1]="ESC"
+-- The panel opens before its data arrives. A busy machine needs a moment before the first key.
+for _=1,6 do table.insert(actions,2,"") end
 local index=0
 mp.add_timeout(.5,function()
     local timer
@@ -37,6 +39,7 @@ mp.add_timeout(.5,function()
         index=index+1
         local key=actions[index]
         if key=="menu" then mp.commandv("script-message-to","mpv_rich_presence","menu","Appearance")
+        elseif key=="" then return
         elseif key then mp.commandv("keypress",key)
         -- A busy machine needs a moment to save the last change.
         elseif index>#actions+6 then timer:kill(); mp.commandv("quit","0") end
