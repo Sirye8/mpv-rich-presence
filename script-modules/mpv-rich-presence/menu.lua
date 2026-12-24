@@ -823,7 +823,7 @@ return function(make_sheet, send, options, help)
             opens(row("Panel look",function() ui.push("Panel look") end))
             row("Apply",function()
                 if apply("appearance",edits()) then draft={}; replace=false; ui.back() end
-            end,true)
+            end,true).docked=true
         elseif page=="Unapplied changes" then
             local leave=unapplied
             row("Your card edits for "..layout_names[layout].." are not saved.",nil,false,nil,"Unapplied summary")
@@ -1756,7 +1756,7 @@ return function(make_sheet, send, options, help)
                     local more=row((more_open and "Fewer fields" or "More fields").."   "..(hidden>0 and hidden.." changed · " or "")
                         ..(alone and "Notes, priority, tags" or tagged and "Notes, privacy, favourite, tags" or "Notes, privacy, favourite"),
                         function() more_open=not more_open end,false,nil,"More fields")
-                    more.dropdown=not more_open
+                    more.dropdown,more.expanded=not more_open,more_open
                     if more_open then
                         -- The editor is one line, so line breaks are shown as a mark and turned back afterwards.
                         row("Notes   "..shown("notes",plain),function()

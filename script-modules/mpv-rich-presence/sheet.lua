@@ -30,37 +30,42 @@ local function within(ranges,code)
     end
     return false
 end
+-- Widths of the characters from space to ~ in Segoe UI, in thousandths of the text size.
+local widths={206,214,295,444,405,615,602,173,227,227,314,514,163,301,163,293,405,405,405,405,405,405,405,405,
+    405,405,163,163,514,514,514,337,718,485,431,465,527,380,367,516,534,200,268,436,354,675,562,567,
+    421,567,450,399,394,517,467,702,443,416,429,227,285,227,514,312,202,383,442,347,443,393,235,443,
+    425,182,182,374,182,648,425,441,442,443,261,319,255,425,360,543,345,364,340,227,180,227,514}
 local function advance(ch)
     if #ch>=2 then
         if ch=="→" then return 1.18 end
+        if ch=="·" or ch=="’" then return .17 end
         local code=codepoint(ch)
         if within(zero_width,code) then return 0 end
         if within(wide,code) then return 1 end
-        return #ch==2 and .47 or .6
+        return (#ch>2 or code>=0x0400) and .6 or .47
     end
-    if ch:match("[ ilI1%.,:;'!|]") then return .23 end
-    if ch:match("[MWmw@%%&]") then return .64 end
-    if ch:match("%u") then return .49 end
-    return .42
+    return (widths[ch:byte()-31] or 420)/1000
 end
 local font_scale=1
 local update_font
-local function measure(text,size)
+local bold_scale=1.08
+local function measure(text,size,bold)
     local width=0
     for ch in text:gmatch(utf8_char) do width=width+advance(ch) end
-    return math.ceil(width*size*font_scale)
+    return math.ceil(width*size*font_scale*(bold and bold_scale or 1))
 end
-local function display(text,size,space)
+local function display(text,size,space,bold)
     text=tostring(text or ""):gsub("[%c]", " ")
-    local overflow=measure(text,size)-space
+    local overflow=measure(text,size,bold)-space
     return {full=escape(text),overflow=overflow>0 and overflow+3 or 0}
 end
-local function fit(text,size,space)
+local function fit(text,size,space,bold)
     text=tostring(text or ""):gsub("[%c]", " ")
-    if measure(text,size)<=space then return escape(text) end
-    local chars, remaining={}, math.max(0,space-size)
+    if measure(text,size,bold)<=space then return escape(text) end
+    local scale=size*font_scale*(bold and bold_scale or 1)
+    local chars, remaining={}, math.max(0,space-.7*scale)
     for ch in text:gmatch(utf8_char) do
-        remaining=remaining-advance(ch)*size*font_scale
+        remaining=remaining-advance(ch)*scale
         if remaining<0 then break end
         chars[#chars+1]=ch
     end
@@ -101,6 +106,7 @@ local function arrow(lines)
 end
 icons.right=arrow({{-1.5,-3.5,2,0},{2,0,-1.5,3.5}})
 icons.down=arrow({{-3.5,-1.5,0,2},{0,2,3.5,-1.5}})
+icons.up=arrow({{-3.5,2,0,-1.5},{0,-1.5,3.5,2}})
 icons.external=arrow({{-3,3,3,-3},{-1.5,-3,3,-3},{3,-3,3,1.5}})
 -- Signs are filled circles with the mark cut in a contrasting color.
 function icons.check(ass,cx,cy,color,opacity,mark)
@@ -142,7 +148,7 @@ local function text_arrow(size)
 end
 
 -- The user's osd-font, so text looks like mpv's own OSD. With mpv's default font, Windows keeps
--- Segoe UI, whose widths the table above holds; other fonts are measured a little wider, so text
+-- Segoe UI, whose widths the table above holds; other fonts are measured wider, so text
 -- is cut with an ellipsis rather than drawn past its column. The name goes inside an ASS tag, so
 -- braces and backslashes are dropped from it.
 local font="sans-serif"
@@ -153,7 +159,7 @@ function update_font()
         name=package.config:sub(1,1)=="\\" and "Segoe UI" or "sans-serif"
     end
     font=name
-    font_scale=name=="Segoe UI" and 1 or 1.1
+    font_scale=name=="Segoe UI" and 1 or 1.25
 end
 local function label(ass, x,y, text, size, color, opacity, align, bold, clip)
     text=text:gsub("→"," "..text_arrow(size).." ")
@@ -210,7 +216,7 @@ local function draw_card(ass,place,opacity)
     local space=x+w-14-text_x
     local line_y=image_y
     for _,line in ipairs(card_lines(card)) do
-        label(ass,text_x,line_y,fit(line[1],line[2],space),line[2],line[3],opacity,nil,line[4])
+        label(ass,text_x,line_y,fit(line[1],line[2],space,line[4]),line[2],line[3],opacity,nil,line[4])
         line_y=line_y+19
     end
     local now=os.time()*1000
@@ -230,7 +236,7 @@ local function draw_card(ass,place,opacity)
     local button_y=y+40+math.max(card_image,place.text_height)+14
     for _,button in ipairs(card.buttons or {}) do
         box(ass,x+14,button_y,x+w-14,button_y+32,discord.button,opacity,6)
-        label(ass,x+w/2,button_y+16,fit(button.label,14,w-40),14,discord.text,opacity,5,true)
+        label(ass,x+w/2,button_y+16,fit(button.label,14,w-40,true),14,discord.text,opacity,5,true)
         button_y=button_y+38
     end
 end
@@ -296,7 +302,7 @@ return function(model)
         end
         local lines={{used=0}}
         for i,cell in ipairs(row.cells) do
-            local w=math.min(width,measure(cell.label,13)+(cell.dropdown and 34 or 18))
+            local w=math.min(width,measure(cell.label,13,true)+(cell.dropdown and 34 or 18))
             local line=lines[#lines]
             if #line>0 and line.used+5+w>width then line={used=0}; lines[#lines+1]=line end
             line.used=line.used+w+(#line>0 and 5 or 0)
@@ -353,7 +359,7 @@ return function(model)
     local function draw_change(ass,item,y,fill,ink,quiet,opacity)
         local before,new=item.value_text:match("^(.+) → (.-)$")
         local r=item.value_right
-        local x=r-math.max(22,measure(new,14)+16)
+        local x=r-math.max(22,measure(new,14,true)+16)
         box(ass,x,y-1,r,y+17,fill,opacity,9)
         label(ass,(x+r)/2,y,escape(new),14,ink,opacity,8,true)
         label(ass,x-6,y,escape(before).." →",14,quiet,opacity,9)
@@ -424,7 +430,7 @@ return function(model)
                         local fill=cell.selected or pressed==cell.key
                         box(ass,cx,cy+1,cr,cb-1,fill and theme.accent or theme.hover,(fill and .94 or .5+.42*hot)*content,8)
                         if chosen then box(ass,cx-2,cy-1,cr+2,cb+1,theme.accent,0,9,.9*content,theme.accent) end
-                        label(ass,(cx+cr-(cell.dropdown and 14 or 0))/2,cy+6+rise,fit(cell.title,13,cr-cx-(cell.dropdown and 24 or 6)),13,
+                        label(ass,(cx+cr-(cell.dropdown and 14 or 0))/2,cy+6+rise,fit(cell.title,13,cr-cx-(cell.dropdown and 28 or 6),cell.selected),13,
                             fill and theme.ink or theme.text,content,8,cell.selected)
                         if cell.dropdown then icons.down(ass,cr-13,cy+14+rise,fill and theme.ink or theme.accent,content) end
                     end
@@ -512,7 +518,7 @@ return function(model)
                 else draw_cell(ass,item,item.value,item.label_right+12,y+6+rise,item.value_right,14,color,content,true) end
                 if status then
                     local start=item.value.overflow>0 and item.label_right+12 or item.value_right-measure(item.value_text,14)
-                    icons.dot(ass,start-8,y+14+rise,status,content)
+                    icons.dot(ass,start-10,y+14+rise,status,content)
                 end
             end
             if item.icon then
@@ -533,6 +539,7 @@ return function(model)
             else
                 box(ass,item.x+inset,item.y+inset,item.r-inset,item.b-inset,
                     item.primary and theme.accent or theme.hover,(item.primary and .95 or .38+.48*emphasis)*shell)
+                if item.focused then box(ass,item.x-3,item.y-3,item.r+3,item.b+3,theme.accent,0,10,.9*shell,theme.accent) end
                 label(ass,item.x+12,item.y+5+inset,escape(item.title),14,item.primary and theme.ink or theme.accent,shell,nil,true)
             end
         end
@@ -668,17 +675,19 @@ return function(model)
         end
     end
 
-    local function wrap(text, width, size)
+    local function wrap(text, width, size, bold)
+        if bold then width=width/bold_scale end
+        local space=advance(" ")*size*font_scale
         local lines,line,used = {},"",0
         for word in text:gmatch("%S+") do
             local length=measure(word,size)
-            if line~="" and used+length+size*.23>width then
+            if line~="" and used+length+space>width then
                 lines[#lines+1]=line
                 line,used="",0
             end
             if length>width then
                 for ch in word:gmatch(utf8_char) do
-                    local pixels=advance(ch)*size
+                    local pixels=advance(ch)*size*font_scale
                     if used+pixels>width and line~="" then
                         lines[#lines+1]=line
                         line,used="",0
@@ -686,7 +695,7 @@ return function(model)
                     line,used=line..ch,used+pixels
                 end
             else
-                if line~="" then line,used=line.." ",used+size*.23 end
+                if line~="" then line,used=line.." ",used+space end
                 line,used=line..word,used+length
             end
         end
@@ -701,7 +710,7 @@ return function(model)
         local function line(text,x,y,size,color,bold)
             lines[#lines+1]={text=escape(text),x=x,y=y,size=size,color=color,bold=bold}
         end
-        for _,value in ipairs(wrap(target.tip_title or target.caption or target.title,width-28,15)) do
+        for _,value in ipairs(wrap(target.tip_title or target.caption or target.title,width-28,15,true)) do
             line(value,12,height,15,theme.accent,true)
             height=height+19
         end
@@ -721,7 +730,7 @@ return function(model)
                 local color = option.selected and theme.accent or theme.text
                 local name = option.label:sub(1,1):upper()..option.label:sub(2):gsub("-", " ")
                 local indent = option.selected and 15 or 0
-                local option_label=wrap(name,column-16-indent,13)
+                local option_label=wrap(name,column-16-indent,13,true)
                 for i,value in ipairs(option_label) do
                     line(value,12+indent,height+(i-1)*16,13,color,true)
                     lines[#lines].current=option.selected and i==1
@@ -963,7 +972,8 @@ return function(model)
         local inner=right-pane-16
         local spans,places,total={},{},0
         for i,row in ipairs(rows) do
-            spans[i]=row.span or 1
+            -- A docked row is the last one. It is drawn only as the footer button, where the keyboard reaches it too.
+            spans[i]=row.docked and 0 or row.span or 1
             if row.cells then spans[i],places[i]=cell_layout(row,inner,available) end
             total=total+spans[i]
         end
@@ -993,7 +1003,7 @@ return function(model)
         local previous = layout
         layout = {w=math.floor(w),h=math.floor(h),left=left,top=top,right=right,bottom=bottom,pane=pane,wide=wide,
             min_top=min_top,max_bottom=max_bottom,
-            title=fit(editing and editing.prompt or (ui.page=="Menu" and "Rich Presence" or named(ui.page)),20,right-pane-(model.compact and 57 or 36)),
+            title=fit(editing and editing.prompt or (ui.page=="Menu" and "Rich Presence" or named(ui.page)),20,right-pane-(model.compact and 57 or 36),true),
             page=ui.page,direction=previous and previous.direction or 1,
             bounds=bounds_key,focus=mem.id,nav={},rows={},footer={},cells={},covers={}}
         ui.hits={}
@@ -1026,8 +1036,9 @@ return function(model)
             while last_row(mem.top)<mem.focus do mem.top=mem.top+1 end
             mem.reveal=nil
         end
-        local used=0
-        for i=mem.top,last_row(mem.top) do
+        local used,last=0,last_row(mem.top)
+        if rows[last] and rows[last].docked then last=last-1 end
+        for i=mem.top,last do
             local row=rows[i]
             local y=top+44+used*row_step
             local tall=y+spans[i]*row_step-(row_step-row_height)
@@ -1096,7 +1107,7 @@ return function(model)
             if item.stepper or item.slider or item.media or item.cells then value=nil end
             -- A chevron only where a row opens a page; dropdowns and links get their own glyph.
             item.icon=not row.disabled and not row.primary and row.toggle==nil and
-                (row.link and "external" or row.dropdown and "down" or row.opens and "right") or nil
+                (row.link and "external" or row.expanded and "up" or row.dropdown and "down" or row.opens and "right") or nil
             item.action=item.fn~=nil and not item.icon and not row.adjust and not row.stepper and row.toggle==nil and not row.primary
                 and not item.media and not item.slider
             local label_left=item.x+(row.plain and 5 or 13)
@@ -1107,16 +1118,16 @@ return function(model)
             elseif value then
                 item.value_right=item.label_right
                 local space=item.value_right-label_left-12
-                local title_width=measure(title,15)+6
-                local value_width=measure(value,14)+4+(row.status and 13 or row.change and 18 or 0)
+                local title_width=measure(title,15,row.primary)+6
+                local value_width=measure(value,14)+4+(row.status and 17 or row.change and 18 or 0)
                 local value_space=math.min(value_width,space-math.min(title_width,math.floor(space*.48)))
                 item.label_right=item.value_right-value_space-12
                 item.value=display(value,14,value_space)
             end
-            item.display=display(item.caption,15,item.label_right-label_left-6)
+            item.display=display(item.caption,15,item.label_right-label_left-6,row.primary)
             if item.media then
                 local m=item.media
-                item.display=display(row.media.title,m.large and 18 or 15,(step and step.x-10 or item.r-11)-(m.cover.x+m.cover.w+11))
+                item.display=display(row.media.title,m.large and 18 or 15,(step and step.x-10 or item.r-11)-(m.cover.x+m.cover.w+11),true)
                 item.icon,item.tip_title=nil,row.media.title
             end
         end
@@ -1134,10 +1145,10 @@ return function(model)
         elseif ui.page=="Appearance" then
             local mid=(pane+right)/2
             hit(layout.footer,pane+8,bottom-35,mid-3,bottom-7,"cancel","cancel",function() ui.back(true) end,"Cancel","Discard the unsaved preview.")
-            for _,row in ipairs(rows) do
-                if row.label=="Apply" then
+            for i,row in ipairs(rows) do
+                if row.docked then
                     local apply=hit(layout.footer,mid+3,bottom-35,right-8,bottom-7,"apply","apply",row.run,"Apply",row.tip)
-                    apply.primary=true
+                    apply.primary,apply.focused=true,mem.focus==i and not ui.sidebar
                     break
                 end
             end
@@ -1177,7 +1188,7 @@ return function(model)
                 local size=visible*step+pad*2
                 local edge=anchor.r
                 local width=190
-                for _,entry in ipairs(dropdown.entries) do width=math.max(width,measure(entry.label,15)+58) end
+                for _,entry in ipairs(dropdown.entries) do width=math.max(width,measure(entry.label,15,true)+58) end
                 width=math.min(width,anchor.cell and inner or anchor.r-anchor.x,320)
                 if anchor.cell then edge=math.max(anchor.r,pane+8+width) end
                 local y=upward and anchor.y-gap-size or anchor.b+gap
@@ -1195,7 +1206,7 @@ return function(model)
                     local top=y+pad+(i-dropdown.top)*step
                     local item=hit(popup.rows,popup.x+pad,top,edge-(dropdown.limit>1 and 11 or pad),top+step-1,
                         i,"choice:"..i,not entry.disabled and function() choose_entry(i) end or nil,entry.label,entry.detail)
-                    item.display=display(entry.label,15,width-55)
+                    item.display=display(entry.label,15,width-55,entry.selected)
                     item.focused,item.selected,item.disabled=i==dropdown.focus,entry.selected,entry.disabled
                 end
                 if dropdown.limit>1 then
@@ -1301,13 +1312,15 @@ return function(model)
         focus_timer=mp.add_timeout(.6,function()
             focus_timer=nil
             if not layout or hovered or dropdown or editing then return end
-            for _,item in ipairs(layout.rows) do
-                local target=item.cells and item.cells[item.cell] or item
-                if item.focused and target.tip then
-                    tooltip=make_tip(target)
-                    animate("hint",.18,1,.13)
-                    render()
-                    break
+            for _,group in ipairs({layout.rows,layout.footer}) do
+                for _,item in ipairs(group) do
+                    local target=item.cells and item.cells[item.cell] or item
+                    if item.focused and target.tip then
+                        tooltip=make_tip(target)
+                        animate("hint",.18,1,.13)
+                        render()
+                        return
+                    end
                 end
             end
         end)

@@ -181,6 +181,21 @@ local function verify()
     assert(not paint:find("→",1,true) and paint:find("\\p3}m ",1,true),"An arrow was drawn as text")
     changes.close()
 
+    -- A docked row shows only as the footer button, and the keyboard still reaches and runs it.
+    local applied=0
+    local docked=sheet({sections={},animate=false,rows=function()
+        return {{id="first",label="First",run=function() end},{id="apply",label="Apply",run=function() applied=applied+1 end,docked=true}}
+    end,refresh=function() end,closed=function() end})
+    docked.show("Appearance")
+    local shown=0
+    for _,item in ipairs(docked.hits) do if item.title=="Apply" then shown=shown+1; assert(item.key=="apply" and not item.focused) end end
+    assert(shown==1,"Apply was drawn twice")
+    bindings.END()
+    for _,item in ipairs(docked.hits) do if item.key=="apply" then assert(item.focused,"The keyboard did not reach Apply") end end
+    bindings.ENTER()
+    assert(applied==1)
+    docked.close()
+
     local count=3
     local function adjust(delta) count=count+delta end
     local stepper=sheet({sections={},animate=false,rows=function()
