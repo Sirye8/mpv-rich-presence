@@ -179,7 +179,7 @@ Open **Alt+p → Anime lists → Accounts** and choose **Connect MyAnimeList**. 
 
 Everything in [Track episodes and rewatches](#track-episodes-and-rewatches) works with any of the three. With both lists:
 
-- Watching never lowers progress on MyAnimeList, except when a rewatch starts. An edit you make by hand goes to both lists as it is, also when it lowers progress.
+- Watching never lowers progress on MyAnimeList, except when a rewatch starts. An edit you make by hand goes to both lists as it is, even when it lowers progress.
 - If AniList can't be reached, MyAnimeList is still updated, and the other way around. Updates for MyAnimeList wait under **Waiting MyAnimeList updates** and are tried again every few minutes. Select the row to send them now. They survive restarts and an expired sign-in: choose **Reconnect MyAnimeList** and they go out.
 - The two sites sometimes count a season's episodes differently. Each list keeps to its own count.
 - If an anime has no MyAnimeList entry, it's skipped and the message says so.
@@ -205,7 +205,7 @@ Everything in [Track episodes and rewatches](#track-episodes-and-rewatches) work
 
 ## Edit your list entry
 
-Select the anime on **Now playing**, **Anime lists** or **My list**. Change what you want, then choose **Save**. Resting on **Save** shows every change. If the entry changed on the site in the meantime, mpv shows the new values instead of overwriting them. A jump of more than one episode asks first when **Step through episodes** is on, because each episode gets its own activity.
+Select the anime on **Now playing**, **Anime lists** or **My list**. Change what you want, then choose **Save**. Stop on **Save** for a moment to see every change. If the entry changed on the site in the meantime, mpv shows the new values instead of overwriting them. A jump of more than one episode asks first when **Step through episodes** is on, because each episode gets its own activity.
 
 ![The entry editor with status buttons, episode and rewatch counters, a score slider and one change ready to save](../screenshots/panel-entry.png)
 

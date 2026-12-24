@@ -13,7 +13,7 @@ Every change, version by version. The [release notes](https://github.com/Sirye8/
 - **Undo last change.** Puts back what each list had before the last change, including recorded episodes and removed entries. Custom lists and advanced scores of a removed entry don't come back.
 - **Add and remove.** Add the matched anime to your list with a starting status, or remove it from one list or both.
 - **Scores in your own format.** The panel reads the scoring system of your AniList account. **Score format** can override it. The score is a slider in steps of 1 for 100 points, and you can type a score instead. MyAnimeList gets it converted to 1 to 10.
-- **When the lists disagree.** With both lists, the page shows different episode counts, statuses and scores next to each other, with a choice of which values to keep. Two settings let AniList or MyAnimeList win automatically. That never lowers progress.
+- **When the lists disagree.** With both lists, the page shows different episode counts, statuses and scores next to each other, with a choice of which values to keep. You can also let AniList or MyAnimeList always win, which never lowers progress.
 - **MyAnimeList links.** **Enter ID or link** accepts a MyAnimeList link or `mal:` ID, and **My MyAnimeList profile** is a new button for the Discord card.
 - If one site is down, the other still gets the update. The missed one is sent later or offered again.
 
