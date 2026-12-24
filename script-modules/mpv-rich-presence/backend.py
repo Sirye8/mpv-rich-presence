@@ -908,7 +908,8 @@ class Worker(ListTools):
         options = self.update_options()
         site = self.site(intent["account"])
         about = dict(intent["player"], title=intent.get("title"))
-        self.remember_change(intent["account"], about, base, result)
+        dates = intent.get("dates") or {}
+        self.remember_change(intent["account"], about, base, result, dates.get("before"), dates.get("after"))
         note = self.mal_follow(result, options["dates"])
         if not (options["dates"] or options["score_prompt"]) or not result.get("id"):
             return result, note
@@ -966,6 +967,7 @@ class Worker(ListTools):
     def send_steps(self, token, scope, base, target, total, status, repeat_count, intent, validate,
                    proposal, targets, cycle):
         site, first = self.site(intent["account"]), base
+        dates = {"before": {}, "after": {}}  # What AniList filled in by itself, so that undo takes it back too.
         for step in targets:
             final = step == target
             # Intermediate episodes keep the entry active. A final Completed status or rewatch count waits for the last one.
@@ -1018,13 +1020,16 @@ class Worker(ListTools):
                         self.put("pending", proposal["key"], dict(
                             proposal, base=dict(base), before=base["progress"],
                             revision=secrets.token_hex(8), needs_review=True, review=None))
-                self.remember_change(intent["account"], dict(intent["player"], title=intent.get("title")), first, base)
+                self.remember_change(intent["account"], dict(intent["player"], title=intent.get("title")), first, base,
+                                     dates["before"], dates["after"])
                 # MyAnimeList gets what AniList has recorded so far.
                 self.mal_follow(base, self.update_options()["dates"])
                 raise AccountError(f"{site.name} is at episode {base['progress']}. {exc} "
                                    "Review the update again to send the rest.") from None
+            filled = result.pop("dates", None) or {"before": {}, "after": {}}
+            dates = dict(before=dict(filled["before"], **dates["before"]), after=dict(dates["after"], **filled["after"]))
             if final:
-                return result, step_intent
+                return result, dict(step_intent, dates=dates)
             with self.transaction():
                 self.delete("write-intent", scope)
                 previous = self.get("entry", scope)
@@ -3092,6 +3097,9 @@ class Worker(ListTools):
                 self.remember_change(account, p, base, entry, before, details, fields, merge=bool(job.get("follow_up")))
             note = ""
             if shared and site is ANILIST and entry.get("status"):
+                if (failed and not job.get("follow_up") and self.follows()
+                        and self.get("mal-account", "current").get("generation")):
+                    self.remember_change(account, p, base, base, names=shared, retry=True)
                 note = self.mal_send(entry, edit=shared)
             if failed:
                 raise AccountError(f"{site.name} was not updated. {failed} Apply the edit again to retry.{note}")

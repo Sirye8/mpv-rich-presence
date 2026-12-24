@@ -149,11 +149,12 @@ def graphql(query, variables, token=None):
     return result["data"]
 
 
-def read_entry(token, viewer, media, call=graphql):
+def read_entry(token, viewer, media, call=graphql, dates=None):
+    """The viewer's entry. Its start and finish dates go into dates, when that is given."""
     # Page returns an empty list for a missing entry. Query errors stay errors.
     data = call(
-        """query($viewer:Int!,$media:Int!){Page(perPage:1){
-        mediaList(userId:$viewer,mediaId:$media){id userId mediaId progress status repeat updatedAt}}}""",
+        "query($viewer:Int!,$media:Int!){Page(perPage:1){mediaList(userId:$viewer,mediaId:$media)"
+        f"{{id userId mediaId progress status repeat updatedAt startedAt{DATE} completedAt{DATE}}}}}}}",
         {"viewer": viewer, "media": media},
         token,
     )
@@ -171,6 +172,9 @@ def read_entry(token, viewer, media, call=graphql):
             updatedAt=None,
         )
     entry = dict(entries[0])
+    found = {name: entry.pop(name, None) or dict(listsync.NO_DATE) for name in ("startedAt", "completedAt")}
+    if dates is not None:
+        dates.update(found)
     if entry.pop("userId") != viewer or entry.pop("mediaId") != media:
         raise AccountError("The entry belongs to a different viewer or media.")
     return dict(entry, viewer=viewer, media=media)
@@ -180,6 +184,9 @@ def save_progress(
     token, base, target, total, valid, call=graphql, status=None, repeat_count=None,
     before_send=lambda: None,
 ):
+    """Save progress, after checking that the entry is still the one that was reviewed.
+
+    AniList fills in dates by itself when a status changes. The entry then says so under dates."""
     if type(target) is not int or target < 0 or (total and target > total):
         raise AccountError("Progress is out of range.")
     if status is not None and status not in (
@@ -203,7 +210,8 @@ def save_progress(
             and (repeat_count is None or row["repeat"] == repeat_count)
         )
 
-    fresh = read_entry(token, base["viewer"], base["media"], call)
+    dates = dict.fromkeys(("startedAt", "completedAt"), listsync.NO_DATE)
+    fresh = read_entry(token, base["viewer"], base["media"], call, dates)
     if any(fresh[k] != base.get(k) for k in fresh):
         raise EntryChanged(fresh)
     valid()
@@ -226,7 +234,7 @@ def save_progress(
         + declarations
         + "){SaveMediaListEntry("
         + arguments
-        + "){id userId mediaId progress status repeat updatedAt}}"
+        + f"){{id userId mediaId progress status repeat updatedAt startedAt{DATE} completedAt{DATE}}}}}"
     )
     before_send()
     try:
@@ -245,7 +253,12 @@ def save_progress(
         raise AccountError("Unexpected mutation result. Refresh the entry.")
     if not confirmed(row):
         raise AccountError("Update unconfirmed. Refresh before trying again.")
-    return dict(row, viewer=base["viewer"], media=base["media"])
+    filled = {name: row.pop(name, None) or was for name, was in dates.items()}
+    filled = {name: value for name, value in filled.items() if value != dates[name]}
+    entry = dict(row, viewer=base["viewer"], media=base["media"])
+    if filled:
+        entry["dates"] = dict(before={name: dict(dates[name]) for name in filled}, after=filled)
+    return entry
 
 
 def plan_dates(entry, extras, today):
@@ -298,6 +311,10 @@ def save_extras(token, entry_id, call=graphql, started=None, completed=None, sco
 DATE = "{year month day}"
 
 
+DETAIL_FIELDS = (f"updatedAt score raw:score(format:POINT_100) startedAt{DATE} completedAt{DATE} "
+                 "notes private hiddenFromStatusLists")
+
+
 def read_details(token, entry, call=graphql):
     """Everything AniList's own editor shows besides progress, plus the account's score format.
 
@@ -307,12 +324,15 @@ def read_details(token, entry, call=graphql):
     if entry["id"]:
         variables["id"] = entry["id"]
         declarations += ",$id:Int!"
-        fields += (" MediaList(id:$id){id updatedAt score raw:score(format:POINT_100) "
-                   f"startedAt{DATE} completedAt{DATE} notes private hiddenFromStatusLists}}")
+        fields += f" MediaList(id:$id){{id {DETAIL_FIELDS}}}"
     data = call(f"query({declarations}){{{fields}}}", variables, token)
     viewer, media, row = (data.get(name) or {} for name in ("Viewer", "Media", "MediaList"))
     if viewer.get("id") != entry["viewer"] or (entry["id"] and row.get("id") != entry["id"]):
         raise AccountError("AniList returned an incomplete entry.")
+    return details_of(row, media, viewer)
+
+
+def details_of(row, media, viewer):
     score_format = (viewer.get("mediaListOptions") or {}).get("scoreFormat")
     return dict(score=row.get("score") or 0, raw=round(row.get("raw") or 0),
                 startedAt=row.get("startedAt") or dict(listsync.NO_DATE),
@@ -341,6 +361,7 @@ def save_entry(token, base, fields, valid, call=graphql):
     if not fresh["id"] and "status" not in chosen and (chosen or "favourite" not in fields):
         raise AccountError("Choose a status to add this anime to your list.")
     valid()
+    entry = details = None
     if chosen:
         key = "id" if fresh["id"] else "mediaId"
         variables, arguments, declarations = {key: fresh["id"] or base["media"]}, f"{key}:${key}", f"${key}:Int!"
@@ -349,15 +370,27 @@ def save_entry(token, base, fields, valid, call=graphql):
             variables[argument] = value or listsync.NO_DATE if kind == "FuzzyDateInput" else value
             arguments += f",{argument}:${argument}"
             declarations += f",${argument}:{kind}"
-        call(f"mutation({declarations}){{SaveMediaListEntry({arguments}){{id}}}}", variables, token)
+        # The answer holds everything, so a request limit cannot come between the change and reading it back.
+        row = call(f"mutation({declarations}){{SaveMediaListEntry({arguments}){{id userId mediaId progress status repeat "
+                   f"{DETAIL_FIELDS} user{{mediaListOptions{{scoreFormat}}}} media{{isFavourite coverImage{{large}}}}}}}}",
+                   variables, token)["SaveMediaListEntry"]
+        if row.get("userId") != base["viewer"] or row.get("mediaId") != base["media"]:
+            raise AccountError("Unexpected mutation result. Refresh the entry.")
+        entry = dict({name: row[name] for name in ("id", "progress", "status", "repeat", "updatedAt")},
+                     viewer=base["viewer"], media=base["media"])
+        details = details_of(row, row.get("media") or {}, row.get("user") or {})
     if "favourite" in fields:
         # The mutation only toggles, so read the current state first.
         media = call("query($id:Int!){Media(id:$id){isFavourite}}", {"id": base["media"]}, token).get("Media") or {}
         if bool(media.get("isFavourite")) != fields["favourite"]:
             call("mutation($id:Int!){ToggleFavourite(animeId:$id){anime(perPage:1){pageInfo{total}}}}",
                  {"id": base["media"]}, token)
-    entry = read_entry(token, base["viewer"], base["media"], call)
-    return entry, read_details(token, entry, call)
+        if details:
+            details["favourite"] = fields["favourite"]
+    if not details:
+        entry = read_entry(token, base["viewer"], base["media"], call)
+        details = read_details(token, entry, call)
+    return entry, details
 
 
 def read_library(token, viewer, call=graphql):

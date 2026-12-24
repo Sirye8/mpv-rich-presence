@@ -183,11 +183,13 @@ class ListTools:
 
     # Undo
 
-    def remember_change(self, account, p, base, entry, before=None, details=None, names=(), merge=False):
+    def remember_change(self, account, p, base, entry, before=None, details=None, names=(), merge=False,
+                        retry=False):
         """Keep what an entry was before a change, so that the change can be undone.
 
         before and details are the parts besides progress, when they were read on both sides of the change.
-        merge only joins a follow-up to the change it belongs to, such as dates that are filled in after progress."""
+        merge only joins a follow-up to the change it belongs to, such as dates that are filled in after progress.
+        retry marks an edit that only MyAnimeList got, so that sending it again still knows what MyAnimeList had."""
         scope = f"{account['id']}/last"
         fields = {name: base.get(name) for name in ENTRY if base.get(name) != entry.get(name)}
         after = {name: entry.get(name) for name in fields}
@@ -199,7 +201,7 @@ class ListTools:
         change = dict(id=secrets.token_hex(8), media=p["media"], title=p.get("title") or p.get("match_title") or "Anime",
                       total=p.get("total") or 0, time=time.time(), fields=fields, after=after, entry=dict(entry),
                       added=not base.get("id") and bool(entry.get("id")), removed=bool(base.get("id")) and not entry.get("id"),
-                      names=sorted(set(names) - set(fields)), mal=None,
+                      names=sorted(set(names) - set(fields)), mal=None, retry=retry,
                       waiting=self.get("mal-queue", str(found)) if found else {})
         with self.transaction():
             previous = self.get("list-undo", scope)
@@ -212,6 +214,8 @@ class ListTools:
                 change.update(fields=dict(fields, **previous["fields"]), after=dict(previous["after"], **after),
                               added=previous["added"], names=sorted({*previous["names"], *change["names"]}),
                               mal=previous["mal"], waiting=previous["waiting"], time=previous["time"])
+            elif previous.get("retry") and previous["media"] == p["media"]:
+                change.update(mal=previous["mal"], waiting=previous["waiting"])
             self.put("list-undo", scope, change)
 
     def remember_follow(self, media, before, sent, *, added=False, since=None):
@@ -254,10 +258,16 @@ class ListTools:
                         entry, details = None, None
                     else:
                         entry, details = site.save_entry(token, change["entry"], change["fields"], valid)
-                except EntryChanged:
-                    with self.transaction():
-                        self.delete("list-undo", scope)
-                    raise AccountError("This entry was changed again since, so it was left as it is.") from None
+                except EntryChanged as exc:
+                    # An earlier attempt may have got this far before it was cut off.
+                    entry = exc.entry if exc.entry["id"] else None
+                    details = site.read_details(token, entry) if entry else None
+                    found = dict(details or {}, **entry or {})
+                    if bool(entry) == change["added"] or not all(
+                            found.get(name) == value for name, value in change["fields"].items() if entry):
+                        with self.transaction():
+                            self.delete("list-undo", scope)
+                        raise AccountError("This entry was changed again since, so it was left as it is.") from None
                 with self.transaction():
                     if entry:
                         self.remember_entry(account, p, entry)
