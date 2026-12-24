@@ -1613,7 +1613,7 @@ class TrackingTests(unittest.TestCase):
             if "scoreRaw" in args:
                 self.extras["score"] = args["scoreRaw"]
             self.row["updatedAt"] += 1
-            return {"SaveMediaListEntry": {"id": self.row["id"]}}
+            return {"SaveMediaListEntry": dict(self.row, raw=self.extras["score"])}
         if query.startswith("mutation"):
             self.mutations.append(args)
             if self.row["id"] is None:

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Tracking and editing on AniList, on MyAnimeList, and on both, against stand-ins that keep a list."""
 import contextlib
+import html
 from functools import partial
 import json
 from pathlib import Path
@@ -12,12 +13,13 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "script-modules/mpv-rich-presence"))
 import account
-from account import AccountError, EntryChanged, SessionExpired, SharedLimit, Unavailable
+from account import AccountError, EntryChanged, RateLimited, SessionExpired, SharedLimit, Unavailable
 import backend
 import listsync
 import mal
 
 MEDIA, MAL_ID = 195604, 52991
+TODAY = {"year": 2026, "month": 12, "day": 24}
 
 
 class FakeAniList:
@@ -27,7 +29,7 @@ class FakeAniList:
         self.row = dict(id=9, progress=3, status="CURRENT", repeat=0, updatedAt=1, raw=0, notes="", private=False,
                         hiddenFromStatusLists=False, startedAt=listsync.NO_DATE, completedAt=listsync.NO_DATE)
         self.favourite, self.format, self.sent = False, "POINT_100", []
-        self.offline = self.refuse_writes = False
+        self.offline = self.refuse_writes = self.cut_off = False
 
     def __call__(self, query, args, token):
         if self.offline or (self.refuse_writes and query.startswith("mutation")):
@@ -42,7 +44,7 @@ class FakeAniList:
             return {"MediaListCollection": {"hasNextChunk": args["chunk"] == 1, "lists": [
                 {"entries": rows}, {"entries": rows[:1]}] if args["chunk"] == 1 else [{"entries": mine}]}}
         if "Page(" in query:
-            fields = ("id", "progress", "status", "repeat", "updatedAt")
+            fields = ("id", "progress", "status", "repeat", "updatedAt", "startedAt", "completedAt")
             return {"Page": {"mediaList": [dict({k: self.row[k] for k in fields}, userId=1, mediaId=MEDIA)] if self.row else []}}
         if "Viewer{" in query:
             row = self.row and dict(self.row, score=listsync.from_raw(self.format, self.row["raw"]))
@@ -64,7 +66,15 @@ class FakeAniList:
         self.row.update({k: v for k, v in args.items() if k in self.row and k != "id"})
         self.row["raw"] = args.get("scoreRaw", self.row["raw"])
         self.row["updatedAt"] += 1
-        return {"SaveMediaListEntry": dict(self.row, userId=1, mediaId=MEDIA)}
+        # AniList adds a finish date by itself.
+        if args.get("status") == "COMPLETED" and "completedAt" not in args and self.row["completedAt"] == listsync.NO_DATE:
+            self.row["completedAt"] = TODAY
+        if self.cut_off:
+            self.cut_off = False
+            raise RateLimited(60)
+        return {"SaveMediaListEntry": dict(
+            self.row, userId=1, mediaId=MEDIA, score=listsync.from_raw(self.format, self.row["raw"]),
+            user={"mediaListOptions": {"scoreFormat": self.format}}, media={"isFavourite": self.favourite})}
 
 
 class FakeMal:
@@ -83,7 +93,10 @@ class FakeMal:
                                        "alternative_titles": {"en": "Beyond Journey's End"}},
                               "list_status": dict(self.row)}] if self.row else [], "paging": {}}
         if method == "GET":
-            return dict({"id": MAL_ID, "num_episodes": self.total}, **({"my_list_status": dict(self.row)} if self.row else {}))
+            # MyAnimeList encodes text in its answers, but not in what it is sent.
+            row = self.row and dict(self.row, comments=html.escape(self.row["comments"]),
+                                    tags=[html.escape(tag) for tag in self.row["tags"]])
+            return dict({"id": MAL_ID, "num_episodes": self.total}, **({"my_list_status": row} if row else {}))
         if method == "DELETE":
             self.sent.append("removed")
             self.row = None
@@ -701,6 +714,67 @@ class UndoTests(SiteCase):
         self.assertTrue(self.anilist.row and self.mal.row)
         self.undo()
         self.assertEqual(self.lists(), (None, None))
+
+    def test_dates_that_anilist_fills_in_are_undone_too(self):
+        self.anilist.row.update(progress=11)
+        entry = self.job("read")["entry"]
+        self.job("list-step", base=entry, progress=11)
+        self.assertEqual((self.anilist.row["status"], self.anilist.row["completedAt"]), ("COMPLETED", TODAY))
+        self.undo()
+        self.assertEqual((self.anilist.row["status"], self.anilist.row["progress"], self.anilist.row["completedAt"]),
+                         ("CURRENT", 11, listsync.NO_DATE))
+
+    def test_an_undo_that_was_cut_off_can_be_finished(self):
+        before = self.anilist.row["raw"], self.mal.row["score"], self.mal.row["comments"]
+        self.edit(score=80, notes="Good")
+        self.anilist.cut_off = True
+        with self.assertRaises(RateLimited):
+            self.undo()
+        self.assertEqual((self.anilist.row["raw"], self.mal.row["score"]), (before[0], 8))
+        self.undo()
+        self.assertEqual((self.anilist.row["raw"], self.mal.row["score"], self.mal.row["comments"]), before)
+
+    def half_saved(self, **fields):
+        """An edit that MyAnimeList takes while AniList is down."""
+        self.anilist.refuse_writes = True
+        with self.assertRaisesRegex(AccountError, "AniList was not updated"):
+            self.edit(**fields)
+        self.anilist.refuse_writes = False
+
+    def test_an_edit_anilist_missed_is_undone_without_the_change_before_it(self):
+        self.edit(score=80)
+        before = self.lists()
+        self.half_saved(notes="New")
+        self.assertEqual(self.mal.row["comments"], "New")
+        self.job("read")
+        self.undo()
+        self.assertEqual(self.lists(), before)
+
+    def test_an_edit_that_anilist_took_on_the_second_try_is_undone_on_both(self):
+        before = self.lists()
+        self.half_saved(notes="New", score=90)
+        self.edit(notes="New", score=90)
+        self.assertEqual((self.anilist.row["notes"], self.mal.row["comments"]), ("New", "New"))
+        self.undo()
+        self.assertEqual(self.lists(), before)
+
+    def test_a_missed_rating_stays_with_the_edit_it_follows(self):
+        before = self.lists()
+        self.edit(progress=5)
+        self.anilist.refuse_writes = True
+        with self.assertRaisesRegex(AccountError, "AniList was not updated"):
+            self.job("edit-entry", base=self.job("read")["entry"], fields={"score": 90}, follow_up=True)
+        self.anilist.refuse_writes = False
+        self.job("read")
+        self.undo()
+        self.assertEqual(self.lists(), before)
+
+    def test_special_characters_in_notes_and_tags_survive_an_undo(self):
+        text = 'é 日本 & 100% "ok" &amp;'
+        self.edit(notes=text, tags="a & b")
+        self.edit(notes="", tags="")
+        self.undo()
+        self.assertEqual((self.mal.row["comments"], self.mal.row["tags"]), (text, ["a & b"]))
 
     def test_a_later_change_elsewhere_is_left_alone(self):
         self.edit(score=95)
