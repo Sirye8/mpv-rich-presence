@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 return function(make_sheet, send, options, review_entry)
-    local popup, offer, prompt, deadline, busy, notice
+    local popup, offer, prompt, deadline, busy, notice, look
     local timer, transition, keep_open, keep_open_pause
     local bindings={}
     local statuses={CURRENT="Watching",PLANNING="Planning",PAUSED="Paused",
@@ -55,6 +55,8 @@ return function(make_sheet, send, options, review_entry)
 
     popup=make_sheet({
         compact=true,sections={},scale=options.menu_scale,animate=options.menu_animations,
+        -- The offer carries the saved panel look, since the panel may not have been opened yet.
+        theme=function() return options.panel_theme and options.panel_theme(look or {}) end,
         position=function() return prompt and prompt.position or "top-right" end,
         refresh=function() popup.draw() end,
         footer=function()
@@ -120,7 +122,7 @@ return function(make_sheet, send, options, review_entry)
         if prompt then return true end
         local w,h=mp.get_osd_size()
         if not (w and w>0 and h>0) and not mp.get_property_bool("terminal",true) then return false end
-        prompt,busy,notice=offer,false,nil
+        prompt,busy,notice,look=offer,false,nil,offer.theme
         set_timeout(prompt.seconds)
         local ok,err=pcall(popup.show,prompt.proposal.review_only and "Review AniList match" or named("AniList update"))
         if not ok then
@@ -197,6 +199,7 @@ return function(make_sheet, send, options, review_entry)
         offer=function(value)
             if prompt and prompt.id==value.id then return end
             if prompt then popup.close() end
+            if offer and offer.id==value.id then offer.theme=value.theme end
             if not offer or offer.id~=value.id or offer.timing~=value.timing then
                 clear_bindings()
                 release_end()

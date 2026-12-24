@@ -639,7 +639,7 @@ static void publish_ask_offer(rich_presence_state& state, const nlohmann::json& 
             {"timing",timing},
             {"position",timing == "leave" ? state.tracking.value("ask_leave_position",std::string("center")) :
                 state.tracking.value("ask_position",std::string("top-right"))},
-            {"seconds",state.tracking.value("ask_timeout",30)}};
+            {"seconds",state.tracking.value("ask_timeout",30)},{"theme",state.store->get("panel-theme","global")}};
     const auto payload = offer.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
     if (payload == state.ask_payload) return;
     const char* args[] = {"script-message-to", "mpv_rich_presence", "ask-review", payload.c_str(), nullptr};

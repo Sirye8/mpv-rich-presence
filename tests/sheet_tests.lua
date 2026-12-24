@@ -1019,10 +1019,11 @@ local function verify()
     assert(find("Saved: Queued scrobbles","Clear all"),"Queued scrobbles cannot be cleared together")
 
     local popup_model,popup_request
+    local popup_theme
     local ask=dofile(modules.."/ask.lua")(function(value)
         popup_model=value
         return {show=function() end,draw=function() end,close=value.closed}
-    end,function(req) popup_request=req end,{menu_animations=false})
+    end,function(req) popup_request=req end,{menu_animations=false,panel_theme=function(saved) popup_theme=saved; return {text="FFFFFF"} end})
     local function popup_row(id)
         for _,item in ipairs(popup_model.rows()) do if item.id==id then return item end end
     end
@@ -1030,9 +1031,10 @@ local function verify()
     proposal.repeat_count=nil
     proposal.base={id=9,status="PAUSED"}
     proposal.account="test"
-    ask.offer({id="first",session=8,position="bottom-left",seconds=10,timing="threshold",proposal=proposal})
+    ask.offer({id="first",session=8,position="bottom-left",seconds=10,timing="threshold",proposal=proposal,theme={preset="contrast"}})
     assert(popup_model.compact and popup_model.position()=="bottom-left")
     assert(popup_model.footer()=="Later · 10 s")
+    assert(popup_model.theme().text=="FFFFFF" and popup_theme.preset=="contrast","The prompt ignored the panel look")
     assert(popup_row("status").label=="Status   Paused → Watching")
     assert(popup_row("status").change and popup_row("progress").change and not popup_row("update").change)
     popup_row("keep").run()

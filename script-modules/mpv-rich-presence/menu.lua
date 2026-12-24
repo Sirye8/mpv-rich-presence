@@ -271,8 +271,8 @@ return function(make_sheet, send, options, help)
     local ask_positions={"top-right","top-center","top-left","bottom-right","bottom-center","bottom-left"}
     local leave_positions={"center","top-right","top-center","top-left","bottom-right","bottom-center","bottom-left"}
     local function copy(t) local r={}; for k,v in pairs(t or {}) do r[k]=v end; return r end
-    local function theme_settings()
-        local saved=snap.panel_theme or {}
+    local function theme_settings(saved)
+        saved=saved or snap.panel_theme or {}
         local preset=themes[saved.preset] and saved.preset or "glass"
         local config=copy(themes[preset])
         if options.panel_blur==false and not saved.preset then config.blur=false end
@@ -280,8 +280,8 @@ return function(make_sheet, send, options, help)
         return config
     end
     local cached_theme, theme_key
-    local function panel_theme()
-        local config=theme_settings()
+    local function panel_theme(saved)
+        local config=theme_settings(saved)
         local key=table.concat({config.background,config.accent,config.opacity,tostring(config.blur),config.strength,config.method or "classic",tostring(config.contrast)},":")
         if key==theme_key then return cached_theme end
         local function bgr(rgb) return rgb:sub(5,6)..rgb:sub(3,4)..rgb:sub(1,2) end
@@ -314,6 +314,7 @@ return function(make_sheet, send, options, help)
         end
         return cached_theme
     end
+    options.panel_theme=panel_theme
     local function request(action,fields)
         local r=fields or {}; r.action=action; r.session=snap.session; send(r)
     end
