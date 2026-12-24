@@ -54,7 +54,7 @@ On 11 November 2026, the extracted Windows ZIP matched Interstellar and Severanc
 
 On 29 November 2026, the v2.8 Windows build was checked from a second Discord account. Anime, movie, TV and music cards showed their artwork, progress and buttons, including a **My AniList** profile button. Those captures are the Discord screenshots in the README.
 
-On 24 December 2026, v2.11 was checked on Windows with a real AniList account and a real MyAnimeList account, with **Tracking list** on **Both**. One anime that was on neither list was added, edited, completed, set to rewatching, undone after each step and removed again. Both sites were read back every time, and afterwards both lists matched the copies made before the check. The check found three undo bugs, fixed before the release: dates AniList fills in by itself, notes with special characters on MyAnimeList, and changes cut short by a request limit. Private, hidden, favourite, priority and tags were only tested against stand-ins for the two sites.
+On 24 December 2026, v2.11 was checked on Windows with a real AniList account and a real MyAnimeList account, with **Tracking list** on **Both**. One anime that was on neither list was added, edited, completed, set to rewatching and removed again. Undo was tried after edits, after completing it and after removing it. Both sites were read back along the way, and afterwards both lists matched the copies made before the check. The check found three undo bugs, fixed before the release: dates AniList fills in by itself, notes with special characters on MyAnimeList, and changes cut short by a request limit. Private, hidden, favourite, priority and tags were only tested against stand-ins for the two sites.
 
 ## Remaining release checks
 
