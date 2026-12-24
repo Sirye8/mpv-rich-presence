@@ -38,6 +38,7 @@ mp.add_timeout(.5,function()
         local key=actions[index]
         if key=="menu" then mp.commandv("script-message-to","mpv_rich_presence","menu","Appearance")
         elseif key then mp.commandv("keypress",key)
-        else timer:kill(); mp.commandv("quit","0") end
+        -- A busy machine needs a moment to save the last change.
+        elseif index>#actions+6 then timer:kill(); mp.commandv("quit","0") end
     end)
 end)
