@@ -243,6 +243,7 @@ local help = {
 
 local choices = {
     ["Panel theme preset"]={
+        frosted="Frosted glass. A strong, soft blur under a light dark tint, so the video's colors show through. Without blur support the tint gets darker. This is the default.",
         glass="Dark glass. Near-black, 87 percent opacity, with a soft live blur.",
         midnight="Midnight. Deep blue with more visible video and a stronger blur.",
         graphite="Graphite. An opaque charcoal panel with blur disabled.",
@@ -279,9 +280,10 @@ local choices = {
         On="Count each part of the episode once while this is enabled. The watch timer and AniList threshold still count real playback time.",
         Off="Stop recording unique coverage. Watch time and AniList progress follow your tracking mode."},
     ["Filter mode"]={disabled="Ignore the folder list.",whitelist="Allow only listed folders and their subfolders. An empty whitelist blocks every file.",blacklist="Block listed folders and their subfolders. An empty blacklist blocks no files."},
-    ["Blur method"]={classic="The original nine-sample filter. Balances detail and GPU work.",
-        gaussian="A center-weighted grid softens busy footage more evenly. It uses the most GPU samples.",
-        box="Four evenly weighted samples reduce GPU work. High strengths can show distinct edges on sharp footage."},
+    ["Blur method"]={frosted="Blurs a small copy of the picture. Gives the softest glass for the least GPU work.",
+        classic="A light blur that keeps more detail behind the panel.",
+        gaussian="Softens busy footage more evenly than Classic.",
+        box="Weights the whole blur area equally. High strengths can show distinct edges on sharp footage."},
     ["Ask prompt timeout"]={never="Keep the prompt open until you choose an action, Later, or Close.",
         ["15"]="Dismiss after 15 seconds and keep the update pending.",
         ["30"]="Dismiss after 30 seconds and keep the update pending.",

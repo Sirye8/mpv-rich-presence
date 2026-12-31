@@ -13,13 +13,14 @@ return function(make_sheet, send, options, help)
     local layout, replace = "all", false
     local ui
     local themes={
+        frosted={background="0C0D13",accent="9CCBFF",opacity=68,blur=true,strength=24,method="frosted"},
         glass={background="030405",accent="AFD9FF",opacity=87,blur=true,strength=6},
         midnight={background="0B1323",accent="A7D0FF",opacity=82,blur=true,strength=8},
         graphite={background="101113",accent="C9DEDA",opacity=100,blur=false,strength=6},
         contrast={background="000000",accent="FFE14D",opacity=100,blur=false,strength=6,contrast=true},
     }
-    local theme_names={glass="Dark glass",midnight="Midnight",graphite="Graphite",contrast="High contrast",custom="Custom"}
-    local blur_names={classic="Classic",gaussian="Gaussian",box="Box"}
+    local theme_names={frosted="Frosted glass",glass="Dark glass",midnight="Midnight",graphite="Graphite",contrast="High contrast",custom="Custom"}
+    local blur_names={frosted="Frosted",classic="Classic",gaussian="Gaussian",box="Box"}
     local layout_names={all="All media",anime="Anime",audio="Audio",video="Video",movie="Movies",
         tv="TV",recording="Music recordings",stream="Streams"}
     local source_help={inherit="Use the inherited recognition settings.",auto="Match anime, movies, TV or music automatically.",
@@ -275,15 +276,20 @@ return function(make_sheet, send, options, help)
     local function copy(t) local r={}; for k,v in pairs(t or {}) do r[k]=v end; return r end
     local function theme_settings(saved)
         saved=saved or snap.panel_theme or {}
-        local preset=themes[saved.preset] and saved.preset or "glass"
+        -- Frosted glass is for panels nobody has restyled. A look saved before it existed keeps its base.
+        local preset=themes[saved.preset] and saved.preset or next(saved) and "glass" or "frosted"
         local config=copy(themes[preset])
         if options.panel_blur==false and not saved.preset then config.blur=false end
         for key,value in pairs(saved) do config[key]=value end
+        config.preset=saved.preset or preset
         return config
     end
     local cached_theme, theme_key
     local function panel_theme(saved)
         local config=theme_settings(saved)
+        if config.preset=="frosted" and not (config.blur and (not options.blur_works or options.blur_works())) then
+            config.opacity=88
+        end
         local key=table.concat({config.background,config.accent,config.opacity,tostring(config.blur),config.strength,config.method or "classic",tostring(config.contrast)},":")
         if key==theme_key then return cached_theme end
         local function bgr(rgb) return rgb:sub(5,6)..rgb:sub(3,4)..rgb:sub(1,2) end
@@ -1007,8 +1013,8 @@ return function(make_sheet, send, options, help)
                 config.preset="custom"
                 save(config,true)
             end
-            local preset=config.preset or "glass"
-            choice("Panel theme preset",{"glass","midnight","graphite","contrast","custom"},preset,function(v)
+            local preset=config.preset
+            choice("Panel theme preset",{"frosted","glass","midnight","graphite","contrast","custom"},preset,function(v)
                 if v=="custom" then config.preset=v; save(config,true)
                 else save({preset=v},true) end
             end,theme_names[preset],theme_names)
@@ -1036,7 +1042,7 @@ return function(make_sheet, send, options, help)
             amount("Panel opacity","opacity",40,100,"%")
             switch("Background blur",config.blur,function() customize("blur",not config.blur) end)
             if config.blur then
-                choice("Blur method",{"classic","gaussian","box"},config.method or "classic",
+                choice("Blur method",{"frosted","classic","gaussian","box"},config.method or "classic",
                     function(v) customize("method",v) end,nil,blur_names)
                 amount("Blur strength","strength",2,32," px")
             end

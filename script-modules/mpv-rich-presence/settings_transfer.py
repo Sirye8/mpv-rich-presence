@@ -78,10 +78,10 @@ FIELDS = {
     },
     "panel": {"position": POSITIONS, "yield_idle_pin": bool},
     "panel-theme": {
-        "preset": {"glass", "midnight", "graphite", "contrast", "custom"},
+        "preset": {"frosted", "glass", "midnight", "graphite", "contrast", "custom"},
         **dict.fromkeys(("background", "accent"), lambda value: isinstance(value, str) and bool(re.fullmatch("[0-9a-fA-F]{6}", value))),
         "opacity": integer(40, 100), "strength": integer(2, 32), "blur": bool, "contrast": bool,
-        "method": {"classic", "gaussian", "box"},
+        "method": {"frosted", "classic", "gaussian", "box"},
     },
     "folder-filter": {"mode": {"disabled", "whitelist", "blacklist"}, "folders": strings},
     "recognition-options": {**dict.fromkeys(("tv_rules", "sidecar_metadata", "confirm_fingerprint"), bool),

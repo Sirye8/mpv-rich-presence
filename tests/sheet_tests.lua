@@ -460,7 +460,16 @@ local function verify()
     find("Saved data","Reset all watch data").run()
     find("Confirm","Confirm").run()
     assert(job.op=="reset-watch" and job.notice_page=="Saved data")
-    assert(model.theme().opacity==.87 and model.theme().blur)
+    assert(model.theme().opacity==.68 and model.theme().blur and model.theme().method=="frosted")
+    -- A look saved by an earlier version keeps the glass it was built on.
+    initial.panel_theme={strength=9}
+    menu.update(initial)
+    assert(model.theme().opacity==.87 and model.theme().strength==9 and not model.theme().method,"An older saved look changed")
+    initial.panel_theme={preset="glass"}
+    menu.update(initial)
+    assert(model.theme().opacity==.87,"A saved Dark glass theme changed")
+    initial.panel_theme=nil
+    menu.update(initial)
     -- The panel edge follows the theme instead of one fixed color.
     local glass_rim=model.theme().rim
     initial.panel_theme={preset="custom",background="F4F1EA",accent="2A5DB0"}
@@ -471,7 +480,7 @@ local function verify()
     find("Panel look","Background blur").run()
     assert(applied.values.preset=="custom" and applied.values.blur==false)
     find("Panel look","Panel theme preset").run()
-    assert(choices[1].selected and choices[2].label=="Midnight")
+    assert(choices[1].selected and choices[1].label=="Frosted glass" and choices[3].label=="Midnight")
     select_choice("midnight")
     assert(applied.values.preset=="midnight" and not applied.values.background)
     find("Panel look","Blur method").run()

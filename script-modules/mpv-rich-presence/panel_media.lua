@@ -1,19 +1,23 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 return function(options, modules, utils)
-    local shader=utils.join_path(modules,"panel-blur.glsl")
+    -- mpv names a shader's options after its file, without the extension.
+    local shaders={blur={file=utils.join_path(modules,"panel-blur.glsl"),prefix="panel-blur/"},
+        frost={file=utils.join_path(modules,"panel-frost.glsl"),prefix="panel-frost/"}}
     local parameters={"rp_left","rp_top","rp_right","rp_bottom","rp_radius","rp_strength","rp_method"}
     local methods={classic=0,gaussian=1,box=2}
-    local active,geometry=false,nil
+    local active,geometry=nil,nil
     local function stop_blur()
         if not active then return end
-        active,geometry=false,nil
-        mp.commandv("change-list","glsl-shaders","remove",shader)
+        mp.commandv("change-list","glsl-shaders","remove",active.file)
         for _,key in ipairs(parameters) do
-            mp.commandv("change-list","glsl-shader-opts","remove","panel-blur/"..key)
+            mp.commandv("change-list","glsl-shader-opts","remove",active.prefix..key)
         end
+        active,geometry=nil,nil
     end
+    -- Blur needs mpv's gpu-next output. Without it a see-through theme has to be darker to stay readable.
+    options.blur_works=function() return mp.get_property("current-vo")=="gpu-next" end
     options.backdrop=function(bounds,radius,enabled,strength,method)
-        if not bounds or not enabled or mp.get_property("current-vo")~="gpu-next" then
+        if not bounds or not enabled or not options.blur_works() then
             stop_blur()
             return
         end
@@ -24,19 +28,21 @@ return function(options, modules, utils)
             stop_blur()
             return
         end
+        local shader=method=="frosted" and shaders.frost or shaders.blur
+        if active and active~=shader then stop_blur() end
         local values={bounds[1]-l,bounds[2]-t,bounds[3]-l,bounds[4]-t,radius,strength or 6,methods[method] or 0}
         local key=table.concat(values,",")
         if geometry==key then return end
         local args=mp.get_property_native("glsl-shader-opts") or {}
         for i,name in ipairs(parameters) do
-            args["panel-blur/"..name]=string.format("%.2f",values[i])
+            args[shader.prefix..name]=string.format("%.2f",values[i])
         end
         if not mp.set_property_native("glsl-shader-opts",args) then return end
         if not active then
-            active=not not mp.commandv("change-list","glsl-shaders","append",shader)
+            active=mp.commandv("change-list","glsl-shaders","append",shader.file) and shader or nil
             if not active then
                 for _,name in ipairs(parameters) do
-                    mp.commandv("change-list","glsl-shader-opts","remove","panel-blur/"..name)
+                    mp.commandv("change-list","glsl-shader-opts","remove",shader.prefix..name)
                 end
             end
         end

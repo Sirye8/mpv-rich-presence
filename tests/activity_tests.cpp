@@ -247,6 +247,7 @@ int main(int argc, char** argv)
     if (!valid_settings("panel-theme", {{"preset","custom"},{"background","000000"},{"accent","FF8800"},
         {"opacity",100},{"blur",false},{"strength",6},{"contrast",true}})) { std::cerr << "contrast theme refused\n"; return 1; }
     if (valid_settings("panel-theme", {{"contrast","yes"}})) return 1;
+    if (!valid_settings("panel-theme", {{"preset","frosted"},{"method","frosted"}})) return 1;
     auto expected = json::parse(std::ifstream(argv[2]));
     boost::dll::shared_library sdk{std::string(argv[1])};
     auto& take_calls = sdk.get<const char*()>("take_calls");
