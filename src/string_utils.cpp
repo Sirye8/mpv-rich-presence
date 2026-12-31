@@ -24,6 +24,12 @@
 #include <sstream>
 #include <system_error>
 
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#endif
+
 namespace fs = std::filesystem;
 
 std::string to_lower(std::string str)
@@ -59,15 +65,32 @@ uint64_t compute_fnv1a64(const char* data, std::size_t len)
     return hash;
 }
 
+// A file name can hold characters that are not valid text. The standard conversions throw on those on
+// Windows, so they are replaced here. Other systems keep the bytes as they are.
 std::string path_utf8(const fs::path& path)
 {
+#ifdef _WIN32
+    const auto wide = path.generic_wstring();
+    const auto length = static_cast<int>(wide.size());
+    std::string text(static_cast<size_t>(length ? WideCharToMultiByte(CP_UTF8, 0, wide.data(), length, nullptr, 0, nullptr, nullptr) : 0), '\0');
+    if (!text.empty()) WideCharToMultiByte(CP_UTF8, 0, wide.data(), length, text.data(), static_cast<int>(text.size()), nullptr, nullptr);
+    return text;
+#else
     auto utf8 = path.generic_u8string();
     return {reinterpret_cast<const char*>(utf8.data()), utf8.size()};
+#endif
 }
 
 fs::path utf8_path(std::string_view text)
 {
+#ifdef _WIN32
+    const auto length = static_cast<int>(text.size());
+    std::wstring wide(static_cast<size_t>(length ? MultiByteToWideChar(CP_UTF8, 0, text.data(), length, nullptr, 0) : 0), L'\0');
+    if (!wide.empty()) MultiByteToWideChar(CP_UTF8, 0, text.data(), length, wide.data(), static_cast<int>(wide.size()));
+    return fs::path(std::move(wide));
+#else
     return fs::path(std::u8string(text.begin(), text.end()));
+#endif
 }
 
 std::string resolve_path(const std::string& path_str)

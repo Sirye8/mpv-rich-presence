@@ -109,6 +109,24 @@ static void sidecars(const fs::path& dir)
     CHECK(tmdb_image("//evil.test/a.jpg", "w500").empty() && tmdb_image("/../a.jpg", "w500").empty());
 }
 
+// Whatever a file is called, the lookup finishes with something or nothing.
+static void broken_names()
+{
+    bench b;
+    b.net.anime = json::array({entry(1, "Fixture Show")});
+    for (const auto& name : {std::string("\xff\xfe\x80 - 03.mkv"), std::string("Fixture Show\xe3\x81 - 03.mkv"), std::string("\xed\xa0\x80.mkv"), std::string(), std::string(".mkv"),
+        std::string("[][](((.mkv"), std::string(20000, 'a') + ".mkv", std::string("S99E99999999999999999999.mkv"), std::string("%s%n - 05.mkv")})
+    {
+        auto job = video("Z:/x/clip.mkv");
+        job.name = job.title = name;
+        job.path = "Z:/x/" + name;
+        const auto start = std::chrono::steady_clock::now();
+        try { b.run(job); }
+        catch (const std::exception& e) { ++failed; std::cerr << "a broken name threw: " << e.what() << "\n"; }
+        CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(5));
+    }
+}
+
 static void by_hand()
 {
     bench b;
@@ -397,6 +415,7 @@ int main()
     {
         profile_store store(dir / "a.sqlite3");
         sidecars(dir);
+        broken_names();
         by_hand();
         shows();
         folder_rules(store);

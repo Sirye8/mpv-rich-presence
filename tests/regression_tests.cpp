@@ -155,6 +155,14 @@ static void test_safe_to_lower()
 
 static void test_utf8_paths()
 {
+    // Names with invalid characters reach the plugin from old archives and other systems.
+    for (const std::string& bad : {std::string("Z:/x/\xff\xfe\x80.mkv"), std::string("Z:/x/a\xe3\x81.mkv"), std::string("Z:/x/\xed\xa0\x80.mkv"), std::string()})
+    {
+        const auto path = path_utf8(utf8_path(bad).filename());
+        if (path.empty() != bad.empty()) throw std::runtime_error("A broken file name was lost");
+        resolve_path(bad);
+        normalize_path(bad);
+    }
     // Japanese, an accent and an emoji must survive a round trip through a path.
     const std::string text = "Anime/\xE6\x97\xA5\xE6\x9C\xAC/Caf\xC3\xA9 \xF0\x9F\x8E\xB5.mkv";
     const auto path = utf8_path(text);
