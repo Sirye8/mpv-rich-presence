@@ -2,6 +2,59 @@
 
 Every change, version by version. The [release notes](https://github.com/Sirye8/mpv-rich-presence/releases) only cover the highlights. Releases before v2.10 are described on their release pages.
 
+## v3.0
+
+### New
+
+- **Not-sure prompt.** When two titles fit a file almost equally well, mpv keeps its best guess and shows the closest titles with cover, year, rating and how well they fit. Pick one, open **More**, search by hand as anime, film, TV show or music, or choose **Never this file** or **Never this series**. It never takes the keyboard, closes after 30 seconds, and list updates wait while it's open. **Not-sure prompt** has its settings, including how often it asks. See [When mpv is not sure](user-guide.md#when-mpv-is-not-sure).
+- **Pick the title** on the home page, or **Alt+i** (`pick_key`), opens the same list for any file.
+- **Saved choices.** Answers are tied to the folder and the series name together, so other files in the same folder aren't touched. The page lists them, and each can be changed or forgotten. They are part of the settings export.
+- **Why this match?** shows the titles that were compared and what spoke for and against each.
+- **Personal videos.** Phone, camera and screen recordings are recognized by name, tags and length, and left alone. mpv can also ask about them or treat them like any file, and you can list your own folders.
+
+### Recognition
+
+- Rewritten in C++ and run on one background thread. Python is no longer involved.
+- Anime, films and shows are searched side by side and scored on name, year, length, season, episode and popularity. Before, the first service with an answer won.
+- Names with one or two wrong letters, missing or extra spaces, other spellings and symbols such as `:` or `-` are found. Lists of 7,400 anime, 29,000 films and 15,400 shows ship as a small database, and Kitsu helps with the spelling of anime.
+- Anime films, OVAs, specials, recaps and `.5` episodes go to their own AniList entry if there is one. If not, they are shown under the series and never counted by themselves.
+- Songs with typos in their tags or file name are found on MusicBrainz.
+- Two unrelated titles with the same name are no longer guessed between. mpv asks.
+- **Movies & TV** compares both. Before, it tried movies first.
+
+### Panel
+
+- Opens on a home page with search, the current file, quick switches and the sections. The pencil lets you move, hide and resize its parts. The list of sections on the left is gone.
+- Settings are saved right away, with **Undo** or Ctrl+Z for the last 40 changes. **Apply** and **Cancel** are gone from **Appearance**.
+- New themes **Frosted glass** (the default) and **Light glass**, and an option to follow Windows' light and dark mode. The accent can come from the cover, the theme, Windows or your own color.
+- Drag, resize and zoom the panel. Its place is remembered for every window size unless you turn that off. Position, size and home page can be locked, one by one or together.
+- Messages, the ask prompt and the not-sure prompt share one pill at the top center. **Prompts appear** brings back separate corners, where prompts on the same side now take turns.
+- Springy motion by default, with **Calm** and **Off**, three speeds, and buttons that rise under the pointer. **Density → Compact** fits more on screen.
+- Tooltips and dropdowns match the new look, and short choices are tiles in the row.
+- The panel redraws only the parts that change.
+
+### Performance
+
+- One mpv window with a video needs 83 MB, down from 113 MB. mpv alone takes 42 MB. Three windows need 249 MB, down from 332 MB, and use 3 processes instead of 9.
+- Title lists are read from disk when a file needs them and let go after three minutes.
+- Covers and avatars are loaded inside the plugin.
+
+### Fixed
+
+- Watched anime films are offered to your list. A film counts as one episode, and the prompts say film.
+- An anime picked by hand is tracked like one that was found automatically.
+- File names with invalid characters no longer cause errors.
+- The first page of the panel says **Anime lists** instead of AniList.
+- **High contrast** gets the stronger outlines it was meant to have.
+- The MyAnimeList sign-in can't share its port with another program anymore.
+
+### Under the hood
+
+- The C++ and Python versions of the recognition gave the same answer for all 13,765 test files both could be compared on.
+- New records keep v2.11 working after a downgrade. A v3.0 settings export can be read by v2.11, without the saved choices.
+- The shared TMDB service also returns ratings, vote counts and other names. File names and paths are still never sent.
+- `tools/update_titles.py` refreshes the title lists from Wikidata.
+
 ## v2.11
 
 ### New
