@@ -308,9 +308,11 @@ namespace mpvrp
             {
                 const auto& f = *r.film;
                 const auto count = all.size();
-                for (const auto& x : f.top)
+                auto rows = f.top;
+                rows.insert(rows.end(), f.others.begin(), f.others.end());
+                for (const auto& x : rows)
                 {
-                    if (x.title_score < .45 || all.size() - count >= 5) continue;
+                    if (x.title_score < .45 || all.size() - count >= 6) continue;
                     if (f.show && r.kind == media_kind::anime && japanese_animation(x.details)) continue;      // the same thing again
                     auto row = row_of(x.details, f.show, x.id);
                     row["match"] = std::round(x.title_score * 100);
@@ -335,7 +337,11 @@ namespace mpvrp
             std::stable_sort(all.begin(), all.end(), [](const auto& a, const auto& b) { return a.behind < b.behind; });
             if (all.size() > 8) all.resize(8);
             json out = json::array();
-            for (auto& x : all) out.push_back(std::move(x.row));
+            for (auto& x : all)
+            {
+                x.row["behind"] = std::round(std::max(0., x.behind - std::max(0., all[0].behind)) * 10) / 10;      // points less than the best one
+                out.push_back(std::move(x.row));
+            }
             return out;
         }
 
@@ -542,6 +548,7 @@ namespace mpvrp
             const auto provider = text(choice, "provider");
             if (provider.empty()) continue;
             out.chosen_by = scope;
+            out.chosen = choice;
             if (provider == "none") { out.skipped = true; out.why = "you chose not to recognize it"; return true; }
             if (provider == "anilist")
             {
@@ -686,7 +693,7 @@ namespace mpvrp
         auto file = read_file(job);
         file.kinds = kinds == only::everything && no_anime ? only::films : kinds;
         const auto personal = text(job.options, "personal");
-        file.check_personal = automatic && personal != "normal";
+        file.check_personal = automatic && personal != "media";
         net.backup = job.source == "tvmaze" || job.source == "wikidata";
 
         // Sidecar files, or an id in the file's own tags.
@@ -1025,6 +1032,12 @@ namespace mpvrp
             return out;
         }
         if (provider == "acoustid") return fingerprint_rows(job);
+        if (provider == "file")      // what recognition itself would list for this file
+        {
+            auto file = read_file(job);
+            file.check_personal = false;
+            return candidates_of(recognized(job, std::move(file)));
+        }
         if (provider == "musicbrainz")
         {
             if (RX(R"(\s[-–—]\s)").test(query))

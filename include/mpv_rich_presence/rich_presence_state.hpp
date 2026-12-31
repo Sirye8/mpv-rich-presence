@@ -22,6 +22,7 @@
 #include <chrono>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -74,6 +75,7 @@ namespace mpvrp
         nlohmann::json appearance = nlohmann::json::object(), privacy = nlohmann::json::object();
         nlohmann::json sources = nlohmann::json::object();
         nlohmann::json provider = nlohmann::json::object();
+        std::string provider_scope;
         nlohmann::json correction = nlohmann::json::object(), tracking = nlohmann::json::object();
         nlohmann::json preview = nlohmann::json::object();
         std::string snapshot_request, panel_page, panel_records, last_notice;
@@ -97,6 +99,21 @@ namespace mpvrp
         bool look_again = false, ask_services = false;          // the second one skips saved answers
         std::string lookup_page;                                // the panel page that hears about a saved choice
         nlohmann::json recognition_options = nlohmann::json::object();
+        nlohmann::json prompt_options = nlohmann::json::object(), personal_options = nlohmann::json::object();
+
+        // The prompt that asks which title a file is.
+        struct
+        {
+            std::string id;                                     // the offer on screen, empty without one
+            std::shared_ptr<const lookup_outcome> of;           // what was last judged
+            bool check_saved = false;                           // settings changed, maybe the choice this file has
+            bool judged = false, closed = false, manual = false, holding = false;
+            std::string search;                                 // a search it waits for
+            std::set<std::string> quiet;                        // series that stay quiet until mpv closes
+            int count = 0;
+            std::string listing;                                // the search that fills the picker when the answer came without titles
+            nlohmann::json listed;
+        } pick;
 
         int last_playback_paused = -1;
         int last_published_paused = -1;

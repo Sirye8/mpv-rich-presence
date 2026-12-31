@@ -37,7 +37,7 @@ from account import (
 )
 from backend import Worker, failure_message, step_targets
 import mal
-from settings_transfer import export_settings, import_settings
+from settings_transfer import export_settings, import_settings, scope_valid
 
 
 class CallbackTests(unittest.TestCase):
@@ -1336,6 +1336,33 @@ class TrackingTests(unittest.TestCase):
             with older.transaction():
                 self.assertEqual(import_settings(older.db,str(path),target=target)[1],expected)
 
+    def test_picked_titles_travel_with_the_settings(self):
+        choices={"series:D:/Anime/Show|show":{"provider":"anilist","id":154587,"name":"Show","label":"Show","saved":1767200000,"year":"2023"},
+            "title:clip|":{"provider":"none","label":"Clip","saved":1767200000},
+            "song:track|artist":{"provider":"musicbrainz","id":"abc","name":"Track","artist":"Artist","artist_names":["Artist"],"label":"Artist - Track","saved":1}}
+        for scope,value in choices.items():
+            self.worker.put("choice",scope,value)
+        self.worker.put("recognition-prompt","global",{"level":"often","seconds":45})
+        self.worker.put("personal-videos","global",{"mode":"ask","folders":["D:/Camera"]})
+        path=self.worker.directory/"choices.json"
+        export_settings(self.worker.db,str(path))
+        for target in ((3,0),(2,11)):
+            other=Worker(":memory:","other",{})
+            self.addCleanup(other.db.close)
+            other.db.execute("CREATE TABLE records(category TEXT, scope TEXT, value TEXT, PRIMARY KEY(category,scope))")
+            with other.transaction():
+                import_settings(other.db,str(path),target=target)
+            for scope,value in choices.items():
+                self.assertEqual(other.get("choice",scope),value if target==(3,0) else {})
+            self.assertEqual(other.get("personal-videos","global"),{"mode":"ask","folders":["D:/Camera"]} if target==(3,0) else {})
+        # A choice without a service would decide nothing, and one for everything would decide too much.
+        self.assertFalse(scope_valid("choice","global"))
+
+    def test_updates_wait_while_the_title_is_being_asked(self):
+        player={"hold":True,"tracking":{"mode":"auto"},"session":1,"episode":"3","media":5}
+        self.worker.active_tracking=lambda *args: self.fail("An update was prepared while the prompt was open")
+        self.worker.propose({"id":1,"generation":"g"},player)
+
     def test_panel_options_wait_for_older_targets(self):
         options={"density":"compact","home_order":["tiles","Now playing"],"home_sizes":{"tiles":"small"},"width":500,"lock_size":True}
         self.worker.put("panel-options","global",options)
@@ -1655,6 +1682,15 @@ class MyAnimeListTests(unittest.TestCase):
         self.assertEqual(sent[0]["code"], ["xyz"])
         self.assertEqual(sent[0]["code_verifier"], [self.verifier])
         self.assertTrue(43 <= len(self.verifier) <= 128)
+
+    def test_two_sign_ins_never_share_the_port(self):
+        def browser(url):
+            with self.assertRaisesRegex(mal.MalError, "in use"):
+                mal.sign_in(lambda: None, lambda _: self.fail("A second sign-in took the same port"), timeout=1)
+            return False
+
+        with self.assertRaisesRegex(mal.MalError, "browser"):
+            mal.sign_in(lambda: None, browser, timeout=1)
 
     def test_a_wrong_state_never_completes_sign_in(self):
         def browser(url):

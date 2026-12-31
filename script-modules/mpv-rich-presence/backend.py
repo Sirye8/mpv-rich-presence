@@ -1346,6 +1346,9 @@ class Worker(ListTools):
                     "panel-options",
                     "folder-filter",
                     "recognition-options",
+                    "recognition-prompt",
+                    "personal-videos",
+                    "choice",
                     "tv-rule",
                     "watch-retention",
                     "save-scopes",
@@ -1553,6 +1556,7 @@ class Worker(ListTools):
         if (
             not a.get("id")
             or a.get("expired")
+            or p.get("hold")    # the user is still being asked which title this is
             or not self.active_tracking(p, ("ask", "auto"))
         ):
             return

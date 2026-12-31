@@ -250,6 +250,11 @@ int main(int argc, char** argv)
     if (!valid_settings("panel-theme", {{"preset","frosted"},{"method","frosted"}})) return 1;
     const json look{{"density","compact"},{"motion","calm"},{"accent","custom"},{"accent_color","FF8800"},{"width",430},{"x",1000},
         {"home_order",{"Now playing","tiles"}},{"home_sizes",{{"tiles","small"}}},{"lock_size",true}};
+    if (!valid_settings("recognition-prompt", json{{"enabled",true},{"level","often"},{"about","videos"},{"start","small"},{"view","grid"},{"titles",5},{"seconds",0},{"hold",false},{"position","bottom-right"}})
+        || !valid_settings("personal-videos", json{{"mode","ask"},{"folders",{"D:/Camera"}}})
+        || valid_settings("recognition-prompt", json{{"level","always"}}) || valid_settings("recognition-prompt", json{{"seconds",601}})
+        || valid_settings("personal-videos", json{{"folders",{1}}}) || valid_settings("personal-videos", json{{"mode",true}}))
+    { std::cerr << "wrong rules for the prompt settings\n"; return 1; }
     if (!valid_settings("panel-options", look)) { std::cerr << "panel options refused\n"; return 1; }
     for (const json& wrong : {json{{"density","tiny"}}, json{{"density",3}}, json{{"width",20}}, json{{"width","430"}}, json{{"x",1001}},
         json{{"accent_color","red"}}, json{{"home_order",{1,2}}}, json{{"home_sizes",{{"tiles","huge"}}}}, json{{"lock_size",1}}, json{{"other",true}}})

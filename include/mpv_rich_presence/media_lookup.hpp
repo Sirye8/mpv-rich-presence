@@ -47,6 +47,7 @@ namespace mpvrp
         bool personal = false;
         nlohmann::json origin = nlohmann::json::object();       // which sidecar file gave which field
         std::string why, chosen_by;             // chosen_by: the saved rule that decided, empty when recognition did
+        nlohmann::json chosen;                  // the choice that was saved there
         int doubt = 0;
         nlohmann::json candidates = nlohmann::json::array();    // best first
     };

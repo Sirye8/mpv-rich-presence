@@ -83,6 +83,13 @@ namespace mpvrp
                 "BEGIN UPDATE revisions SET value=value+1 WHERE name='settings'; END;"
                 "CREATE TRIGGER IF NOT EXISTS main.settings_deleted AFTER DELETE ON records "
                 "WHEN old.category IN ('privacy','exclude','appearance','match','provider','recognition-options','sources','tracking','scrobbling','folder-filter','panel') "
+                "BEGIN UPDATE revisions SET value=value+1 WHERE name='settings'; END;"
+                // Databases made before 3.0 keep the triggers above as they are, so newer records have their own.
+                "CREATE TRIGGER IF NOT EXISTS main.choices_added AFTER INSERT ON records WHEN new.category IN ('recognition-prompt','personal-videos','choice') "
+                "BEGIN UPDATE revisions SET value=value+1 WHERE name='settings'; END;"
+                "CREATE TRIGGER IF NOT EXISTS main.choices_changed AFTER UPDATE ON records WHEN new.category IN ('recognition-prompt','personal-videos','choice') "
+                "BEGIN UPDATE revisions SET value=value+1 WHERE name='settings'; END;"
+                "CREATE TRIGGER IF NOT EXISTS main.choices_removed AFTER DELETE ON records WHEN old.category IN ('recognition-prompt','personal-videos','choice') "
                 "BEGIN UPDATE revisions SET value=value+1 WHERE name='settings'; END;",
                 nullptr, nullptr, nullptr));
             if (migrate && initialize)
@@ -164,7 +171,7 @@ namespace mpvrp
     }
 
     static constexpr auto saved_records = " FROM records WHERE (category IN "
-        "('appearance','exclude','privacy','match','tracking','sources','provider','panel','panel-theme','panel-options','folder-filter','cache','tv-rule','recognition-options','save-scopes','watch-retention','anilist-updates','scrobbling','lastfm-queue','lastfm-history','mal-queue') "
+        "('appearance','exclude','privacy','match','tracking','sources','provider','panel','panel-theme','panel-options','folder-filter','cache','tv-rule','recognition-options','recognition-prompt','personal-videos','choice','save-scopes','watch-retention','anilist-updates','scrobbling','lastfm-queue','lastfm-history','mal-queue') "
         "OR (category IN ('watch','pending','history','skipped','entry') AND substr(scope,1,instr(scope,'/')-1)=?)) ";
 
     json profile_store::tracking_account() const

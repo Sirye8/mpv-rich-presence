@@ -49,14 +49,14 @@ namespace
             lookup.run(job, [&](const lookup_result& r) { ++published; last = r; });
             return last;
         }
-        json search(const std::string& provider, const std::string& query, int id = 0)
+        json search(const std::string& provider, const std::string& query, int id = 0, lookup_job job = {})
         {
             static recognition::title_list titles("");
             live_web web(net.send());
             live_web::options quick;
             quick.pauses = false;
             web.begin(store, quick, [] { return false; });
-            return media_lookup(web, titles, store).search({}, provider, query, id);
+            return media_lookup(web, titles, store).search(job, provider, query, id);
         }
     };
     lookup_job video(const fs::path& path, double seconds = 1440)
@@ -345,6 +345,15 @@ static void personal()
     job.options["personal"] = "ask";
     r = b.run(job);
     CHECK(r.personal && r.hit.empty() && r.doubt == 1 && !r.candidates.empty());
+    // A camera folder makes it personal, unless every video should be treated the same.
+    auto camera = video("Z:/DCIM/Holiday 2006.mp4", 6000);
+    CHECK(b.run(camera).personal);
+    camera.options["personal"] = "media";
+    CHECK(b.run(camera).hit.value("id", 0) == 4);
+    // The picker can list titles for it either way.
+    camera.options["personal"] = "ignore";
+    const auto rows = b.search("file", "", 0, camera);
+    CHECK(rows.size() == 1 && rows[0].value("id", 0) == 4 && rows[0].contains("behind"));
 }
 
 static void searches()

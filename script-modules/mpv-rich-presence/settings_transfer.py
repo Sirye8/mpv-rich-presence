@@ -53,9 +53,8 @@ INTRODUCED |= {("recognition-options", "fingerprint"): (2, 6)}
 INTRODUCED |= {("anilist-updates", key): (2, 7) for key in ("step", "already_done", "changed")}
 INTRODUCED |= {("anilist-updates", key): (2, 10) for key in ("dates", "score_prompt")}
 INTRODUCED |= {("anilist-updates", key): (2, 11) for key in ("list", "disagree", "score_format", "view")}
-INTRODUCED |= {("panel-options", key): (3, 0) for key in (
-    "density motion speed accent scheme prompts pill_place sharing_mode tracking_mode width height x y zoom pill_x pill_y accent_color"
-    " home_order home_hidden home_sizes magnetic lift resume lock_place lock_size".split())}
+# Whole records added after v2.0.0.
+NEW_CATEGORIES = dict.fromkeys(("panel-options", "recognition-prompt", "personal-videos", "choice"), (3, 0))
 INTRODUCED |= {("appearance", key): (2, 3) for key in
               "button_slots large_image small_image large_image_url large_text_template small_text_template while_paused pause_timeout".split()}
 
@@ -105,6 +104,10 @@ FIELDS = {
     "folder-filter": {"mode": {"disabled", "whitelist", "blacklist"}, "folders": strings},
     "recognition-options": {**dict.fromkeys(("tv_rules", "sidecar_metadata", "confirm_fingerprint"), bool),
                             "fingerprint": {"auto", "ask", "off"}},
+    "recognition-prompt": {"enabled": bool, "hold": bool, "level": {"doubt", "balanced", "often"}, "about": {"all", "videos", "music"},
+                           "start": {"full", "small"}, "view": {"list", "grid"}, "titles": integer(0, 8), "seconds": integer(0, 600), "position": POSITIONS},
+    "personal-videos": {"mode": {"ignore", "ask", "media"},
+                        "folders": lambda value: strings(value) and len(value) <= 256 and all(len(item) <= 4096 for item in value)},
     "match": {"id": integer(1, 2**31-1), "offset": integer(-9999, 9999),
               "episode": integer(1, 9999), "not_anime": bool},
     "watch-retention": {"months": integer(0, 120)},
@@ -116,7 +119,7 @@ FIELDS = {
                     ("Appearance", "Recognition & folders", "Privacy & windows", "AniList", "Last.fm")},
 }
 GLOBAL_ONLY = {"panel", "panel-theme", "panel-options", "folder-filter", "recognition-options", "watch-retention", "save-scopes",
-               "anilist-updates"}
+               "anilist-updates", "recognition-prompt", "personal-videos"}
 # Image links are fetched by the panel and sent to Discord, so only https is accepted.
 https_image = lambda value: isinstance(value, str) and (not value or re.fullmatch(r"https://[^\s\"'<>\\]+", value) is not None)
 PIN_FIELDS = {
@@ -129,8 +132,11 @@ PIN_FIELDS = {
     "years": strings, "artist_names": strings,
     "release_candidates": list, "artwork": list, "covers": list,
 }
+# What was picked in the prompt. A pick only needs its service and number; the rest is shown in the list of choices.
+CHOICE_FIELDS = {**PIN_FIELDS, "label": str, "saved": lambda value: type(value) is int and value >= 0, "groups": list,
+                 "year": lambda value: type(value) in (int, str)}
 TV_FIELDS = {"provider": {"tmdb-tv", "tvmaze"}, "hit": dict, "year": str, "dedicated": bool, "titles": strings}
-CATEGORIES = frozenset(FIELDS) | {"provider", "tv-rule"}
+CATEGORIES = frozenset(FIELDS) | {"provider", "tv-rule", "choice"}
 PRIVATE_CATEGORIES = frozenset("account watch cycle history pending skipped entry cache rate job player auto response pin write-intent flight generation watch-completed watch-sweep watch-finished watch-eof cancel refresh search-request signin-request signin-cancel listen lastfm-account lastfm-queue lastfm-history lastfm-status lastfm-track lastfm-cancel service-status step-progress step-cancel rate-limit mal-account mal-queue mal-id mal-cancel list-undo".split())
 
 
@@ -148,6 +154,8 @@ def scope_valid(category, scope):
         return scope == "global"
     if category == "tv-rule":
         return scope.startswith("folder:") and len(scope)>7
+    if category == "choice":
+        return any(scope.startswith(prefix) and len(scope)>len(prefix) for prefix in ("file:", "series:", "title:", "song:"))
     return scope == "global" or any(scope.startswith(prefix) and len(scope)>len(prefix)
                                    for prefix in ("file:", "folder:"))
 
@@ -161,7 +169,9 @@ def supports(rule, value):
 def split_fields(category, value, legacy):
     """Return usable fields and everything else for a later export."""
     active, unused = {}, {}
-    rules = PIN_FIELDS if category == "provider" else FIELDS.get(category, {})
+    rules = PIN_FIELDS if category == "provider" else CHOICE_FIELDS if category == "choice" else FIELDS.get(category, {})
+    if legacy and NEW_CATEGORIES.get(category, (0, 0)) > legacy:
+        return {}, dict(value)
     for key, item in value.items():
         if category == "appearance" and key in LAYOUTS and isinstance(item, dict):
             valid, extra = split_fields("appearance", {k:v for k,v in item.items() if k not in LAYOUTS}, legacy)

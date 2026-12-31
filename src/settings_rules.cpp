@@ -89,6 +89,21 @@ namespace mpvrp
             if (category == "recognition-options" &&
                 !(((key=="tv_rules" || key=="sidecar_metadata" || key=="confirm_fingerprint") && val.is_boolean())
                     || (key=="fingerprint" && (val=="auto" || val=="ask" || val=="off")))) return false;
+            if (category == "recognition-prompt" &&
+                !(((key=="enabled" || key=="hold") && val.is_boolean())
+                    || (key=="level" && (val=="doubt" || val=="balanced" || val=="often"))
+                    || (key=="about" && (val=="all" || val=="videos" || val=="music"))
+                    || (key=="start" && (val=="full" || val=="small"))
+                    || (key=="view" && (val=="list" || val=="grid"))
+                    || (key=="titles" && val.is_number_integer() && val>=0 && val<=8)
+                    || (key=="seconds" && val.is_number_integer() && val>=0 && val<=600)
+                    || (key=="position" && (val=="top-left" || val=="top-center" || val=="top-right" || val=="bottom-left" || val=="bottom-center" || val=="bottom-right")))) return false;
+            if (category == "personal-videos")
+            {
+                if (key=="mode") { if (!(val=="ignore" || val=="ask" || val=="media")) return false; }
+                else if (key!="folders" || !val.is_array() || val.size()>256
+                    || !std::ranges::all_of(val,[](const nlohmann::json& path) { return path.is_string() && path.get_ref<const std::string&>().size()<=4096; })) return false;
+            }
             if (category == "panel" && !(key == "position" && (val == "top-left" || val == "top-center" ||
                 val == "top-right" || val == "bottom-left" || val == "bottom-center" || val == "bottom-right"))) return false;
             if (category == "watch-retention" && !(key=="months" && val.is_number_integer() && val>=0 && val<=120)) return false;

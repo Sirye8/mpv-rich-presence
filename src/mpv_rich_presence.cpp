@@ -280,6 +280,9 @@ static void prepare_job(rich_presence_state& state)
     if (state.media->source.empty()) state.media->source = "auto";
     state.media->correction = state.correction;
     state.media->options = state.recognition_options;
+    // Only what changes the answer goes along, so a setting of the prompt does not start a new lookup.
+    if (const auto mode = text(state.personal_options, "mode"); !mode.empty()) state.media->options["personal"] = mode;
+    if (state.personal_options.contains("folders")) state.media->options["personal_folders"] = state.personal_options["folders"];
 }
 
 // Keeps the worker on the open file and its rules, and picks up what it found. Returns whether something changed.
@@ -302,6 +305,16 @@ static bool update_lookup(rich_presence_state& state)
         return before != state.found;
     }
     prepare_job(state);
+    if (state.pick.check_saved && state.store && state.found && state.found->done && !state.correction.contains("id"))
+    {
+        // Another window or the Saved choices page may have changed what this file was set to.
+        state.pick.check_saved = false;
+        const auto& scopes = state.found->scopes;
+        nlohmann::json saved;
+        for (const auto& scope : {scopes.file, scopes.season, scopes.series})
+            if (saved.empty() && !scope.empty()) saved = state.store->get("choice", scope);
+        if (saved.empty() ? !state.found->result.chosen.empty() : saved != state.found->result.chosen) state.look_again = true;
+    }
     if (!state.asked || state.look_again || !state.asked->same_file(*state.media))
     {
         state.asked = std::make_shared<const lookup_job>(*state.media);
@@ -310,6 +323,155 @@ static bool update_lookup(rich_presence_state& state)
     }
     state.found = state.lookup->found();
     return before != state.found;
+}
+
+static void tell_panel(const rich_presence_state& state, const char* message, const nlohmann::json& data)
+{
+    const auto payload = data.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+    const char* args[] = {"script-message-to", "mpv_rich_presence", message, payload.c_str(), nullptr};
+    mpv_command_async(state.mpv, 0, args);
+}
+
+// A match saved for a whole folder or for everything decides before any choice made here can.
+static bool pinned_wider(const rich_presence_state& state)
+{
+    return (!state.provider.empty() && state.provider_scope != "file override")
+        || (state.correction.contains("id") && state.match_scope != "file override");
+}
+
+// Offers the best candidates while recognition is unsure, or whenever the user opens the picker.
+static void update_pick(rich_presence_state& state)
+{
+    auto& pick = state.pick;
+    if (!pick.search.empty())
+        if (auto answer = state.lookup->searched(); text(answer, "id") == pick.search && text(answer, "state") != "searching")
+        {
+            pick.search.clear();
+            tell_panel(state, "pick-results", answer);
+        }
+    if (!pick.listing.empty())
+        if (const auto answer = state.lookup->searched(); text(answer, "id") != pick.listing || text(answer, "state") != "searching")
+        {
+            pick.listed = text(answer, "id") == pick.listing ? answer.value("results", nlohmann::json::array()) : nlohmann::json::array();
+            pick.listing.clear();
+            pick.judged = false;
+        }
+    if (pick.judged && pick.of == state.found) return;
+    if (pick.of != state.found)
+    {
+        pick.listing.clear();
+        pick.listed = nullptr;
+    }
+    pick.of = state.found;
+    pick.judged = true;
+    const bool ready = state.found && state.found->done;
+    const auto level = text(state.prompt_options, "level");
+    const int limit = !state.prompt_options.value("enabled", true) ? 0 : level == "doubt" ? 1 : level == "often" ? 3 : 2;
+    const auto about = text(state.prompt_options, "about");
+    const auto series = ready ? state.found->scopes.series : std::string{};
+    const bool unsure = ready && !pick.closed && state.found->result.doubt > 0 && state.found->result.doubt <= limit
+        && !state.found->result.candidates.empty() && !pick.quiet.contains(series)
+        && (about != (state.found->job.video ? "music" : "videos"));
+    // The picker the user opened waits for an answer that is still on its way.
+    if (!unsure && !(pick.manual && state.media && lookup_allowed(state) && (ready || !state.asked)))
+    {
+        if (!pick.id.empty()) tell_panel(state, "pick-offer", nlohmann::json::object());
+        pick.id.clear();
+        pick.holding = false;
+        return;
+    }
+    const auto scopes = ready ? state.found->scopes : scopes_of(*state.media);
+    const auto result = ready ? state.found->result : lookup_result{};
+    pick.id = std::format("{}-{}", state.file_session, ++pick.count);
+    pick.holding = unsure && !pick.manual && state.prompt_options.value("hold", true);
+    // A title that was picked before, or a personal video, came without a list. The picker needs one.
+    if (pick.manual && ready && result.candidates.empty() && pick.listed.is_null() && pick.listing.empty() && pick.search.empty())
+    {
+        pick.listing = pick.id + "-titles";
+        state.lookup->search(*state.media, {{"id", pick.listing}, {"provider", state.media->video ? "file" : "musicbrainz"}, {"query", scopes.label}, {"identifier", 0}});
+    }
+    tell_panel(state, "pick-offer", {{"id", pick.id}, {"session", state.file_session}, {"manual", pick.manual}, {"file", state.media->name},
+        {"video", state.media->video}, {"label", scopes.label}, {"episodes", scopes.episodes}, {"series", !scopes.series.empty()}, {"one", !scopes.file.empty()},
+        {"chosen", !result.chosen_by.empty()}, {"matched", result.anime || !result.hit.empty()}, {"personal", result.personal}, {"doubt", result.doubt}, {"why", result.why},
+        {"candidates", result.candidates.empty() && pick.listed.is_array() ? pick.listed : result.candidates}, {"looking", !ready || !pick.listing.empty()}, {"options", state.prompt_options},
+        {"theme", state.store ? state.store->get("panel-theme", "global") : nlohmann::json::object()},
+        {"look", state.store ? state.store->get("panel-options", "global") : nlohmann::json::object()}});
+}
+
+static void answer_pick(rich_presence_state& state, const std::string& action, const nlohmann::json& req)
+{
+    auto& pick = state.pick;
+    if (action == "pick_open")
+    {
+        if (!state.media || !lookup_allowed(state) || pinned_wider(state))
+        {
+            const char* reason = !state.media ? "Open a file first." : pinned_wider(state) ? "A match saved for this folder decides. Change it in Recognition & folders."
+                : "Recognition is off for this file.";
+            const char* args[] = {"script-message-to", "mpv_rich_presence", "notice", reason, "", nullptr};
+            mpv_command(state.mpv, args);
+            return;
+        }
+        pick.manual = true;
+        pick.judged = false;
+        return;
+    }
+    if (action == "pick_undo")
+    {
+        if (!state.media || !state.lookup) return;
+        prepare_job(state);
+        state.lookup_page.clear();
+        state.lookup->choose(*state.media, nullptr, "series");
+        return;
+    }
+    if (pick.id.empty() || req.value("id", std::string{}) != pick.id || !state.media) return;
+    if (action == "pick_search")
+    {
+        const auto provider = req.value("provider", std::string{}), query = req.value("query", std::string{}).substr(0, 300);
+        if (query.empty() || !std::set<std::string>{"anilist", "tmdb-movie", "tmdb-tv", "musicbrainz"}.contains(provider)) return;
+        pick.search = req.value("request", std::string{}).substr(0, 64);
+        prepare_job(state);
+        state.lookup->search(*state.media, {{"id", pick.search}, {"provider", provider}, {"query", query}, {"identifier", 0}});
+        return;
+    }
+    if (action == "pick_choose")
+    {
+        const auto wanted = req.value("candidate", nlohmann::json());
+        nlohmann::json row;
+        if (wanted == "none") row = {{"provider", "none"}};
+        else if (wanted.is_object())
+        {
+            // The panel names a row. What is saved is the row as the service gave it.
+            const auto find = [&](const nlohmann::json& rows)
+            {
+                if (rows.is_array()) for (const auto& r : rows)
+                    if (row.is_null() && r.value("id", nlohmann::json()) == wanted.value("id", nlohmann::json(0)) && text(r, "provider") == text(wanted, "provider")) row = r;
+            };
+            if (state.found) find(state.found->result.candidates);
+            find(pick.listed);
+            find(state.lookup->searched().value("results", nlohmann::json::array()));
+            if (row.is_null()) return;
+        }
+        // The new choice replaces what was saved for this one file.
+        if (state.store && !state.scope_path.empty())
+        {
+            const auto file = "file:" + state.scope_path;
+            state.store->clear("provider", file);
+            auto match = state.store->get("match", file);
+            const auto before = match.size();
+            for (const auto* key : {"id", "not_anime", "episode"}) match.erase(key);
+            if (match.empty()) state.store->clear("match", file);
+            else if (match.size() != before) state.store->put("match", file, match);
+            read_profiles(state);
+        }
+        prepare_job(state);
+        state.lookup_page.clear();
+        state.lookup->choose(*state.media, row, req.value("reach", std::string("series")));
+    }
+    else if (action != "pick_dismiss") return;
+    else if (req.value("quiet", false) && state.found && !state.found->scopes.series.empty()) pick.quiet.insert(state.found->scopes.series);
+    pick.closed = true;
+    pick.manual = pick.holding = false;
+    pick.id.clear();
 }
 
 static std::string recognition_status(const rich_presence_state& state, bool allowed)
@@ -351,7 +513,7 @@ static void on_eligibility_changed(rich_presence_state& state)
 static nlohmann::json current_ask_proposal(rich_presence_state& state)
 {
     const auto mode = state.tracking.value("mode", std::string{});
-    if (!state.store || (mode != "ask" && mode != "auto") || !lookup_allowed(state))
+    if (state.pick.holding || !state.store || (mode != "ask" && mode != "auto") || !lookup_allowed(state))
         return {};
     const auto player = state.store->get("player", state.instance_id);
     if (player.value("session", UINT64_MAX) != state.file_session)
@@ -432,6 +594,12 @@ static void publish_ask_offer(rich_presence_state& state, const nlohmann::json& 
 
 // Opens the saved data on first use, then reads the rules. When another window holds the database
 // at startup this throws; the main loop calls it again until it succeeds.
+// Prompts look like the panel, which may not have been opened yet.
+static void tell_look(const rich_presence_state& state)
+{
+    if (state.store) tell_panel(state, "look", {{"theme", state.store->get("panel-theme", "global")}, {"look", state.store->get("panel-options", "global")}});
+}
+
 static void connect_store(rich_presence_state& state)
 {
     if (!state.store)
@@ -450,6 +618,7 @@ static void connect_store(rich_presence_state& state)
         state.lookup->setup(std::move(places));
     }
     read_profiles(state);
+    tell_look(state);
     if (state.store->has_watch_records())
     {
         const char* args[] = {"script-message-to","mpv_rich_presence","start-service",state.instance_id.c_str(),nullptr};
@@ -521,6 +690,11 @@ static void handle_client_message(rich_presence_state& state, mpv_event_client_m
             {
                 state.yield_idle_pin = req.value("enabled",false);
                 state.store->save("panel","global",{{"yield_idle_pin",state.yield_idle_pin}});
+                return;
+            }
+            if (action.starts_with("pick_"))
+            {
+                answer_pick(state, action, req);
                 return;
             }
             if (action == "ask_dismiss")
@@ -675,7 +849,8 @@ static void handle_client_message(rich_presence_state& state, mpv_event_client_m
             {
                 const auto category = req.at("category").get<std::string>();
                 if (category == "panel" || category == "recognition-options" || category=="panel-theme" ||
-                    category=="watch-retention" || category=="save-scopes" || category=="anilist-updates" || category=="panel-options")
+                    category=="watch-retention" || category=="save-scopes" || category=="anilist-updates" || category=="panel-options" ||
+                    category=="recognition-prompt" || category=="personal-videos")
                 {
                     if (action == "clear")
                     {
@@ -693,7 +868,7 @@ static void handle_client_message(rich_presence_state& state, mpv_event_client_m
                         if (category=="panel-theme") state.store->put(category,"global",values);
                         else state.store->save(category,"global",values);
                     }
-                    if (category=="recognition-options") state.recognition_options = state.store->get(category,"global");
+                    if (category=="recognition-options" || category=="recognition-prompt" || category=="personal-videos") read_profiles(state);
                     return;
                 }
                 if (category != "appearance" && category != "match" && category != "privacy" && category != "exclude" && category != "sources" && category != "tracking" && category != "scrobbling") return;
@@ -1263,6 +1438,9 @@ auto mpv_open_cplugin_impl(mpv_handle* ctx) -> int
                 state.resolved_file_path.clear();
                 state.scope_path.clear();
                 state.media.reset();
+                if (!state.pick.id.empty()) tell_panel(state, "pick-offer", nlohmann::json::object());
+                state.pick.id.clear();
+                state.pick.closed = state.pick.manual = state.pick.judged = state.pick.holding = false;
                 hide_rich_presence();
             }
 
@@ -1320,6 +1498,7 @@ auto mpv_open_cplugin_impl(mpv_handle* ctx) -> int
         media.now = chrono::duration_cast<chrono::milliseconds>(chrono::system_clock::now().time_since_epoch()).count();
         media.session_start = state.session_start;
         if (update_lookup(state)) state.force_update = true;
+        update_pick(state);
         const auto found = state.found;         // kept for the whole pass
         const auto* result = found ? &found->result : nullptr;
         const auto* anime = result && result->anime ? result : nullptr;
@@ -1539,7 +1718,7 @@ auto mpv_open_cplugin_impl(mpv_handle* ctx) -> int
             next_sample = now_steady + chrono::seconds(1);
             auto seconds = chrono::duration<double>(now_steady.time_since_epoch()).count();
             nlohmann::json sample = {{"session",state.file_session},{"media",tracked_media},
-                {"episode",tracked_episode},
+                {"episode",tracked_episode},{"hold",state.pick.holding},
                 {"watch_episode",watch_episode},{"total",total},{"pos",media.position},{"seek",last_seek},
                 {"scope_path",state.scope_path},{"path",allowed ? state.scope_path : ""},{"speed",media.speed},{"active",advancing},
                 {"allowed",allowed},{"watch",watch},{"tracking",state.tracking},{"time",seconds},{"wall",media.now},
@@ -1659,6 +1838,7 @@ auto mpv_open_cplugin_impl(mpv_handle* ctx) -> int
                 {"metadata_origin",result ? result->origin : nlohmann::json::object()},
                 {"recognition_status", recognition_status(state, allowed)},
                 {"episode_watch",std::move(episode_watch)},{"recognition_options",state.recognition_options},
+                {"prompt_options",state.prompt_options},{"personal_options",state.personal_options},
                 {"fingerprint_available",result && result->fingerprint_available},
                 {"panel_position",state.store ? state.store->get("panel","global").value("position",std::string{}) : ""},
                 {"panel_theme",state.store ? state.store->get("panel-theme","global") : nlohmann::json::object()},

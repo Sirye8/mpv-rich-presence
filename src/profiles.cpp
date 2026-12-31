@@ -52,7 +52,7 @@ namespace mpvrp
             auto& store = *state.store;
             const auto path = state.scope_path;
             std::string privacy_scope, appearance_scope, match_scope, provider_scope, source_scope;
-            nlohmann::json privacy, appearance, correction, provider, recognition_options, sources, tracking,
+            nlohmann::json privacy, appearance, correction, provider, recognition_options, prompt_options, personal_options, sources, tracking,
                 scrobbling, folder_filter;
             bool hard_block = false, yield_idle_pin = false;
             int version = -1, revision = -1;
@@ -68,6 +68,8 @@ namespace mpvrp
                 if (provider_scope != "file override" && provider.value("kind", std::string{}) == "tv")
                     provider = store.get("provider", "file:" + path);
                 recognition_options = store.get("recognition-options", "global");
+                prompt_options = store.get("recognition-prompt", "global");
+                personal_options = store.get("personal-videos", "global");
                 sources = store.effective("sources", path, &source_scope);
                 tracking = store.effective("tracking", path);
                 scrobbling = store.effective("scrobbling", path);
@@ -89,7 +91,12 @@ namespace mpvrp
             state.correction = std::move(correction);
             state.match_scope = std::move(match_scope);
             state.provider = std::move(provider);
+            state.provider_scope = std::move(provider_scope);
             state.recognition_options = std::move(recognition_options);
+            state.prompt_options = std::move(prompt_options);
+            state.personal_options = std::move(personal_options);
+            state.pick.judged = false;
+            state.pick.check_saved = true;
             state.sources = std::move(sources);
             state.source_scope = std::move(source_scope);
             state.tracking = std::move(tracking);
