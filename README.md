@@ -20,17 +20,19 @@
 </p>
 
 <p align="center">
-  <img src="screenshots/panel-now-playing.png" alt="The Rich Presence panel open on Now playing, with a drawn preview of the Discord card beside it" width="860">
+  <img src="screenshots/panel-overview.png" alt="The panel's home page over a video, and a prompt asking which of five shows called Utopia is playing" width="860">
 </p>
 
 ## Highlights
 
-- **Knows what you're playing.** Anime is matched on AniList, including seasons, sequels and absolute episode numbers. Movies and TV are matched on TMDB, with Wikidata and TVmaze as fallbacks. Music is matched on MusicBrainz, with optional AcoustID fingerprinting. Kodi, Jellyfin and Plex `.nfo` files are read too.
+- **Knows what you're playing.** Anime is matched on AniList, including seasons, sequels, films, OVAs, recaps and absolute episode numbers. Movies and TV are matched on TMDB, with Wikidata and TVmaze as fallbacks. Music is matched on MusicBrainz, with optional AcoustID fingerprinting. Names with typos or missing spaces are still found, and phone videos are left alone.
+- **Asks when it isn't sure.** If two titles fit a file almost equally well, a small prompt shows them with cover, year and rating. Your answer is remembered for the whole series.
 - **Cards that look right.** Each card shows cover art, the episode or year, a progress bar and up to two buttons, such as **View on AniList**, **View on TMDB**, **View on Last.fm** or a link to your own profile.
 - **Tracks anime on AniList, MyAnimeList or both.** Counts real watch time and updates your list manually, after asking, or automatically. A jump from episode 1 to 5 is sent one episode at a time, so your activity lists every episode.
 - **Edits your whole list.** Browse it as rows or covers, record an episode with one click, and change the status, score, dates or notes of any anime. The last change can be undone. Scores use your AniList account's own system, such as 0 to 100 or 5 stars, and are converted for MyAnimeList.
 - **Last.fm scrobbling.** Scrobbles with Now Playing updates, an offline queue and **Love**.
-- **An in-player panel.** Press **Alt+p** to see and change everything, with a live preview of the Discord card while you edit.
+- **An in-player panel.** Press **Alt+p** to see and change everything. It has search, quick switches, Undo for every change, and colors taken from the cover of what's playing.
+- **Light on resources.** Recognition runs inside the plugin. Python only starts for accounts, list tracking and Last.fm.
 - **Private when you want.** Hide a file or folder, filter folders, hide Discord for an hour or start a private session that stops lookups and tracking.
 
 ## Install
@@ -60,23 +62,30 @@ Choose the buttons in **Appearance → Buttons**: the matched site, a fixed site
 
 ## The panel
 
-Press **Alt+p** in mpv. Use the mouse, or the arrow keys with Enter and Escape. Tab moves between the section list and the page. Hover over a setting, or stop on it with the keyboard, to see what it does and what each option means.
+Press **Alt+p** in mpv. The home page has a search box, the current file, tiles for the things you switch most, and the sections below. Use the mouse, or the arrow keys with Enter and Escape. Changes are saved right away, and **Undo** or Ctrl+Z takes them back. Hover over a setting, or stop on it with the keyboard, to see what it does.
+
+You can drag the panel, resize it, zoom it with Ctrl and the wheel, and rearrange the home page.
 
 | Section | What it's for |
 | --- | --- |
 | **Now playing** | The live card and its preview, your list progress, Last.fm status, **Why this match?** and **Hide Discord for 1 hour**. |
 | **Anime lists** | Browse and edit your list, connect AniList, MyAnimeList or both, see watch time, choose a tracking mode and review **Pending updates**. |
 | **Last.fm** | Connect, scrobble, love tracks and review queued plays. |
-| **Appearance** | Card text, artwork, buttons, timers and presets, with a live preview. The panel's theme and position are here too. |
-| **Recognition & folders** | Choose providers for a file or folder, pin a match, fix episode numbering and read `.nfo` files. |
+| **Appearance** | Card text, artwork, buttons, timers and presets, with a live preview. |
+| **Recognition & folders** | Choose where to look for a file or folder, pin a match, set up the not-sure prompt and personal videos, and change saved choices. |
 | **Privacy & windows** | Hide files or folders, set folder filters, start a private session or pick which mpv window shares. |
+| **Panel look** | Theme, colors, blur, motion, size and position of the panel, and where prompts appear. |
 | **Saved data** | Find and clear saved matches, caches and watch records. Export and import your settings. |
 | **Diagnostics** | Release, Discord status, provider and service health at a glance. |
 
 <table>
   <tr>
+    <td align="center" width="50%"><img src="screenshots/panel-pick.png" alt="The prompt Which one is this? with five shows called Utopia, their covers, years and ratings"><br><sub>The <b>not-sure prompt</b> asks which title it is</sub></td>
+    <td align="center" width="50%"><img src="screenshots/panel-why.png" alt="Why this match, with the titles that were compared and how far they were behind"><br><sub><b>Why this match?</b> shows what was compared</sub></td>
+  </tr>
+  <tr>
     <td align="center" width="50%"><img src="screenshots/panel-music.png" alt="Now playing for a song, with the larger listening card preview and a View on Last.fm button"><br><sub><b>Music</b> uses Discord's listening layout</sub></td>
-    <td align="center" width="50%"><img src="screenshots/panel-buttons.png" alt="Button 2 set to My AniList profile, with the card preview showing both buttons"><br><sub><b>Buttons</b> update the preview before you apply</sub></td>
+    <td align="center" width="50%"><img src="screenshots/panel-buttons.png" alt="Button 2 set to My AniList profile, with the card preview showing both buttons"><br><sub><b>Buttons</b> show up in the preview as you pick them</sub></td>
   </tr>
   <tr>
     <td align="center"><img src="screenshots/panel-my-list.png" alt="My list as rows with covers, progress bars and +1 buttons"><br><sub><b>My list</b> records an episode with one click</sub></td>
@@ -88,7 +97,7 @@ Press **Alt+p** in mpv. Use the mouse, or the arrow keys with Enter and Escape. 
   </tr>
   <tr>
     <td align="center"><img src="screenshots/panel-help.png" alt="Hover help for Media recognition listing every option"><br><sub>Hover help explains every option</sub></td>
-    <td align="center"><img src="screenshots/panel-high-contrast.png" alt="The panel in the High contrast theme"><br><sub>Dark glass, Midnight, Graphite or <b>High contrast</b></sub></td>
+    <td align="center"><img src="screenshots/panel-light.png" alt="The home page in the Light glass theme"><br><sub>Six themes, including <b>Light glass</b> and High contrast</sub></td>
   </tr>
 </table>
 
