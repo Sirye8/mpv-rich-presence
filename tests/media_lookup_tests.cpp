@@ -118,6 +118,21 @@ static void by_hand()
     auto r = b.run(job);
     CHECK(r.anime && r.anime->id == 1 && r.episode == "3" && r.progress == 3 && r.watch && r.group == "Group" && r.review.empty());
     CHECK(!r.candidates.empty() && r.candidates[0].value("id", 0) == 1 && r.candidates[0].value("rating", 0) == 80);
+    // An extra that has no entry of its own never counts as an episode of the series.
+    for (const auto* extra : {"Fixture Show - 03 (Recap).mkv", "Fixture Show Recap - 01.mkv", "Fixture Show - Special 2.mkv", "Fixture_Show_OVA_01.mkv"})
+    {
+        r = b.run(video(std::string("Z:/x/[Group] ") + extra));
+        CHECK(!r.watch && (!r.anime || r.anime->format != "TV" || !r.review.empty()));
+    }
+    // The entry named after the extras is meant when a file has no subtitle.
+    b.net.anime = json::array({entry(1, "Fixture Show"), entry(5, "Fixture Show: Lost Days", 2, "OVA", 24), entry(6, "Fixture Show OVA", 3, "OVA", 25)});
+    r = b.run(video("Z:/x/[Group] Fixture Show OVA - 01.mkv"));
+    CHECK(r.anime && r.anime->id == 6 && r.episode == "1" && r.watch);
+    r = b.run(video("Z:/x/[Group] Fixture Show OVA - 01 - Lost Days.mkv"));
+    CHECK(r.anime && r.anime->id == 5);
+    b.net.anime = json::array({entry(4, "Special Agent")});
+    CHECK(b.run(video("Z:/x/[Group] Special Agent - 03.mkv")).watch);
+    b.net.anime = json::array({entry(1, "Fixture Show")});
 
     job.correction = {{"id", 2}};
     r = b.run(job);

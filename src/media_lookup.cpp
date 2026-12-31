@@ -123,6 +123,17 @@ namespace mpvrp
             return m ? m[1] : std::string{};
         }
 
+        // A recap or special that was placed on an ordinary series. Its number is not an episode to mark as watched.
+        bool retells(const anime_result& r, const std::string& file)
+        {
+            const auto& extra = RX(R"((?i)(?:^|[^A-Za-z0-9])(?:recap|special|summary|digest|ova|oad|oav)[ ._-]*[0-9]*(?:[^A-Za-z0-9]|$))");
+            const auto& x = *r.entry;
+            if (x.format == "OVA" || x.format == "SPECIAL" || x.format == "MOVIE" || !extra.test(without_extension(file))) return false;
+            auto names = x.synonyms;
+            names.insert(names.end(), {x.romaji, x.english});
+            return std::ranges::none_of(names, [&](const auto& name) { return extra.test(name); });
+        }
+
         void fill(lookup_result& out, const anime_result& r, const std::string& file)
         {
             out.why = r.why;
@@ -142,7 +153,8 @@ namespace mpvrp
             // A number that fits no entry is still what the file says.
             if (!out.film) out.episode = r.episode ? std::to_string(*r.episode) : out.episode_label.empty() ? out.raw_episode : out.episode_label;
             out.group = group_in(file);
-            if (out.watch) return;
+            if (out.watch && retells(r, file)) { out.watch = false; out.review = "Recap or special"; }
+            if (out.watch || !out.review.empty()) return;
             if (n.last.value_or(0)) out.review = "Several episodes in one file";
             else if (r.why == "matched" && r.episode) out.review = "This episode isn't on AniList yet";
             else if (out.film) out.review = "Not sure this is the right film";
