@@ -576,6 +576,7 @@ return function(make_sheet, send, options, help)
             if prop.repeat_count then action=prop.start_rewatch and "Record completed rewatch" or "Finish rewatch"
             elseif prop.start_rewatch then action="Start rewatch and record episode "..episode
             elseif prop.status=="REPEATING" then action="Resume rewatch and update"
+            elseif prop.status=="COMPLETED" then action="Mark as completed"
             elseif prop.status=="CURRENT" then action=base.id and "Update and switch to Watching" or "Add to Watching and update" end
             local function submit(keep)
                 local message=(account.name or site).." · "..((prop.title and prop.title~="") and prop.title or snap.title or "Anime")
@@ -645,7 +646,7 @@ return function(make_sheet, send, options, help)
             if snap.match and snap.match>0 and valid_entry and account.name then
                 playing_row()
                 if entry.id and snap.watch_episode and tonumber(snap.episode) and tonumber(snap.episode)>entry.progress+1 then
-                    row("Mark current episode watched",function() submit_progress(tonumber(snap.episode)) end)
+                    row(snap.film and "Mark film watched" or "Mark current episode watched",function() submit_progress(tonumber(snap.episode)) end)
                 end
             end
             if #(snap.pending or {})>0 then
@@ -1321,7 +1322,7 @@ return function(make_sheet, send, options, help)
                 and answer.proposal.episode==tonumber(snap.episode) then
                 local p=answer.proposal
                 review_update(p)
-                row("Later",ui.back); row("Skip this episode",function() service("skip",{proposal=p.key}) end)
+                row("Later",ui.back); row(snap.film and "Skip this film" or "Skip this episode",function() service("skip",{proposal=p.key}) end)
             end
             heading("Your lists")
             if account.id then opens(row("My list",function() ui.push("My list"); read_library() end)) end
@@ -1335,7 +1336,7 @@ return function(make_sheet, send, options, help)
             connected.fixed=true
             if (snap.anilist or account).expired or mal_account.expired then connected.status="warn" end
             heading("Watch time")
-            row("Playing episode   "..(snap.episode and snap.episode~="" and snap.episode or "Unknown"))
+            row(snap.film and "Playing now   Film" or "Playing episode   "..(snap.episode and snap.episode~="" and snap.episode or "Unknown"))
             local watch=snap.episode_watch or {}
             local elapsed=watch.elapsed or 0
             local mode=tracking.mode or "off"
@@ -1826,7 +1827,7 @@ return function(make_sheet, send, options, help)
                 end
                 undo_row()
                 if not picked and snap.watch_episode and tonumber(snap.episode) and tonumber(snap.episode)~=entry.progress then
-                    row("Mark current episode watched",function() submit_progress(tonumber(snap.episode)) end)
+                    row(snap.film and "Mark film watched" or "Mark current episode watched",function() submit_progress(tonumber(snap.episode)) end)
                 end
                 row("Refresh list entry",function() service("read",{pick=subject.pick}) end)
                 local function remove(label,where,args)

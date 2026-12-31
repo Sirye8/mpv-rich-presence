@@ -91,8 +91,9 @@ return function(make_sheet, send, options, review_entry)
                 end
                 return rows
             end
+            local film=p.total==1 and p.episode==1
             local progress=tostring(p.before).." → "..p.episode
-            row("episode",(p.title and p.title~="" and p.title or "Anime").."   Episode "..p.episode,
+            row("episode",(p.title and p.title~="" and p.title or "Anime").."   "..(film and "Film" or "Episode "..p.episode),
                 "The AniList entry and episode selected by recognition.")
             row("progress","Progress"..(p.episode>p.before+1 and " · Episode gap" or "").."   "..progress,
                 "Review the absolute progress value before updating AniList.",nil,nil,true)
@@ -107,12 +108,13 @@ return function(make_sheet, send, options, review_entry)
                 if p.repeat_count then action=p.start_rewatch and "Record completed rewatch" or "Finish rewatch"
                 elseif p.start_rewatch then action="Start rewatch and record episode 1"
                 elseif p.status=="REPEATING" then action="Resume rewatch and update"
+                elseif p.status=="COMPLETED" then action="Mark as completed"
                 elseif p.status=="CURRENT" then action=base.id and "Switch to Watching and update" or "Add to Watching and update" end
                 row("update",action,"Apply the episode progress and any status change shown above.",function() submit("accept",false) end,true)
                 if p.status=="CURRENT" and base.id then
                     row("keep","Update progress only","Keep this status for this entry's later updates.",function() submit("accept",true) end)
                 end
-                row("skip","Skip this episode","Dismiss this update for the current viewing cycle.",function() submit("skip") end)
+                row("skip",film and "Skip this film" or "Skip this episode","Dismiss this update for the current viewing cycle.",function() submit("skip") end)
             end
             return rows
         end,

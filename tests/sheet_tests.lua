@@ -1060,6 +1060,12 @@ local function verify()
     popup_model.closed()
     assert(popup_request.action=="ask_dismiss" and popup_request.id=="first")
 
+    ask.offer({id="film",session=8,position="center",seconds=0,timing="threshold",proposal={key="1/9/1/0",
+        title="Fixture film",episode=1,before=0,total=1,status="COMPLETED",base={id=9,status="PLANNING"}}})
+    assert(popup_row("episode").label=="Fixture film   Film" and popup_row("update").label=="Mark as completed")
+    assert(popup_row("status").label=="Status   Planning → Completed" and popup_row("skip").label=="Skip this film")
+    popup_model.closed()
+
     ask.offer({id="extra",session=8,position="center",seconds=0,timing="threshold",
         proposal={title="Fixture anime",review_only="Fractional episode 4.5"}})
     assert(popup_row("reason").label=="Fractional episode 4.5" and not popup_row("update"))
