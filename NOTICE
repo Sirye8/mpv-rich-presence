@@ -94,7 +94,9 @@ FFmpeg is used under LGPL 2.1 or later.
 Optional metadata services:
 - This product uses the TMDB API but is not endorsed or certified by TMDB.
 - TVmaze data is provided by TVmaze under CC BY-SA. https://www.tvmaze.com/api
-- Film titles and release dates from Wikidata are available under CC0. https://www.wikidata.org/
+- Titles and release dates from Wikidata are available under CC0. https://www.wikidata.org/
+  The title lists in data/ and titles.sqlite3 are made from Wikidata.
+- Kitsu helps find the spelling of anime names. https://kitsu.app/
 - MusicBrainz metadata is provided by the MetaBrainz Foundation and its contributors.
 - Cover images are supplied by their respective providers and rights holders.
 - AcoustID supplies audio fingerprint matches linked to MusicBrainz recordings.
