@@ -5,8 +5,8 @@ Everything mpv-rich-presence can do, page by page. For a quick overview, start w
 | Get started | Use it | Reference |
 | --- | --- | --- |
 | [Install or upgrade](#install-or-upgrade) | [Track episodes and rewatches](#track-episodes-and-rewatches) | [Configure startup defaults](#configure-startup-defaults) |
-| [Use the panel](#use-the-panel) | [Review Ask updates](#review-ask-updates) | [Discord, folders and recognition](#discord-folders-and-recognition) |
-| [Recognize media](#recognize-media) | [Scrobble to Last.fm](#scrobble-to-lastfm) | [Appearance and panel](#appearance-and-panel) |
+| [Use the panel](#use-the-panel) and [change how it looks](#change-how-the-panel-looks) | [Review Ask updates](#review-ask-updates) | [Discord, folders and recognition](#discord-folders-and-recognition) |
+| [Recognize media](#recognize-media) and [answer the not-sure prompt](#when-mpv-is-not-sure) | [Scrobble to Last.fm](#scrobble-to-lastfm) | [Appearance and panel](#appearance-and-panel) |
 | [Connect AniList](#connect-anilist) | [Manage privacy and saved data](#manage-privacy-and-saved-data) | [Account helper and provider access](#account-helper-and-provider-access) |
 | [Track on MyAnimeList](#track-on-myanimelist) | [Edit your list entry](#edit-your-list-entry) | [Transfer panel settings](#transfer-panel-settings) |
 
@@ -34,44 +34,51 @@ mpv/
 
 On upgrade, keep your existing `rich-presence.conf` and `scripts/mpv-rich-presence/data.sqlite3` to preserve preferences and history. Since v2.10 the database uses WAL journaling, so while mpv runs you may also see `data.sqlite3-wal` and `data.sqlite3-shm` beside it. They hold recent changes until SQLite writes them into the database. Close mpv before you copy or back up the database, and copy all three files if they're there. Versions from v2.0 on open the same database as it is, so you can still go back to an older release. If you still have `scripts/rich-presence-conf.lua`, remove that old script so only the bundled bridge loads. The plugin can migrate saved settings and history from `rich-presence/data.sqlite3` when it first creates the new database.
 
-The Windows x64 ZIP includes Python and Chromaprint. The Linux ZIP includes Chromaprint and uses Python 3.9 or newer from your system. Source installs can use `fpcalc` on PATH. Run the Discord desktop app and allow activity sharing to publish a card. The bundled config and public services are ready to use.
+The Windows x64 ZIP includes Python and Chromaprint. The Linux ZIP includes Chromaprint and uses Python 3.9 or newer from your system. Since v3.0, Python only handles accounts, list tracking and Last.fm. Recognition runs inside the plugin. Source installs can use `fpcalc` on PATH. Run the Discord desktop app and allow activity sharing to publish a card. The bundled config and public services are ready to use.
 
 ## Use the panel
 
-Press **Alt+p**. Up and Down move between the rows you can use, Enter selects, and Left and Right change a choice. On other rows, Left or Backspace goes back, or to the section list when it's shown beside the page. Tab moves between the section list and the page. Escape goes back, and on a section's first page it closes the panel. Stop on a row for a moment and its help appears, the same as on hover. The wheel and touchpad scroll the list independently of keyboard selection. Drag the scrollbar or click its track to move through long lists. Hover over a row for help and the full value. Long values scroll on hover. If a hovered tooltip has more text, the wheel scrolls that tooltip. Click a row marked ↗ or press Enter to open its link. Pressing **Alt+p** again later reopens the section you last used, with the same row selected.
+Press **Alt+p**. The panel opens on its home page:
 
-![The panel on Now playing, with the drawn Discord card beside it](../screenshots/panel-now-playing.png)
+- **Search settings** finds any setting or page by name. Press **/** or Ctrl+F, type a word such as `blur`, and press Enter for the first result.
+- The card below it shows what's playing. **+1** records the next episode, **Pick the title** and **Correct match** fix a wrong title, and **Why this match?** shows how it was chosen.
+- The tiles turn the common things on and off: sharing, tracking, scrobbling, hiding Discord for an hour, hiding this file, and which window shares.
+- The sections are listed under the tiles.
+
+| Home page | Arranging it |
+| :---: | :---: |
+| ![The home page with search, the current anime, six tiles and the sections](../screenshots/panel-home.png) | ![Edit home, with handles to drag and buttons to hide, resize and lock](../screenshots/panel-edit-home.png) |
+
+The pencil at the top opens **Edit home page**. Drag anything to move it, or click it and use **Hide**, **Size** and **Lock** at the bottom. On the keyboard, Shift with the arrow keys moves it, Delete hides it and plus changes its size. Hidden sections can still be found with search.
+
+**Changes are saved right away.** A small message says what was saved and has an **Undo** button. Ctrl+Z in the panel does the same, up to 40 steps back. Deleting saved data and sending something to your anime list still ask first.
+
+Up and Down move between the rows you can use, Enter selects, and Left and Right change a choice. On other rows, Left or Backspace goes back. Tab jumps to the next group. Escape goes back, and on the home page it closes the panel. Stop on a row for a moment and its help appears, the same as on hover. The wheel and touchpad scroll without moving the selection. If a tooltip has more text, the wheel scrolls the tooltip. Click a row marked ↗ to open its link.
 
 | Page | Use it to |
 | --- | --- |
-| Now playing | Inspect the current card, record the next episode, see the scrobble status and pending updates, hide Discord for an hour, correct a match or choose which window shares. |
+| Now playing | Inspect the current card, record the next episode, see the scrobble status and pending updates, hide Discord for an hour, correct a match or choose which window shares. Click the current title on the home page to open it. |
 | Anime lists | Browse and edit your list, connect AniList or MyAnimeList, see watch time, change tracking settings or review a proposal. |
 | Last.fm | Connect, turn scrobbling on, love the current track and review queued and recent scrobbles. |
-| Appearance | Preview a preset or edit artwork, language, numbering, timers, links, buttons and card layouts. **Apply** saves the preview. |
-| Recognition & folders | Choose a provider scope, pin an AniList match, adjust episode numbering or fingerprint a local track. |
+| Appearance | Pick a preset or edit artwork, language, numbering, timers, links, buttons and card layouts. The preview follows each change. |
+| Recognition & folders | Choose where to look, pin a match, set up the not-sure prompt and personal videos, and review saved choices. |
 | Privacy & windows | Hide a card or folder, choose a publishing window or start a private session. |
 | Saved data | Find saved profiles, matches, caches, timers and proposals. Review what a clear operation removes. |
 | Diagnostics | See the installed release, permission, active provider, rule source, tracking, service health and Discord publishing status. |
 
 Rows look like what they do. The round icon at the end of a row says what it opens: a right arrow is a page, a down arrow a list of choices and an outward arrow a link. When a row changes a value, the old one is grey and the new one sits in a pill. Tinted rows run an action, and rows with no fill only show a value. Small grey labels split longer pages into groups such as **Status** and **Saved settings**. Status rows on **Privacy & windows** and **Diagnostics** carry a green, amber or red dot.
 
-While **Now playing**, **Appearance** or a card editing page is open, a drawn copy of the Discord card appears beside the panel when the window has room. It shows the artwork and badge, the text lines, the elapsed time or progress bar, and the buttons, and it follows unapplied edits and updates every second. Music cards use Discord's listening layout, with larger album art and a wider text column. It is drawn by mpv, so the font differs from Discord's and Discord may shorten long lines differently. The panel downloads the card's artwork from the same public links it sends to Discord.
+While **Now playing**, **Appearance** or a card editing page is open, a drawn copy of the Discord card appears beside the panel when the window has room. It shows the artwork and badge, the text lines, the elapsed time or progress bar, and the buttons, and it follows your edits and updates every second. Music cards use Discord's listening layout, with larger album art and a wider text column. It is drawn by mpv, so the font differs from Discord's and Discord may shorten long lines differently. The panel downloads the card's artwork from the same public links it sends to Discord.
+
+![The panel on Now playing, with the drawn Discord card beside it](../screenshots/panel-now-playing.png)
 
 ![Now playing for a song: the preview uses the listening layout with larger album art](../screenshots/panel-music.png)
 
-Appearance groups the card settings into **Text**, **Artwork & badge**, **Buttons**, **Timer & pause** and **Links**. Each row shows its current value. Edits stay in the preview until you press **Apply**. Leaving Appearance with unsaved edits offers **Apply and leave**, **Discard changes** or **Keep editing**, and the footer **Cancel** discards them directly.
+Appearance groups the card settings into **Text**, **Artwork & badge**, **Buttons**, **Timer & pause** and **Links**. Each row shows its current value.
 
-![Appearance with its setting groups, Apply and Cancel, and the card preview](../screenshots/panel-appearance.png)
-
-**Appearance → Panel look → Panel position** offers six anchors. **Config** uses `panel_position` from the conf file. Top anchors reserve room for the OSC title strip. Set `menu_scale` to resize the panel or `menu_animations=no` for instant transitions.
+![Appearance with its setting groups and the card preview](../screenshots/panel-appearance.png)
 
 Select a text field to edit it in place. Use **Done** or Enter to accept, **Cancel** or Escape to discard, and Ctrl+V to paste where mpv provides clipboard access. Terminal-only mpv uses its text prompt.
-
-Open **Appearance → Panel look** to choose **Dark glass** (the near-black default), **Midnight** (translucent deep blue), **Graphite** (opaque charcoal), or **High contrast** (opaque black with white text and a yellow accent). With `menu_animations=no`, hovering a row whose text is cut off shows the full text. Editing a color, opacity, or blur setting selects **Custom**. Theme edits save immediately and apply across mpv windows. **Restore panel theme defaults** returns to Dark glass and uses the conf's blur setting.
-
-![The panel in the High contrast theme](../screenshots/panel-high-contrast.png)
-
-Dark glass uses 87% opacity. On `vo=gpu-next`, the video blurs only beneath the open panel. Other video outputs keep translucency. Custom settings accept six-digit RGB colors, 40 to 100% opacity, and a blur strength from 2 to 32 pixels. **Classic** keeps the original filter. **Gaussian** softens busy footage more evenly and takes more GPU samples. **Box** uses fewer samples and can leave more defined edges at high strengths. Turn off **Background blur** in the panel, or set `panel_blur=no` to change the startup default.
 
 Open **Appearance → Buttons** to choose up to two Discord buttons for the selected media layout. Each button has a **Site**: the matched provider, a specific site such as AniList, MyAnimeList, TMDB, IMDb, TVmaze, Wikidata, Last.fm, MusicBrainz or the stream page, a YouTube or Google search for the title, or a **Custom link**. If the site has no link for the current file, the button uses its **Fallback**, or is left off the card. **Label** defaults to `View on {site}` and accepts the template placeholders. A custom link must start with `https://`, and its placeholders are URL-encoded, so `https://example.com/search?q={title}` works with any title. By default, cards show one button for the matched provider, and matched music links to Last.fm with MusicBrainz as the fallback. **Restore default buttons** removes your choices for the layout. Discord shows at most two buttons with up to 32 characters each. **My AniList profile**, **My MyAnimeList profile** and **My Last.fm profile** link to your connected account for any media, with the label `My {site}`. They are off until you choose them, they make your account name public on the card, and they are left off while that account is not connected.
 
@@ -87,9 +94,9 @@ Discord doesn't show your own card's buttons to you. Check them from a second ac
 
 **While paused** keeps the full card, switches to a generic mpv card, or hides the card as soon as playback pauses. **Pause timeout** hides a paused card after that many minutes for the selected media layout. Enter 0 to keep it until playback resumes. Without a value, `pause_timeout` from the conf file applies.
 
-Choosing a preset restores its appearance defaults for the selected save scope and media layout. Choosing a preset for **All media** also resets media-specific overrides saved at that scope. Changing an appearance field marks the layout **Custom** and keeps the selected preset as its base. Use **Apply** to save.
+Choosing a preset restores its appearance defaults for the selected save scope and media layout. Choosing a preset for **All media** also resets media-specific overrides saved at that scope. Changing an appearance field marks the layout **Custom** and keeps the selected preset as its base.
 
-Click a dropdown row or press Enter to open a popup beside it. The settings and scrollbar for the page stay in place. The current choice has a check mark. Use the mouse or Up and Down to move through the choices, and Enter to select. Long lists have their own scrollbar and respond to the wheel or touchpad. Press Escape, click the same setting again, or click elsewhere in the panel to dismiss the popup. When you open it with the mouse, it also closes shortly after the pointer leaves both the setting and the popup. Each page remembers its **Save for** scope across navigation and restarts. If a file or folder scope is unavailable, open suitable media or explicitly choose another scope before saving.
+Short choices are shown as tiles in the row, longer ones as a dropdown. Click a dropdown row or press Enter to open a popup beside it. The settings and scrollbar for the page stay in place. The current choice has a check mark. Use the mouse or Up and Down to move through the choices, and Enter to select. Long lists have their own scrollbar and respond to the wheel or touchpad. Press Escape, click the same setting again, or click elsewhere in the panel to dismiss the popup. When you open it with the mouse, it also closes shortly after the pointer leaves both the setting and the popup. Each page remembers its **Save for** scope across navigation and restarts. If a file or folder scope is unavailable, open suitable media or explicitly choose another scope before saving.
 
 To open a page from the mpv console, use `script-message-to mpv_rich_presence menu Appearance`.
 
@@ -97,17 +104,73 @@ To open a page from the mpv console, use `script-message-to mpv_rich_presence me
 
 ![Diagnostics with the release, both accounts connected, and the services including MyAnimeList](../screenshots/panel-diagnostics.png)
 
+## Change how the panel looks
+
+Everything here is under **Panel look**, on the home page or in **Appearance**. It applies to all mpv windows.
+
+| Panel look | Light glass |
+| :---: | :---: |
+| ![Panel look with the theme, accent, opacity, blur and motion settings](../screenshots/panel-look.png) | ![The home page in the Light glass theme](../screenshots/panel-light.png) |
+
+**Theme.** **Frosted glass** is the default: a strong, soft blur under a light dark tint. **Light glass** is the same with a near-white panel. **Dark glass** was the default before v3.0. **Midnight** is translucent deep blue, **Graphite** is opaque charcoal, and **High contrast** is opaque black with white text and a yellow accent. **Follow Windows light and dark** switches to Light glass while Windows is light. A theme you saved in an older version stays as it was.
+
+**Accent from** decides where the color of buttons and highlights comes from: the cover of what's playing, the theme, Windows, or your own color. **Cover, now playing only** colors just that card. Colors from a cover are adjusted until they are easy to read.
+
+**Opacity and blur.** Opacity goes from 40 to 100%, blur strength from 2 to 32 pixels. The video behind the panel blurs on `vo=gpu-next`. Other outputs keep the transparency, and the glass themes get a darker tint there. **Frosted** gives the softest blur for the least GPU work. **Classic**, **Gaussian** and **Box** are the older filters. Changing a color, the opacity or the blur turns the theme into **Custom**. **Restore panel theme defaults** goes back to Frosted glass.
+
+**Motion.** **Springy** (the default) bounces a little, **Calm** moves without bouncing and **Off** changes everything at once. **Speed** is relaxed, normal or fast. **Rise under the pointer** lifts buttons you point at. **Magnetic** pulls a dragged panel to the edges and the middle of the window. `menu_animations=no` in the conf turns all motion off.
+
+**Size and place.** Drag the panel by its title and resize it at any edge or corner. Ctrl with the mouse wheel zooms from 60 to 200%. Double-click the title to reset the place, or an edge to reset the size. **Density → Compact** fits more rows on screen.
+
+- **Remember position** is on by default. The panel and the pill come back where you left them, at the same place in a window of any size. Turn it off and they open in the place chosen in **Panel position** and **Pill place** every time.
+- **Lock position**, **Lock size** and **Lock home page** keep each of them as they are. **Lock everything** does all three. After you drag something, the message offers **Lock** beside **Undo**.
+
+**Prompts appear** decides where mpv asks and tells you things. **In one pill** is the default: a small pill at the top center that grows when it has something to ask. **In own corners** gives each prompt its own corner. Two prompts on the same side then take turns.
+
+![The home page in the High contrast theme](../screenshots/panel-high-contrast.png)
+
 ## Recognize media
 
-**Automatic** uses the v1.0.10 AniList season and sequel rules. When AniList returns both a direct series or season match and a fuzzy one, Automatic prefers the direct match before resolving episode numbers. Explicit movie filenames use the film title and any stated year to distinguish entries within a franchise. If AniList completes without a match, the plugin can try movie or TV lookup. A weak anime result can give way to a confirmed live-action episode or to an exact animated TV episode when the file's runtime is much longer than the AniList entry. Movie verification uses the title and year. Confirmed and manually pinned anime matches keep their priority.
+For videos, **Automatic** compares anime on AniList with films and shows, and scores every title on what is known about the file: how well the name fits, the year, the length, the season and episode, and how well known the title is. The best one is used. A name can have a few wrong letters, missing spaces or a different spelling and still be found. For anime, sequels and split seasons are followed to the right entry, so `Show - 28` can become episode 3 of its second season.
 
-**Diagnostics → Recognition status** shows whether lookup is still running, found a match, finished with local metadata, or encountered an unavailable provider. During an AniList outage, an ambiguous video uses its local title.
+Recaps, `.5` episodes, OVAs and specials are matched too. If one has its own AniList entry, that entry is used. If not, it's shown under the series but never counted as an episode by itself.
 
-Some releases include both a distributor season number and a series-wide episode, such as `S02E02 (053)`. Automatic can use the explicit series-wide number and follow AniList's sequel links to resolve it. A folder with a named arc can also help when its name matches an AniList title or alias returned for the series. The folder comparison happens locally.
+**Why this match?** on the home page shows the titles that were compared and the points that spoke for and against each one.
 
-For files with no usable title, Automatic can use the immediate folder name. For example, `Example Show/S02E04.mkv` supplies the show title and a specific episode. A bare number such as `04.mkv` can use AniList's episode numbering. TMDB or TVmaze also needs a season from the filename or folder. A generically named movie needs a feature-length runtime and a unique catalog match. Include the year in the folder name, such as `Example Film (2024)`, to distinguish remakes. Lookups send the inferred title and year when available. They do not send the full path.
+![Why this match, with the titles that were compared](../screenshots/panel-why.png)
 
-Common camera and screen recording names stay local in Automatic. Short videos with a bare title and no year, episode marker or TMDB ID skip the fallback movie search. Use **Local only** on a file or folder when you always want the filename or embedded metadata.
+**Diagnostics → Recognition status** shows whether a lookup is still running, found a match, finished with local metadata, or ran into a service that's down.
+
+If a file has no usable title, the folder names are used. For example, `Example Show/S02E04.mkv` supplies the show title and a specific episode. A year in the folder name, such as `Example Film (2024)`, tells remakes apart. Lookups send the cleaned title and the year, never the full path.
+
+### When mpv is not sure
+
+Sometimes two titles fit a file almost equally well. mpv shows its best guess on Discord and asks you with a small prompt.
+
+![Which one is this? with five shows called Utopia, their covers, years and ratings](../screenshots/panel-pick.png)
+
+| Button | What it does |
+| --- | --- |
+| A title, then **This one** | Uses that title. The choice is saved for every episode of the series, or for this file only: **Remember for** decides. |
+| More | Shows titles that fit less well. |
+| None of these | Search for the title yourself, as anime, film, TV show or music. That answer is saved too. |
+| Never this file, Never this series | Shows only the plain file name, without a cover, lookups or tracking. |
+| Ignore | Keeps the best guess and doesn't ask about this series again until mpv closes. |
+| × | Keeps the best guess for this file. The next episode may ask again. |
+
+"19 ratings" is how many people have rated a film or show on TMDB. "On 439 lists" is how many AniList users have an anime on their list.
+
+The prompt never takes the keyboard away from mpv. While it's open, updates for your anime list wait. After 30 seconds it closes and the best guess stays. Press **Alt+i** at any time to open the same list for the current file, even when mpv was sure.
+
+A saved choice belongs to the folder and the series name together, never to a folder alone. Other files in a mixed folder such as Downloads aren't touched. **Recognition & folders → Saved choices** lists them all. You can change one, forget it or leave the title unrecognized, and undo any of that.
+
+**Recognition & folders → Not-sure prompt** has the settings: turn it off, ask more or less often, ask only about videos or only about music, show a list or a grid, how many titles, and how long it stays.
+
+### Personal videos
+
+Phone, camera and screen recordings are recognized by their names, tags and length, and are left alone: the card shows the plain file name and nothing is looked up. **Recognition & folders → Personal videos** can make mpv ask about them, or treat them like any other file. You can also add folders whose videos are never looked up, whatever they are called.
+
+### Streams and services
 
 A stream from a player's own server on this computer, such as Stremio's `http://127.0.0.1:<port>/...` links, is matched like a file when its title is a video file name such as `Show.S01E02.mkv`. Other network streams keep the stream layout and are not looked up.
 
@@ -115,7 +178,7 @@ A stream from a player's own server on this computer, such as Stremio's `http://
 | :---: | :---: |
 | ![Now playing for Interstellar, matched on TMDB with poster and year](../screenshots/panel-movie.png) | ![Now playing for Severance S01E02, matched on TMDB](../screenshots/panel-tv.png) |
 
-Movie and TV lookup prefers TMDB. Wikidata and TVmaze provide fallbacks. Air-date episodes use TVmaze. For music, the card starts with local tags. MusicBrainz checks title, credits, duration and release edition, and Cover Art Archive supplies public artwork when available. An embedded cover stays in mpv. If the music tags are incomplete or inconclusive, the plugin can send a Chromaprint fingerprint and the track duration to AcoustID. The audio file stays on your device.
+Anime is matched on AniList only. Kitsu helps with the spelling of hard names. Movie and TV lookup prefers TMDB, with Wikidata and TVmaze as fallbacks. A list of well-known titles ships with the plugin, so a misspelled name can be corrected without a request. Air-date episodes use TVmaze. For music, the card starts with local tags. MusicBrainz checks title, credits, duration and release edition, and Cover Art Archive supplies public artwork when available. An embedded cover stays in mpv. If the music tags are incomplete or inconclusive, the plugin can send a Chromaprint fingerprint and the track duration to AcoustID. The audio file stays on your device.
 
 AniList catalog pages and entries, and TV catalog searches, can be reused across launches. A TV series search can serve several episodes while each file still resolves its own episode. The default catalog cache keeps successful responses for 24 hours and empty searches for five minutes. Expired data is fetched again. Use **Refresh match** to request fresh metadata, or **Saved data → Saved caches** to clear local cache records. Music artwork can arrive after the first Discord card. Switching tracks discards artwork results for the previous track.
 
@@ -123,9 +186,9 @@ To classify a directory, open a file inside it and choose **Recognition & folder
 
 | Choice | Lookup |
 | --- | --- |
-| Automatic | AniList first for video, with film and TV fallback. Music services for audio. |
+| Automatic | Anime, films and shows are compared for video. Music services for audio. |
 | Anime | AniList, with the local title on a miss. |
-| Movies & TV | TV for filenames with episode numbers or air dates. Otherwise movies first, then TV. |
+| Movies & TV | Skips AniList. A season and episode or an air date means TV. Other names are compared with both. |
 | Movies | TMDB movies with Wikidata fallback. |
 | TV | TMDB TV with TVmaze fallback. |
 | Original | AniList for anime and local titles or tags for other media. |
@@ -139,11 +202,11 @@ The effective order is file, nearest matching folder, global panel setting, then
 
 **TV folder rules** and **Local metadata files** are off by default under **Recognition & folders**. A TV folder rule reuses the selected series only for matching titles in that folder. Each file resolves its own episode. Choose **Dedicated folder** only for a single-series directory if files such as `S02E04.mkv` should use the rule. Conflicting titles use regular recognition. Legacy folder-wide TV cards can be inspected in **Saved data**. Create a new rule to replace one.
 
-With **Local metadata files** enabled, place a file such as `Loki.S02E04.mpv-rp.json` next to `Loki.S02E04.mkv`. Use `{"kind":"tv","tmdb":84958,"season":2,"episode":4}`. For a movie, use `kind` set to `movie` and its numeric TMDB ID. The sidecar guides supplemental recognition. AniList retains priority for confirmed anime, and manual file corrections still take precedence.
+With **Local metadata files** enabled, place a file such as `Loki.S02E04.mpv-rp.json` next to `Loki.S02E04.mkv`. Use `{"kind":"tv","tmdb":84958,"season":2,"episode":4}`. For a movie, use `kind` set to `movie` and its numeric TMDB ID. Titles you picked yourself still take precedence.
 
 The same option reads `.nfo` files kept by Kodi, Jellyfin and Plex: `<file>.nfo`, `movie.nfo`, and `tvshow.nfo` in the folder or the one above it. A TMDB ID selects the entry directly. Otherwise the title, year, season and episode guide the search. A `.mpv-rp.json` file takes priority. **Now playing → Why this match?** shows which file supplied each field. With **Save for → folder**, **Recognition & folders** shows how many media files a folder rule covers.
 
-If two distinct AniList entries still tie after checking the available title, year, and sequel evidence, mpv uses a local card and asks you to correct the match before AniList tracking resumes. To correct only the episode number, use **Now playing → Correct episode**. Previously recorded time stays with its original episode.
+If two unrelated titles have the same name and nothing tells them apart, mpv shows the plain file name and asks. To correct only the episode number, use **Now playing → Correct episode**. Previously recorded time stays with its original episode.
 
 You can override the bundled provider access with `tmdb_key` or `acoustid_key`. See [shared TMDB setup](tmdb-metadata.md) for deployment details.
 
@@ -277,7 +340,9 @@ Open the entry and use the minus and plus buttons beside **Episodes watched**, o
 
 Watch tracking uses the matched AniList entry and its resolved season-relative episode number. It needs one identifiable episode. For an entry outside Watching or Rewatching, the first eligible update offers to switch it to Watching or retain the current status. If you keep the status, Automatic mode can advance consecutive episodes until the status changes. A new list entry needs approval.
 
-For a matched fractional episode, recap, special, episode range or unclear season number, Auto shows a review before leaving. **Continue** leaves progress as it is. **View AniList entry** opens the matched title for a manual decision. A review with an eligible whole episode can still offer an explicit progress update.
+A film counts as one episode, so a watched film can be marked as completed.
+
+For a `.5` episode, recap, special, episode range or unclear season number, Automatic shows a review before leaving. **Continue** leaves progress as it is. **View AniList entry** opens the matched title for a manual decision. A review with an eligible whole episode can still offer an explicit progress update.
 
 An entry already marked Rewatching gets its own viewing cycle. Turn on **Rewatch tracking** to offer a new cycle after watching episode 1 of a completed anime. Starting the cycle needs approval because it restarts AniList progress. Reaching the known final episode completes the rewatch and adds one to the repeat count. An unknown total can continue in Rewatching. Use **Start new viewing cycle** to reset local counters and pending updates for the matched entry.
 
@@ -304,11 +369,8 @@ You can also apply a pending update without playing its episode. Select **Review
 
 **Step through episodes** on the Anime lists page is on by default. When progress moves up by more than one episode, for example from 1 to 5, each episode is sent in turn so your AniList activity lists every episode you watched. Each takes about 4 seconds to stay within AniList's rate limit. A final status such as Completed is set with the last episode. If a step fails, the episodes already sent stay saved and the update keeps the rest for review. Turn it off to send the final number in one update. While it runs, **Now playing** and the Anime lists page show **Updating AniList** with the episode in progress, and **Cancel update** stops after that episode. If AniList asks to slow down, every open mpv window waits as long as AniList asks, up to a minute, and then carries on. Requests are also spaced out when AniList reports that only a few are left for the minute. **Now playing** also shows **Pending updates** with a count when updates are waiting.
 
-- **Ask prompt position** controls **At threshold** and **End of episode**. It defaults to the upper right.
-- **Before leaving position** controls that timing in Ask and all Auto reviews. It defaults to the center, with six other positions available.
+- **Ask prompt position** and **Before leaving position** apply when **Panel look → Prompts appear** is set to **In own corners**, and are hidden otherwise.
 - **Ask prompt timeout** defaults to 30 seconds. Choose a preset, enter a custom 5 to 300 seconds, or select **Never** to wait for a choice.
-
-![Ask prompt timeout menu showing Never, presets and a custom timeout](../screenshots/panel-timeout.jpg)
 
 The standard left-click Next and Previous buttons in mpv's OSC and the standard `next` and `prev` controls in uosc use the same review route. **End of episode** still waits for natural completion. If you leave before that and return, an eligible pending proposal can appear at the end.
 
@@ -341,9 +403,9 @@ The database lives in `scripts/mpv-rich-presence/data.sqlite3` under your config
 
 ## Transfer panel settings
 
-Open **Alt+p → Saved data → Settings transfer**. **Export settings** writes a JSON backup to an absolute path you choose. **Import settings** replaces matching saved profiles and rules and keeps other existing settings. Backups include global, file, and folder settings, plus saved match rules. File and folder paths must still match your library on the receiving install. The backup omits account credentials, watch data, caches, and `rich-presence.conf`.
+Open **Alt+p → Saved data → Settings transfer**. **Export settings** writes a JSON backup to an absolute path you choose. **Import settings** replaces matching saved profiles and rules and keeps other existing settings. Backups include global, file, and folder settings, plus saved match rules, the titles you picked and your personal folders. File and folder paths must still match your library on the receiving install. The backup omits account credentials, watch data, caches, and `rich-presence.conf`.
 
-Settings transfers support releases starting with v2.0.0. The JSON uses a versioned format. Settings an older build cannot apply are kept for a future re-export and listed in the import result. For v2.0.0, use the migration script from a newer ZIP with Python and close mpv before running it. First open and close the older install once so it creates its database.
+Settings transfers support releases starting with v2.0.0. An older release can read a v3.0 export, but leaves out the titles you picked. The JSON uses a versioned format. Settings an older build cannot apply are kept for a future re-export and listed in the import result. For v2.0.0, use the migration script from a newer ZIP with Python and close mpv before running it. First open and close the older install once so it creates its database.
 
 ```text
 python /path/to/settings_transfer.py export /path/to/data.sqlite3 /path/to/settings.json
@@ -375,11 +437,12 @@ Edit `script-opts/rich-presence.conf` in your mpv config directory and restart m
 | --- | --- | --- |
 | `appearance_preset` | `original` | Choose `original` for the standard card, `clean` for fewer details, `detailed` for more metadata, or `private` for a generic card. Preview these in **Appearance**. |
 | `menu_key` | `Alt+p` | Shortcut that opens the panel. Use an mpv key name. |
+| `pick_key` | `Alt+i` | Shortcut that opens the list of titles for the current file. |
 | `menu_scale` | `1` | Positive size multiplier for the panel and Ask popup. For example, `0.9` is smaller and `1.2` is larger, subject to available window space. |
-| `menu_animations` | `yes` | Enables panel transitions and horizontal scrolling on hover. Set `no` for instant transitions. The tooltip still shows the full value. |
+| `menu_animations` | `yes` | Enables motion in the panel and the prompts. Set `no` to turn all of it off. **Panel look → Motion** has the finer choices. |
 | `panel_blur` | `yes` | Blurs video behind the main panel on `vo=gpu-next`. Set `no` to keep only translucency. |
 | `catalog_cache_hours` | `24` | Successful AniList and TV catalog disk-cache lifetime, from 0 to 168 hours. Zero disables disk reuse for these catalog responses. The in-memory AniList cache and other provider caches still apply. |
-| `panel_position` | `top-left` | Choose `top-left`, `top-center`, `top-right`, `bottom-left`, `bottom-center` or `bottom-right`. The panel's **Config** option uses this setting. Set the Ask popup position separately in **AniList**. |
+| `panel_position` | `top-left` | Choose `top-left`, `top-center`, `top-right`, `bottom-left`, `bottom-center` or `bottom-right`. The panel's **Config** option uses this setting. A place you dragged the panel to comes first. |
 
 ### Account helper and provider access
 
