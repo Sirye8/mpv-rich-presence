@@ -72,10 +72,10 @@ namespace mpvrp
         // What the card needs of a picked row.
         nlohmann::json details(const lookup_job& job, const nlohmann::json& row);
 
-    private:
         struct numbers { std::optional<int> season, episode, last; std::string airdate; };
         static numbers numbers_of(const lookup_job& job);
 
+    private:
         lookup_result video(const lookup_job& job);
         void music(const lookup_job& job, const publisher& publish);
         bool pinned(const lookup_job& job, lookup_result& out);
@@ -96,6 +96,7 @@ namespace mpvrp
     };
 
     std::string tmdb_image(const nlohmann::json& path, const char* size);
-    // A saved row in the older shape of TV folder rules, for this name.
+    // How TV folder rules keep a name: with apostrophes dropped, and with them taken as spaces.
     std::vector<std::string> title_forms(const std::string& name);
+    std::string folder_of(const lookup_job& job);
 }

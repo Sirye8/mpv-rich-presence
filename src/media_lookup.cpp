@@ -377,6 +377,7 @@ namespace mpvrp
         return path.is_string() && RX(R"(/[\w.-]{1,80}\.(?:jpg|png))").full(path.get<std::string>()) ? "https://image.tmdb.org/t/p/" + std::string(size) + path.get<std::string>() : std::string{};
     }
 
+    std::string folder_of(const lookup_job& job) { return path_utf8(utf8_path(job.path).parent_path()); }
     std::vector<std::string> title_forms(const std::string& name) { return {plain_words(name, true), plain_words(name, false)}; }
 
     // Saved choices ---------------------------------------------------------------------
@@ -562,7 +563,7 @@ namespace mpvrp
         if (!store || job.path.empty() || !flag(job.options, "tv_rules")) return false;
         const auto at = numbers_of(job);
         if (!at.episode && at.airdate.empty()) return false;
-        const auto rules = store->get("tv-rule", "folder:" + path_utf8(utf8_path(job.path).parent_path()));
+        const auto rules = store->get("tv-rule", "folder:" + folder_of(job));
         if (rules.empty()) return false;
         std::vector<std::vector<std::string>> titles;      // each name in every way it may have been saved
         const auto n = read_name(job.name);

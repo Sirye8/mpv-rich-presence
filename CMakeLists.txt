@@ -305,6 +305,11 @@ if(mpv-rich-presence_BUILD_TESTS)
     target_compile_features(media-lookup-tests PRIVATE cxx_std_20)
     target_link_libraries(media-lookup-tests PRIVATE mpv-rich-presence_recognition cpr::cpr unofficial::sqlite3::sqlite3)
     add_test(NAME media-lookup COMMAND media-lookup-tests)
+    add_executable(lookup-worker-tests tests/lookup_worker_tests.cpp src/lookup_worker.cpp
+        src/live_web.cpp src/media_lookup.cpp src/sidecars.cpp src/store.cpp src/string_utils.cpp)
+    target_compile_features(lookup-worker-tests PRIVATE cxx_std_20)
+    target_link_libraries(lookup-worker-tests PRIVATE mpv-rich-presence_recognition cpr::cpr unofficial::sqlite3::sqlite3)
+    add_test(NAME lookup-worker COMMAND lookup-worker-tests)
 
     add_library(recording-sdk SHARED tests/recording_sdk.cpp)
     set_target_properties(recording-sdk PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
