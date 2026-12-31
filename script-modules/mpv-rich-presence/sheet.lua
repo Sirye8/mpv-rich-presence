@@ -24,6 +24,8 @@ return function(model)
     local slider_drag -- the score slider that is being dragged
     local last_terminal
     local keys, editing, pressed, hovered, tooltip, drag, dropdown = {}
+    local carry -- something being dragged to another place on the page
+    local seats={} -- the springs of things that can be dragged
     local stop_edit,controls
     local scale = 1
     local last_tick, marquee, leaning
@@ -120,12 +122,25 @@ return function(model)
             return math.ceil(#row.cells/across)*(tall+gap)-gap,places
         end
         if row.quick then
-            local across=width<330 and 2 or 3
-            local w=(width-8*(across-1))/across
-            for i=1,#row.cells do
-                places[i]={x=((i-1)%across)*(w+8),y=math.floor((i-1)/across)*(m.tile+8),w=w,h=m.tile}
+            -- Small tiles take one part of the width, medium ones two, large ones half of it.
+            local all=width<330 and 4 or 6
+            local used,y,line=0,0,{}
+            local function finish(full)
+                -- A line that is not full stretches, so there are no holes. The last one stays as it is.
+                local x,part=0,(width+8)/(full and used or all)
+                for _,entry in ipairs(line) do
+                    places[entry[1]]={x=x,y=y,w=entry[2]*part-8,h=m.tile}
+                    x=x+entry[2]*part
+                end
             end
-            return math.ceil(#row.cells/across)*(m.tile+8)-8,places
+            for i,cell in ipairs(row.cells) do
+                local span=cell.size=="small" and 1 or cell.size=="large" and all/2 or 2
+                if used+span>all then finish(true); used,y,line=0,y+m.tile+8,{} end
+                line[#line+1]={i,span}
+                used=used+span
+            end
+            finish(false)
+            return y+m.tile,places
         end
         local lines={{used=0}}
         for i,cell in ipairs(row.cells) do
@@ -284,11 +299,17 @@ return function(model)
             if on>0 then box(ass,x,y,r,b,theme.accent,math.min(1,on)*(.27+.08*hover)*opacity,14) end
             if hover>0 then box(ass,x,y,r,b,theme.text,0,14,.22*hover*opacity,theme.text) end
             local size=math.min(15,(b-y)*.3)
-            local cx=x+size+8
+            local alone=r-x<80
+            local cx=alone and (x+r)/2 or x+size+8
             badge(ass,cx,mid,size,theme.text,.12*opacity)
             if on>0 then badge(ass,cx,mid,size*math.min(1.08,.5+.5*on),theme.accent,math.min(1,on)*opacity) end
             if glyphs[item.glyph] then glyphs[item.glyph](ass,cx,mid,on>.5 and theme.ink or theme.text,.95*opacity) end
+            if alone then return end
             local tx=cx+size+7
+            if not item.sub then
+                label(ass,tx,middle(mid,13),fit(item.title,13,r-tx-5,true),13,theme.text,opacity,nil,true)
+                return
+            end
             label(ass,tx,middle(mid-7,13),fit(item.title,13,r-tx-5,true),13,theme.text,opacity,nil,true)
             label(ass,tx,middle(mid+8,12),fit(item.sub or "",12,r-tx-5),12,theme.muted,opacity)
             return
@@ -352,6 +373,7 @@ return function(model)
     local function draw_row(ass,item,content,offset)
         local x,y,r,b = item.x,item.y,item.r,item.b
         local mid=(y+b)/2
+        if item.grab then box(ass,x,y,r,b,theme.text,.065*content,layout.m.radius) end
         if item.heading then
             -- A group label sits low in its slot, so the space above it separates the groups.
             label(ass,x+6+offset,b-17,item.display.full,12,theme.muted,.95*content,nil,true)
@@ -645,6 +667,33 @@ return function(model)
         end
     end
 
+    -- Moves an item and everything in it to where it is drawn at the moment.
+    local function shift(item,x,y)
+        local dx,dy=x-item.x,y-item.y
+        if dx==0 and dy==0 then return end
+        item.x,item.r,item.y,item.b=item.x+dx,item.r+dx,item.y+dy,item.b+dy
+        if item.label_right then item.label_right=item.label_right+dx end
+        if item.value_right then item.value_right=item.value_right+dx end
+        local cover=item.media and item.media.cover
+        if cover then cover.x,cover.y=cover.x+dx,cover.y+dy end
+    end
+    local function carried(item) return carry and carry.moving and carry.key==item.key end
+    -- Everything that can be dragged glides to its place when the order changes.
+    local function seat_all()
+        if not (model.arrange and model.arrange.active(layout.page)) then return end
+        for _,group in ipairs({layout.rows,layout.cells}) do
+            for _,item in ipairs(group) do
+                if item.grab and not carried(item) then
+                    local x,y="seat:x:"..item.key,"seat:y:"..item.key
+                    if motion.active(x) or motion.active(y) then stale=true end
+                    local to_x,to_y=motion.get(x,item.to_x),motion.get(y,item.to_y)
+                    if to_x~=item.x or to_y~=item.y then stale=true end
+                    shift(item,to_x,to_y)
+                end
+            end
+        end
+    end
+
     local function render()
         if (editing and editing.dialog) or not layout then return end
         local open=motion.get("shell")
@@ -660,6 +709,7 @@ return function(model)
         else shell=shell*math.max(0,math.min(1,(filled-.70)/.26)) end
         local content=shell*math.max(0,math.min(1,motion.get("page",1)))
         local offset=layout.direction*(1-motion.get("page",1))*14
+        seat_all()
 
         -- What moves right now is left out of the still picture and drawn above it.
         local moving,names={},{}
@@ -673,8 +723,12 @@ return function(model)
             end
         end
         local function draw_item(ass,group,item)
-            if group==layout.rows then draw_row(ass,item,content,offset)
-            else draw_button(ass,item,group==layout.cells and content or shell) end
+            local seen=item.dim and .45 or 1
+            if carried(item) then
+                -- The place it will take is left open.
+                box(ass,item.to_x,item.to_y,item.to_x+item.r-item.x,item.to_y+item.b-item.y,theme.accent,.10*content,layout.m.radius,.55*content,theme.accent)
+            elseif group==layout.rows then draw_row(ass,item,content*seen,offset)
+            else draw_button(ass,item,(group==layout.cells and content or shell)*seen) end
         end
         local state=table.concat(names,"\1")..":"..string.format("%.3f:%.3f:%.2f",shell,content,offset)
         if stale or state~=body_state then
@@ -744,6 +798,16 @@ return function(model)
         end
         paint("glow",ass.text)
         ass=assdraw.ass_new()
+        for _,group in ipairs(carry and carry.moving and {layout.rows,layout.cells} or {}) do
+            for _,item in ipairs(group) do
+                if carried(item) then
+                    shift(item,carry.x,carry.y)
+                    box(ass,item.x,item.y+7,item.r,item.b+7,"000000",.45*content,layout.m.radius,nil,nil,"\\blur9")
+                    box(ass,item.x-2,item.y-2,item.r+2,item.b+2,theme.hint,.96*content,layout.m.radius+2,.7*content,theme.accent)
+                    if group==layout.rows then draw_row(ass,item,content,0) else draw_button(ass,item,content) end
+                end
+            end
+        end
         draw_popup(ass,shell)
         local popup=layout.dropdown
         paint("popup",ass.text,popup and grown(.72+.28*motion.get("dropdown"),popup.r-24,popup.above and popup.b or popup.y))
@@ -1120,7 +1184,9 @@ return function(model)
                 if item.focused then target=item.cells and item.cells[item.cell] or item end
             end
         end
-        local shown=target and ui.keyed and not editing and 1 or 0
+        -- Where things are arranged, the buttons at the bottom work on the selected one, so it always shows.
+        local arranging=model.arrange and model.arrange.active(ui.page) and not (carry and carry.moving)
+        local shown=target and (ui.keyed or arranging) and not editing and 1 or 0
         if target then
             local row=not (target.button or target.cell or target.round)
             local out=row and -2 or 3
@@ -1240,7 +1306,8 @@ return function(model)
         local docked
         for _,row in ipairs(rows) do if row.docked then docked=row end end
         local foot_text=not small and model.compact and model.footer and model.footer()
-        local buttons=not small and (editing and not editing.live or foot_text or docked or save_row)
+        local arrange=not small and not editing and model.arrange and model.arrange.active(ui.page) and model.arrange
+        local buttons=not small and (editing and not editing.live or foot_text or docked or save_row or arrange)
         local hints=not buttons and ui.keyed and model.hints and model.hints(ui.page)
         local foot=small and 0 or buttons and 44 or hints and 34 or m.edge
         local fixed=model.sizable and place_now.height and math.max(200,math.min(place_now.height,room.bottom-min_top))
@@ -1249,7 +1316,7 @@ return function(model)
         -- Every row has its own height, and a gap above it where a new card starts.
         local tall,gaps,places,parts={},{},{},{}
         local function in_card(row)
-            return row.inside or not (row.heading or row.cells or row.primary or row.button or row.plain or row.docked or row.search)
+            return row.inside or not (row.grab or row.heading or row.cells or row.primary or row.button or row.plain or row.docked or row.search)
         end
         for i,row in ipairs(rows) do
             local before=rows[i-1]
@@ -1406,7 +1473,7 @@ return function(model)
                     local part=hit(layout.cells,x,y+place.y,x+place.w,y+place.y+place.h,i,"row:"..(cell.id or key.."/"..n),
                         cell.run,cell.label,cell.tip or row.tip)
                     part.cell,part.row,part.selected,part.dropdown=n,row,cell.selected,cell.dropdown
-                    part.disabled,part.primary=not cell.run,cell.primary
+                    part.disabled,part.primary,part.grab,part.dim=not cell.run,cell.primary,cell.grab,cell.dim
                     if row.cards then
                         local size=place.h-16
                         part.cover={url=cell.cover,kind=cell.kind,x=x+8,y=part.y+8,w=cell.kind=="square" and size*.8 or size/1.5,h=cell.kind=="square" and size*.8 or size}
@@ -1475,6 +1542,7 @@ return function(model)
             end
             item.focused,item.disabled,item.primary,item.toggle,item.adjust,item.plain = mem.focus==i,row.disabled,row.primary,row.toggle,row.adjust,row.plain
             item.button=(row.button or row.primary) and not row.cells or nil
+            item.grab,item.dim,item.head=row.grab,row.dim,row.head
             item.editor,item.dropdown,item.heading,item.status=row.editor,row.dropdown,row.heading,row.status
             if row.search then
                 item.search,item.empty=true,row.empty
@@ -1502,7 +1570,7 @@ return function(model)
             -- An arrow only where a row opens a page; dropdowns and links get their own.
             item.icon=not row.disabled and not item.button and not item.segments and row.toggle==nil and not row.heading and not item.cells and
                 row.search==nil and (row.link and "external" or row.expanded and "up" or row.dropdown and "down" or row.opens and "right") or nil
-            item.action=item.fn~=nil and not item.icon and not row.adjust and not row.stepper and row.toggle==nil and not item.button
+            item.action=item.fn~=nil and not item.grab and not item.icon and not row.adjust and not row.stepper and row.toggle==nil and not item.button
                 and not item.media and not item.slider and not item.segments
             if item.button then item.title,item.size=title or row.label,14 end
             if row.search then item.accented=false end
@@ -1546,6 +1614,8 @@ return function(model)
         elseif not editing or editing.live then
             round("close",edge-14,"close",model.compact and ui.close or ui.shut,"Close",
                 model.compact and (model.close_tip or "Dismiss this prompt and keep the update for later.") or "Close the panel.")
+            local extra=not editing and model.header_button and model.header_button(ui.page)
+            if extra then round("header",edge-48,extra.glyph,extra.run,extra.label,extra.tip) end
         end
         local function foot_button(x,r,key,fn,title,tip)
             local button=hit(layout.footer,x,bottom-37,r,bottom-9,key,key,fn,title,tip)
@@ -1556,6 +1626,13 @@ return function(model)
         if editing and not editing.live then
             foot_button(pane,half-4,"cancel",function() stop_edit(false) end,"Cancel","Discard this edit.")
             foot_button(half+4,edge,"save",function() stop_edit(true) end,"Done","Use the entered value.").primary=true
+        elseif arrange then
+            local foot_buttons=arrange.foot()
+            local width=(edge-pane+8)/#foot_buttons
+            for i,entry in ipairs(foot_buttons) do
+                local button=foot_button(pane+(i-1)*width,pane+i*width-8,"arrange:"..i,entry.run,entry.label,entry.tip)
+                button.primary,button.disabled=entry.primary,not entry.run
+            end
         elseif foot_text then
             foot_button(pane,edge,"later",model.footer_run or ui.close,foot_text..((ui.keyboard or model.quiet) and "" or " · Tab for keys"),
                 model.footer_tip or "Keep this update for later and let mpv continue.")
@@ -1568,6 +1645,28 @@ return function(model)
             foot_button(pane,half-4,"leave",ui.escape,"Back","Return to the previous page. Your edits stay here until the panel closes.")
             foot_button(half+4,edge,"apply",save_row.run,save_row.footer,save_row.tip).primary=true
         elseif hints then layout.hints,layout.hint_y=hints,bottom-27 end
+
+        if arrange then
+            local still=not previous or previous.bounds~=bounds_key or previous.first~=mem.top or previous.page~=ui.page
+            for _,group in ipairs({layout.rows,layout.cells}) do
+                for _,item in ipairs(group) do
+                    if item.grab then
+                        item.to_x,item.to_y=item.x,item.y
+                        for axis,value in pairs({x=item.x,y=item.y}) do
+                            local seat="seat:"..axis..":"..item.key
+                            seats[seat]=true
+                            if carried(item) then motion.clear(seat)
+                            elseif still then motion.set(seat,value)
+                            else go(seat,value,"slide",value,.2) end
+                        end
+                    end
+                end
+            end
+            layout.first=mem.top
+        elseif next(seats) then
+            for seat in pairs(seats) do motion.clear(seat) end
+            seats,carry={},nil
+        end
 
         if total>available then
             local size=shown-8
@@ -1837,11 +1936,70 @@ return function(model)
         end
     end
 
+    -- What the carried item is above: another one of its kind. A block reaches down to the next block.
+    local function below_carried(x,y)
+        local block=carry.grab.group=="block"
+        local found
+        for _,group in ipairs(block and {layout.rows} or {layout.rows,layout.cells}) do
+            for _,item in ipairs(group) do
+                if block then
+                    if item.head and y>=item.to_y then found=item.grab.name end
+                elseif item.grab and item.grab.group==carry.grab.group
+                    and x>=item.to_x and x<item.to_x+item.r-item.x and y>=item.to_y and y<item.to_y+item.b-item.y then found=item.grab.name end
+            end
+        end
+        return found
+    end
+    -- Dragging something on the page. True while it has the pointer.
+    local function carrying(event,x,y)
+        if event=="hover" then
+            if not carry.moving then
+                if math.abs(x-carry.from_x)+math.abs(y-carry.from_y)<6 then return false end
+                carry.moving=true
+                if pressed then touch("press:"..pressed,0,"press"); pressed=nil end
+                clear_hover(true)
+            end
+            carry.x,carry.y=x-carry.off_x,y-carry.off_y
+            local other=below_carried(x,y)
+            if other~=carry.over then
+                carry.over=other
+                if other and other~=carry.grab.name then carry.grab.over(other) end
+            end
+            -- Near the top or bottom the page moves along.
+            local bar,mem=layout.scroll,ui.memory[ui.page]
+            local now=mp.get_time()
+            if bar and now-(carry.scrolled or 0)>.12 then
+                local step=y<layout.top+layout.m.top+16 and -1 or y>layout.bottom-60 and 1 or 0
+                local top=math.max(1,math.min(bar.limit,mem.top+step))
+                if top~=mem.top then mem.top,carry.scrolled=top,now end
+            end
+            ui.draw()
+            return true
+        end
+        local done=carry
+        carry=nil
+        if not done.moving then return false end
+        -- It springs from the hand to its place.
+        motion.set("seat:x:"..done.key,done.x); motion.set("seat:y:"..done.key,done.y)
+        if event=="up" then done.grab.drop() end
+        ui.draw()
+        for i,row in ipairs(model.rows(ui.page)) do
+            local mem=ui.memory[ui.page]
+            if "row:"..tostring(row.id)==done.key then mem.focus,mem.id=i,nil end
+            for n,cell in ipairs(row.cells or {}) do
+                if "row:"..tostring(cell.id)==done.key then mem.focus,mem.id=i,nil; mem.cells=mem.cells or {}; mem.cells[row.id]=n end
+            end
+        end
+        ui.draw()
+        return true
+    end
+
     local function pointer(event)
         if not ui.open or not layout or (editing and editing.dialog) then return end
         local x,y=mp.get_mouse_pos()
         x,y=x/scale,y/scale
         pointer_x,pointer_y=x,y
+        if carry and carry.page~=ui.page then carry=nil end
         if event=="hover" and ui.keyed then ui.keyed=nil; if not editing then ui.draw() end end
         go("near",inside({x=layout.left,y=layout.top,r=layout.right,b=layout.bottom},x,y) and (model.compact and 2 or 1) or 0,"rise",0)
         if model.compact and event~="hover" then go("push",event=="down" and motion.target("near")>0 and 1 or 0,"press",0) end
@@ -1861,6 +2019,7 @@ return function(model)
                 return
             end
         end
+        if carry and carrying(event,x,y) then return end
         local popup=layout.dropdown
         local in_popup=inside(popup,x,y)
         local grip=not popup and not drag and not slider_drag and frame.grip(layout,x,y)
@@ -1993,6 +2152,9 @@ return function(model)
             cancel_dropdown_timer()
             pressed=target and target.fn and key or nil
             if pressed then touch("press:"..key,1,"press") end
+            if pressed and target.grab then
+                carry={key=key,page=ui.page,grab=target.grab,over=target.grab.name,from_x=x,from_y=y,off_x=x-target.x,off_y=y-target.y}
+            end
             if pressed and not in_popup and type(target.id)=="number" then
                 local mem=ui.memory[ui.page]
                 mem.focus,mem.id=target.id,nil
@@ -2022,7 +2184,7 @@ return function(model)
     end
 
     ui.mouse_moved=function(_,position)
-        if frame.dragging() then pointer("hover")
+        if frame.dragging() or carry and carry.moving then pointer("hover")
         elseif position and position.hover==false then go("grip",0,"fade",0); drag,pressed,slider_drag=nil,nil,nil; watch_dropdown_pointer(false); clear_hover(false); go("near",0,"rise",0); go("push",0,"press",0); render()
         else pointer("hover") end
     end
@@ -2098,7 +2260,18 @@ return function(model)
                 end
             end
             bind("LEFT",sideways(-1),{complex=true,repeatable=true}); bind("RIGHT",sideways(1),{complex=true,repeatable=true})
-            if not model.compact then bind("+",step_focused); bind("=",step_focused) end
+            if not model.compact then
+                local function plus()
+                    if model.arrange and model.arrange.active(ui.page) then model.arrange.size() else step_focused() end
+                end
+                bind("+",plus); bind("=",plus)
+            end
+            if model.arrange then
+                for key,delta in pairs({UP=-1,LEFT=-1,DOWN=1,RIGHT=1}) do
+                    bind("Shift+"..key,function() if model.arrange.active(ui.page) then model.arrange.move(delta) end end,{repeatable=true})
+                end
+                bind("DEL",function() if model.arrange.active(ui.page) then model.arrange.hide() end end)
+            end
             bind("ENTER",function() activate() end)
             if model.search then bind("/",model.search); bind("Ctrl+f",model.search) end
         end

@@ -1218,6 +1218,57 @@ local function verify()
         assert(box==nil and moving.message_ui.bounds()==nil,"The pill did not leave")
     end
 
+    -- The home page is arranged with the mouse or the keyboard, and every change is saved at once.
+    do
+        local values,cleared={},nil
+        local panel=dofile(modules.."/menu.lua")(sheet,function(req)
+            if req.action=="apply" and req.category=="panel-options" then for key,value in pairs(req.values) do values[key]=value end end
+            if req.action=="clear" then cleared=req end
+        end,{tmdb_key="",acoustid_key="",open_url=function() end,menu_animations=false,motion_of=function() return {} end},help)
+        panel.show()
+        panel.update({session=1,has_file=true,panel_options={home_order={"Diagnostics","Something newer","AniList"}}})
+        panel.draw()
+        local function item(key) for _,hit in ipairs(panel.hits) do if hit.key==key then return hit end end end
+        local size=height/paint_height
+        local function mouse(name) for _,bind in ipairs(mouse_bindings) do if bind[1]==name then return bind end end end
+        local function to(hit) x,y=(hit.x+hit.r)/2*size,(hit.y+hit.b)/2*size; panel.mouse_moved(nil,{hover=true}) end
+        local function drag(from,over)
+            to(item(from)); mouse("mbtn_left")[3]()
+            to(item(over)); mouse("mbtn_left")[4]()
+            clock=clock+2; panel.draw()
+        end
+        assert(item("row:Diagnostics").y<item("row:AniList").y,"The saved order was not used")
+        item("header").fn()
+        assert(panel.page=="Edit home")
+        local first=item("row:Sharing")
+        drag("row:Scrobbling","row:Sharing")
+        assert(math.abs(item("row:Scrobbling").x-first.x)<1 and item("row:Sharing").x>first.x,"The tile did not take the place it was dropped on")
+        assert(#values.home_order==17,"The whole order was not saved")
+        drag("row:Block Quick switches","row:Block Now playing")
+        assert(item("row:Block Quick switches").y<item("row:Block Now playing").y,"The block did not move")
+        -- What was dragged stays selected, and the keys and buttons work on it.
+        bindings["Shift+DOWN"]()
+        assert(item("row:Block Quick switches").y>item("row:Block Now playing").y,"Shift and an arrow key did not move it back")
+        to(item("row:Sharing")); mouse("mbtn_left")[3](); mouse("mbtn_left")[4]()
+        local width=item("row:Sharing").r-item("row:Sharing").x
+        bindings["+"]()
+        assert(values.home_sizes.Sharing=="large" and item("row:Sharing").r-item("row:Sharing").x>width*1.4)
+        bindings.DEL()
+        assert(values.home_hidden[1]=="Sharing" and item("row:Sharing"),"A hidden tile has to stay on this page")
+        item("arrange:4").fn()
+        assert(panel.page=="Menu" and not item("row:Sharing") and item("row:Scrobbling"),"The hidden tile is still on the home page")
+        item("header").fn()
+        item("arrange:3").fn()
+        assert(cleared.category=="panel-options" and #cleared.fields==3)
+        -- Letting go outside of anything puts it back.
+        local before=item("row:Tracking").x
+        to(item("row:Tracking")); mouse("mbtn_left")[3]()
+        x,y=0,0; panel.mouse_moved(nil,{hover=true}); mouse("mbtn_left")[4]()
+        clock=clock+2; panel.draw()
+        assert(math.abs(item("row:Tracking").x-before)<1)
+        panel.close()
+    end
+
     -- A tooltip is made of the same glass as the panel, grows out of its row and glides to the next one.
     do
         local tip,owner

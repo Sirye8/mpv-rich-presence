@@ -161,6 +161,8 @@ function glyphs.data(ass,x,y,c,o) for i=-1,1 do box(ass,x-6,y+i*4.4-1.6,x+6,y+i*
 function glyphs.pulse(ass,x,y,c,o) stroke(ass,x-6.4,y,x-3,y,c,o); stroke(ass,x-3,y,x-.8,y-5,c,o); stroke(ass,x-.8,y-5,x+1.6,y+4.6,c,o); stroke(ass,x+1.6,y+4.6,x+3.4,y,c,o); stroke(ass,x+3.4,y,x+6.4,y,c,o) end
 function glyphs.person(ass,x,y,c,o) ring(ass,x,y-2.8,2.9,c,o); box(ass,x-5.6,y+2,x+5.6,y+6.4,c,0,2.2,o,c) end
 function glyphs.sliders(ass,x,y,c,o) stroke(ass,x-6,y-3,x+6,y-3,c,o); stroke(ass,x-6,y+3,x+6,y+3,c,o); badge(ass,x+2.4,y-3,2.4,c,o); badge(ass,x-2.4,y+3,2.4,c,o) end
+function glyphs.edit(ass,x,y,c,o) stroke(ass,x-4.6,y+4.6,x+3.4,y-3.4,c,o); stroke(ass,x+1,y-5.6,x+5.6,y-1,c,o); stroke(ass,x-6,y+6,x-4.8,y+2.4,c,o); stroke(ass,x-6,y+6,x-2.4,y+4.8,c,o) end
+function glyphs.grab(ass,x,y,c,o) for i=-1,1 do badge(ass,x-2.4,y+i*4.2,1.2,c,o); badge(ass,x+2.4,y+i*4.2,1.2,c,o) end end
 function glyphs.ask(ass,x,y,c,o) ring(ass,x,y,6.2,c,o); stroke(ass,x-1.8,y-2,x,y-3.2,c,o); stroke(ass,x,y-3.2,x+1.6,y-1.6,c,o); stroke(ass,x+1.6,y-1.6,x,y+.6,c,o); badge(ass,x,y+3,.9,c,o) end
 function glyphs.heart(ass,x,y,c,o) badge(ass,x-2.4,y-1.6,3,c,o); badge(ass,x+2.4,y-1.6,3,c,o); stroke(ass,x-4.2,y+.4,x,y+4.8,c,o); stroke(ass,x+4.2,y+.4,x,y+4.8,c,o); badge(ass,x,y+1,2.6,c,o) end
 function glyphs.back(ass,x,y,c,o) stroke(ass,x+1.6,y-3.8,x-2.2,y,c,o); stroke(ass,x-2.2,y,x+1.6,y+3.8,c,o) end

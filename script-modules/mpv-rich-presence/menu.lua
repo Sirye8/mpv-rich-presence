@@ -630,6 +630,7 @@ return function(make_sheet, send, options, help)
             local playing=snap.match and snap.match>0 and valid_entry and account.name and playing_row() or nil
             if playing then list[#list]=nil end
             home.rows(list,row,opens,heading,playing)
+        elseif page=="Edit home" then home.edit_rows(list,row)
         elseif page=="Confirm" then
             -- Keep the entire target visible, including long folder names and titles.
             local text=pending and pending.label or "Action expired"
@@ -1066,6 +1067,7 @@ return function(make_sheet, send, options, help)
             heading("Layout")
             choice("Density",{"comfortable","compact"},(snap.panel_options or {}).density or "comfortable",function(v) save_options({density=v}); refresh() end)
             local resume=(snap.panel_options or {}).resume==true
+            opens(row("Edit home page",function() ui.push("Edit home") end))
             switch("Open on last page",resume,function() save_options({resume=not resume}); refresh() end)
             heading("Size and place")
             local placed=snap.panel_options or {}
@@ -2178,6 +2180,7 @@ return function(make_sheet, send, options, help)
     end
     home=make_home({sections=sections,page_name=page_name,rows=rows,pick=pick,pick_title=options.pick_title,help=function(key) return help(key) end,notice=notice,
         ui=function() return ui end,snap=function() return snap end,save_options=save_options,
+        keep_look=function(values) keep_look(values) end,reset_look=function(...) reset_look(...) end,
         theme_name=function() return theme_names[theme_settings().preset] end,
         request=function(action,fields) request(action,fields); refresh() end,
         apply=function(category,values) request("apply",{category=category,values=values,scope="global"}); refresh() end})
@@ -2193,7 +2196,10 @@ return function(make_sheet, send, options, help)
     end
     ui=make_sheet({sections=sections,sizable=true,place=function() return snap.panel_options or {} end,save_place=keep_look,
         reset_place=function(what) if what=="size" then reset_look("width","height") else reset_look("x","y") end end,
-search=function() if ui.page=="Menu" then home.search() end end,
+        search=function() if ui.page=="Menu" then home.search() end end,arrange=home.arrange,
+        header_button=function(page)
+            if page=="Menu" then return {glyph="edit",label="Edit home page",tip=help("Edit home page"),run=function() home.clear(); ui.push("Edit home") end} end
+        end,
         density=function() return (snap.panel_options or {}).density end,motion=function() return options.motion_of(snap.panel_options or {}) end,above=options.prompt_bounds,
         resume=function() return (snap.panel_options or {}).resume==true end,rows=rows,refresh=refresh,notice=notice,scale=options.menu_scale,
         avatar=options.avatar,backdrop=options.backdrop,blur_works=options.blur_works,theme=panel_theme,card_images=options.card_images,covers=options.covers,

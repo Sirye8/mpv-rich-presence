@@ -15,6 +15,57 @@ return function(menu)
     local query,index="",nil
     local wanted -- what a switch should show next, to notice when a narrower rule keeps it as it was
     local home={}
+    local blocks={"Now playing","Quick switches","Sections"}
+    local switches={"Sharing","Tracking","Scrobbling","Hide for 1 hour","Hide this file","This window"}
+    local groups={block=blocks,switch=switches,section=menu.sections}
+    local carried -- the order while something is being dragged, saved when it is let go
+    local next_size={small="medium",medium="large",large="small"}
+    local size_names={small="Small",medium="Medium",large="Large"}
+
+    local function look() return menu.snap().panel_options or {} end
+    local function hidden(name)
+        for _,other in ipairs(look().home_hidden or {}) do if other==name then return true end end
+        return false
+    end
+    local function size_of(name) return (look().home_sizes or {})[name] or "medium" end
+    -- What was moved by hand comes in the saved order. Anything the saved order does not know, such as
+    -- something a newer version added, stays behind the one it follows by default.
+    local function arranged(group)
+        local known,placed,list={},{},{}
+        for _,name in ipairs(groups[group]) do known[name]=true end
+        for _,name in ipairs(carried or look().home_order or {}) do
+            if known[name] and not placed[name] then placed[name]=true; list[#list+1]=name end
+        end
+        for i,name in ipairs(groups[group]) do
+            if not placed[name] then
+                local at=1
+                for n,other in ipairs(list) do if i>1 and other==groups[group][i-1] then at=n+1 end end
+                table.insert(list,at,name)
+                placed[name]=true
+            end
+        end
+        return list
+    end
+    -- Puts something where another of its kind is. The ones between them move up.
+    local function reorder(group,name,to)
+        local order={}
+        for _,kind in ipairs({"block","switch","section"}) do
+            local list=arranged(kind)
+            if kind==group then
+                for i,other in ipairs(list) do if other==name then table.remove(list,i); break end end
+                table.insert(list,math.max(1,math.min(to,#list+1)),name)
+            end
+            for _,other in ipairs(list) do order[#order+1]=other end
+        end
+        carried=order
+    end
+    local function save_order()
+        if carried then menu.keep_look({home_order=carried}) end
+        carried=nil
+    end
+    local function place_of(group,name)
+        for i,other in ipairs(arranged(group)) do if other==name then return i end end
+    end
 
     local function plain(text) return (tostring(text or ""):lower():gsub("[%p%s]+"," ")) end
 
@@ -101,7 +152,7 @@ return function(menu)
         run()
     end
 
-    local function tiles(snap)
+    local function all_tiles(snap)
         local saved=snap.panel_options or {}
         local privacy=(snap.privacy or {}).mode or "full"
         local tracking=(snap.tracking or {}).mode or "off"
@@ -137,6 +188,15 @@ return function(menu)
             {id="This window",glyph="window",on=snap.owner==true,sub=snap.owner and "On Discord" or "Not on Discord",
                 run=function() menu.request("claim") end},
         }
+    end
+    -- In the order and size that were chosen, without the hidden ones.
+    local function tiles(snap,all)
+        local by_name,list={},{}
+        for _,tile in ipairs(all_tiles(snap)) do by_name[tile.id]=tile end
+        for _,name in ipairs(arranged("switch")) do
+            if all or not hidden(name) then list[#list+1]=by_name[name]; by_name[name].size=size_of(name) end
+        end
+        return list
     end
 
     local function section_value(page,snap)
@@ -194,30 +254,151 @@ return function(menu)
             if #found==0 then row("Nothing found",nil,false,nil,"Nothing found") end
             return
         end
+        local build={}
+        build["Now playing"]=function()
+        local size=size_of("Now playing")
         local file=current(snap,playing)
-        file.span,file.media.large=2.75,true
+        file.span,file.media.large=size=="small" and 1.7 or size=="large" and 3.6 or 2.75,size~="small"
         file.tip=menu.help("Now playing")
         list[#list+1]=file
+        if size=="small" then return end
         list[#list+1]={id="Current file",label="Current file",inside=true,cells={
             {id="Pick the title",label="Pick the title",run=snap.has_file and menu.pick_title or nil,tip=menu.help("Pick the title")},
             {id="Correct match",label="Correct match",run=function() menu.pick("Recognition & folders") end,tip=menu.help("Correct match")},
             {id="Why this match?",label="Why this match?",run=function() menu.pick("Now playing"); menu.ui().push("Match evidence") end,
                 tip=menu.help("Why this match?")},
         }}
-        local cells=tiles(snap)
-        for _,cell in ipairs(cells) do cell.label,cell.tip=cell.id,menu.help("Switch: "..cell.id) end
-        list[#list+1]={id="Quick switches",label="Quick switches",quick=true,cells=cells}
-        for _,page in ipairs(menu.sections) do
-            local name,value=menu.page_name(page),section_value(page,snap)
-            local item=opens(row(name..(value and "   "..value or ""),function() menu.pick(page) end,false,nil,page))
-            item.glyph=glyphs[page]
         end
+        build["Quick switches"]=function()
+            local cells=tiles(snap)
+            for _,cell in ipairs(cells) do cell.label,cell.tip=cell.id,menu.help("Switch: "..cell.id) end
+            if #cells>0 then list[#list+1]={id="Quick switches",label="Quick switches",quick=true,cells=cells} end
+        end
+        build.Sections=function()
+            local size,cells=size_of("Sections"),{}
+            for _,page in ipairs(arranged("section")) do
+                if not hidden(page) then
+                    local name,value=menu.page_name(page),section_value(page,snap)
+                    if size=="small" then
+                        cells[#cells+1]={id=page,label=name,glyph=glyphs[page],sub=value,size="large",tip=menu.help(page),
+                            run=function() menu.pick(page) end}
+                    else
+                        local item=opens(row(name..(value and "   "..value or ""),function() menu.pick(page) end,false,nil,page))
+                        item.glyph,item.span=glyphs[page],size=="large" and 1.35 or nil
+                    end
+                end
+            end
+            if #cells>0 then list[#list+1]={id="Sections",label="Sections",quick=true,cells=cells} end
+        end
+        for _,name in ipairs(arranged("block")) do if not hidden(name) then build[name]() end end
+    end
+
+    -- The page where the home page is arranged. Everything on it can be dragged.
+    home.arrange={}
+    local function grab(group,name)
+        return {name=name,group=group,
+            over=function(other) reorder(group,name,place_of(group,other)) end,
+            drop=save_order}
+    end
+    local function nothing() end -- clicking selects, which the panel does by itself
+    function home.edit_rows(list,row)
+        local snap=menu.snap()
+        local function state(name) return hidden(name) and "Hidden" or size_names[size_of(name)] end
+        for _,block in ipairs(arranged("block")) do
+            local head=row(block.."   "..state(block),nothing,false,nil,"Block "..block)
+            head.glyph,head.grab,head.head,head.tip="grab",grab("block",block),true,menu.help("Arrange")
+            if hidden(block) then head.dim=true
+            elseif block=="Now playing" then
+                local file=current(snap)
+                local size=size_of(block)
+                file.id,file.run,file.opens,file.grab,file.tip="Card",nothing,nil,grab("block",block),menu.help("Arrange")
+                file.span,file.media.large=size=="small" and 1.7 or size=="large" and 3.6 or 2.75,size~="small"
+                list[#list+1]=file
+            elseif block=="Quick switches" then
+                local cells=tiles(snap,true)
+                for _,cell in ipairs(cells) do
+                    cell.label,cell.tip,cell.run,cell.on=cell.id,menu.help("Arrange"),nothing,false
+                    cell.sub,cell.dim,cell.grab=state(cell.id),hidden(cell.id),grab("switch",cell.id)
+                end
+                list[#list+1]={id=block,label=block,quick=true,cells=cells}
+            else
+                local cells,size={},size_of(block)
+                for _,page in ipairs(arranged("section")) do
+                    if size=="small" then
+                        cells[#cells+1]={id=page,label=menu.page_name(page),glyph=glyphs[page],sub=hidden(page) and "Hidden" or nil,size="large",
+                            dim=hidden(page),run=nothing,grab=grab("section",page),tip=menu.help("Arrange")}
+                    else
+                        local item=row(menu.page_name(page)..(hidden(page) and "   Hidden" or ""),nothing,false,nil,page)
+                        item.glyph,item.grab,item.dim,item.tip=glyphs[page],grab("section",page),hidden(page),menu.help("Arrange")
+                        item.span=size=="large" and 1.35 or nil
+                    end
+                end
+                if #cells>0 then list[#list+1]={id=block,label=block,quick=true,cells=cells} end
+            end
+        end
+    end
+
+    local function selected()
+        local ui=menu.ui()
+        local mem=ui.memory[ui.page]
+        local row=mem and menu.rows(ui.page)[mem.focus]
+        if row and row.cells then row=row.cells[ui.cell(row)] end
+        return row and row.grab,mem
+    end
+    function home.arrange.active(page) return page=="Edit home" end
+    -- Moves the selected thing one place, for the keyboard.
+    function home.arrange.move(delta)
+        local grab,mem=selected()
+        if not grab then return end
+        local to=place_of(grab.group,grab.name)+delta
+        if to<1 or to>#groups[grab.group] then return end
+        reorder(grab.group,grab.name,to)
+        save_order()
+        for i,row in ipairs(menu.rows("Edit home")) do
+            if row.grab and row.grab.name==grab.name and (row.head or grab.group~="block") then mem.focus,mem.id=i,nil end
+            for n,cell in ipairs(row.cells or {}) do
+                if cell.grab.name==grab.name then mem.cells=mem.cells or {}; mem.cells[row.id]=n end
+            end
+        end
+        mem.reveal=true
+        menu.ui().draw()
+    end
+    function home.arrange.hide()
+        local grab=selected()
+        if not grab then return end
+        local list={}
+        for _,name in ipairs(look().home_hidden or {}) do if name~=grab.name then list[#list+1]=name end end
+        if not hidden(grab.name) then list[#list+1]=grab.name end
+        if #list>0 then menu.keep_look({home_hidden=list}) else menu.reset_look("home_hidden") end
+        menu.ui().draw()
+    end
+    -- Sections share one size, so the size of one is the size of the list.
+    local function sized(grab) return grab.group=="section" and "Sections" or grab.name end
+    function home.arrange.size()
+        local grab=selected()
+        if not grab then return end
+        local sizes={}
+        for name,size in pairs(look().home_sizes or {}) do sizes[name]=size end
+        sizes[sized(grab)]=next_size[size_of(sized(grab))]
+        menu.keep_look({home_sizes=sizes})
+        menu.ui().draw()
+    end
+    -- The buttons at the bottom work on what is selected.
+    function home.arrange.foot()
+        local grab=selected()
+        local changed=look().home_order or look().home_hidden or look().home_sizes
+        return {
+            {label=grab and hidden(grab.name) and "Show" or "Hide",run=grab and home.arrange.hide,tip="Hide the selected item from the home page, or bring it back. Search still finds everything. Key: Delete."},
+            {label=grab and "Size: "..size_names[size_of(sized(grab))] or "Size",run=grab and home.arrange.size,tip="Change the size of the selected item: small, medium or large. Key: plus."},
+            {label="Reset",run=changed and function() menu.reset_look("home_order","home_hidden","home_sizes"); menu.ui().draw() end or nil,tip="Bring back the original home page."},
+            {label="Done",run=function() menu.ui().back() end,primary=true,tip="Return to the previous page. Changes are already saved."},
+        }
     end
 
     function home.update(snap)
         if not wanted then return end
         local target=wanted
-        for _,tile in ipairs(tiles(snap)) do
+        for _,tile in ipairs(all_tiles(snap)) do
             if tile.id==target.name then
                 if tile.on==target.on then wanted=nil
                 elseif mp.get_time()-target.time>.6 then
