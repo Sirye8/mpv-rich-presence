@@ -50,7 +50,7 @@ Every change, version by version. The [release notes](https://github.com/Sirye8/
 
 ### Under the hood
 
-- The C++ and Python versions of the recognition gave the same answer for all 13,765 test files both could be compared on.
+- The C++ and Python versions of the recognition found the same match for all 13,765 test files both could be compared on.
 - New records keep v2.11 working after a downgrade. A v3.0 settings export can be read by v2.11, without the saved choices.
 - The shared TMDB service also returns ratings, vote counts and other names. File names and paths are still never sent.
 - `tools/update_titles.py` refreshes the title lists from Wikidata.
