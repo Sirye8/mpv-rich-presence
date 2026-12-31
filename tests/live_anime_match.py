@@ -1,7 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Check the reported season match and provider priority in an isolated mpv config."""
+"""Play named test clips in real mpv windows and check what the installed plugin makes of them.
+
+It asks the real services, keeps Discord sharing off and signs in nowhere. Every case has its own
+throwaway mpv config, and four run at a time.
+"""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
@@ -15,354 +20,209 @@ import threading
 import time
 import zipfile
 
+# Goes in front of the plugin's own Lua file, to keep a copy of each answer the panel asks for.
+LISTEN = r"""
+do
+    local utils=require("mp.utils")
+    local register=mp.register_script_message
+    local function send(fields) mp.commandv("script-message-to","rich_presence","panel",utils.format_json(fields)) end
+    mp.register_script_message=function(name,run)
+        if name~="snapshot" then return register(name,run) end
+        register(name,function(raw,...)
+            local path=os.getenv("MPVRP_TEST_OUT")
+            local f=io.open(path..".new","w"); f:write(raw); f:close()
+            os.remove(path); os.rename(path..".new",path)
+            return run(raw,...)
+        end)
+    end
+    mp.add_periodic_timer(.25,function()
+        if utils.file_info(os.getenv("MPVRP_TEST_DONE")) then return mp.commandv("quit") end
+        send({action="snapshot",nonce="menu",page="Match evidence"})
+    end)
+    for at,step in pairs(utils.parse_json(os.getenv("MPVRP_TEST_STEPS")) or {}) do
+        mp.add_timeout(tonumber(at),function() send(step) end)
+    end
+end
+"""
 
-def player_samples(
-    config,
-    media,
-    mpv,
-    environment,
-    check,
-    timeout,
-    *,
-    paused=True,
-    tracking=None,
-    extra_options=(),
-    driver="",
-):
-    database = config / "scripts/mpv-rich-presence/data.sqlite3"
-    with closing(sqlite3.connect(database)) as db, db:
-        db.execute(
-            "CREATE TABLE IF NOT EXISTS records("
-            "category TEXT, scope TEXT, value TEXT, PRIMARY KEY(category, scope))"
-        )
-        db.execute(
-            "INSERT OR REPLACE INTO records VALUES ('tracking','global',?)",
-            (json.dumps(tracking or {"mode": "manual", "without_sharing": True}),),
-        )
-    stop = config / "test-done"
-    stop.unlink(missing_ok=True)
-    script = config / "test-stop.lua"
-    script.write_text(
-        'local utils = require("mp.utils")\n'
-        "mp.add_periodic_timer(.2, function()\n"
-        '    if utils.file_info(os.getenv("MPVRP_TEST_DONE")) then mp.commandv("quit") end\n'
-        "end)\n" + driver,
-        encoding="utf-8",
-    )
-    process = subprocess.Popen(
-        [
-            mpv,
-            "--config-dir=" + str(config),
-            "--script=" + str(script),
-            "--script-opts=rich-presence-on=no",
-            "--no-terminal",
-            "--pause=yes" if paused else "--pause=no",
-            "--vo=null",
-            "--ao=null",
-            *extra_options,
-            str(media),
-        ],
-        env=dict(environment, MPVRP_TEST_DONE=str(stop)),
-    )
-    try:
-        deadline = time.monotonic() + timeout
-        with closing(sqlite3.connect(database)) as db:
-            while process.poll() is None and time.monotonic() < deadline:
-                row = db.execute(
-                    "SELECT value FROM records WHERE category='player'"
-                ).fetchone()
-                if row and check(json.loads(row[0])):
-                    return
-                time.sleep(0.2)
-        raise AssertionError("Expected recognition result was not observed")
-    finally:
-        stop.touch()
+
+class Offline(BaseHTTPRequestHandler):
+    """A proxy that refuses every site, as an outage would."""
+
+    def do_CONNECT(self):
+        self.server.asked.append(self.path)
+        self.send_error(503)
+
+    def log_message(self, *args):
+        pass
+
+
+class Case:
+    def __init__(self, tools, name, check, *, folder="", records=(), steps=None, options=(), offline=False, playing=False, wait=100):
+        self.tools, self.name, self.check, self.folder, self.records = tools, name, check, folder, records
+        self.steps, self.options, self.offline, self.playing, self.wait = steps or {}, options, offline, playing, wait
+
+    def run(self):
+        package, mpv, clip, root = self.tools
+        home = Path(tempfile.mkdtemp(dir=root))
+        config = home / "mpv"
+        for part in ("scripts", "script-opts"):
+            shutil.copytree(package / part, config / part)
+        main = config / "scripts/mpv-rich-presence/main.lua"
+        main.write_text(LISTEN + main.read_text(encoding="utf-8"), encoding="utf-8")
+        self.database = config / "scripts/mpv-rich-presence/data.sqlite3"
+        self.media = home / self.folder / self.name
+        self.media.parent.mkdir(exist_ok=True)
+        os.link(clip, self.media)
+        records = [("tracking", "global", {"mode": "manual", "without_sharing": True})]
+        records += self.records(self.media) if callable(self.records) else self.records
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("CREATE TABLE records(category TEXT, scope TEXT, value TEXT, PRIMARY KEY(category, scope))")
+            db.executemany("INSERT OR REPLACE INTO records VALUES (?,?,?)", ((c, s, json.dumps(v)) for c, s, v in records))
+        out, done = home / "snapshot.json", home / "done"
+        environment = dict(os.environ, MPVRP_TEST_OUT=str(out), MPVRP_TEST_DONE=str(done), MPVRP_TEST_STEPS=json.dumps(self.steps))
+        proxy = None
+        if self.offline:
+            proxy = HTTPServer(("127.0.0.1", 0), Offline)
+            proxy.asked = self.asked = []
+            threading.Thread(target=proxy.serve_forever, daemon=True).start()
+            url = f"http://127.0.0.1:{proxy.server_port}"
+            environment.update(https_proxy=url, HTTPS_PROXY=url, NO_PROXY="", no_proxy="")
+        started = time.monotonic()
+        process = subprocess.Popen(
+            [mpv, "--config-dir=" + str(config), "--script-opts=rich-presence-on=no", "--no-terminal", "--vo=null", "--ao=null",
+             "--pause=" + ("no" if self.playing else "yes"), *self.options, str(self.media)], env=environment)
+        seen = {}
         try:
-            process.wait(5)
-        except subprocess.TimeoutExpired:
-            process.terminate()
-            process.wait()
+            while process.poll() is None and time.monotonic() - started < self.wait:
+                try:
+                    seen = json.loads(out.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    seen = {}
+                self.elapsed = time.monotonic() - started
+                if seen.get("has_file") and self.check(self, seen):
+                    return f"{self.folder + '/' if self.folder else ''}{self.name}: {self.elapsed:.1f} s"
+                time.sleep(0.1)
+            why = seen.get("why") or {}
+            # AniList allows about 30 requests a minute. The plugin waits for the next free slot.
+            limited = self.saved("rate").get("anilist", {}).get("next", 0) > time.time()
+            raise AssertionError(f"{self.name}:{' waiting for the AniList request limit,' * limited} stopped at {seen.get('recognition_status')}, {seen.get('provider')}, "
+                                 f"{seen.get('title')!r} episode {seen.get('episode')}, {why.get('reason')}")
+        finally:
+            done.touch()
+            try:
+                process.wait(8)
+            except subprocess.TimeoutExpired:
+                process.terminate()
+                process.wait()
+            if proxy:
+                proxy.shutdown()
+                proxy.server_close()
+
+    def saved(self, category):
+        with closing(sqlite3.connect(self.database)) as db:
+            return {scope: json.loads(value) for scope, value in db.execute("SELECT scope, value FROM records WHERE category=?", (category,))}
+
+
+def anime(ident, episode):
+    def check(case, seen):
+        if seen["recognition_status"] != "Matched":
+            return False
+        assert (seen["match"], seen["episode"], seen["watch_episode"]) == (ident, episode, True), (case.name, seen["title"], seen["episode"])
+        return True
+    return check
+
+
+def shown(provider, name):
+    def check(case, seen):
+        if seen["recognition_status"] != "Matched":
+            return False
+        assert seen["provider"] == provider and seen["card"]["name"] == name, (case.name, seen["provider"], seen["card"]["name"])
+        assert not seen["match"] and not seen["watch_episode"], f"{case.name}: must not reach an anime list"
+        return True
+    return check
+
+
+def stays_local(seconds, status=None):
+    def check(case, seen):
+        assert not seen["match"] and seen["provider"] == "local", (case.name, seen["provider"], seen["title"])
+        assert not status or case.elapsed < 3 or seen["recognition_status"] == status, (case.name, seen["recognition_status"])
+        return case.elapsed >= seconds
+    return check
+
+
+def several_episodes(case, seen):
+    if not seen["match"]:
+        return False
+    assert not seen["watch_episode"] and seen["episode_review"] == "Several episodes in one file", (case.name, seen["episode_review"])
+    return True
+
+
+def counts_time(case, seen):
+    # Tracking starts Off. The step in the case turns Manual on, and only then may time be counted.
+    row = case.saved("watch").get("1/195604/4/0")
+    assert not row or seen["tracking"]["mode"] == "manual", case.name
+    return bool(row) and row["elapsed"] >= 2
+
+
+def filter_steps(case, seen):
+    case.states = getattr(case, "states", [])
+    if not case.states or case.states[-1] != seen["allowed"]:
+        case.states.append(seen["allowed"])
+    return case.states == [False, True, False, True] and case.saved("folder-filter").get("global", {}).get("mode") == "disabled"
+
+
+def outage(case, seen):
+    assert not seen["match"] and seen["provider"] == "local", f"{case.name}: guessed during an outage"
+    return bool(case.asked) and case.elapsed >= 6
 
 
 def verify(package, mpv, ffmpeg):
-    with tempfile.TemporaryDirectory() as directory:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
         root = Path(directory)
-        config = root / "mpv"
-        if package.is_dir():
-            for part in ("scripts", "script-opts"):
-                shutil.copytree(package / part, config / part)
-        else:
+        if package.is_file():
             with zipfile.ZipFile(package) as archive:
-                archive.extractall(config)
-        anime = root / "[SubsPlease] Youjo Senki S2 - 08 (1080p).mkv"
-        subprocess.run(
-            [
-                ffmpeg,
-                "-loglevel",
-                "error",
-                "-f",
-                "lavfi",
-                "-i",
-                "color=black:s=160x90:r=4",
-                "-t",
-                "35",
-                "-c:v",
-                "ffv1",
-                str(anime),
-            ],
-            check=True,
-        )
-
-        def season_two(sample):
-            if not sample.get("media"):
-                return False
-            assert sample["match_title"] == "Youjo Senki II", sample["match_title"]
-            assert sample["episode"] == "8", sample["episode"]
-            assert sample["watch_episode"], sample
-            return True
-
-        player_samples(config, anime, mpv, os.environ, season_two, 25)
-        print("Youjo Senki II, episode 8 is eligible for watch time")
-
-        for name, ident, episode in (
-            ("[Judas] Black Clover - S04E16 (170).mkv", 97940, "170"),
-            ("[SubsPlease] Black Clover - 172 (1080p).mkv", 195604, "2"),
-        ):
-            numbered = root / name
-            shutil.copyfile(anime, numbered)
-
-            def numbered_episode(sample):
-                if not sample.get("media"):
-                    return False
-                assert sample["media"] == ident and sample["episode"] == episode, sample
-                assert sample["watch_episode"], sample
-                return True
-
-            player_samples(config, numbered, mpv, os.environ, numbered_episode, 25)
-        print("Distributor S04E16 (170) stays episode 170 and absolute episode 172 becomes Season 2, episode 2")
-
-        folder = root / "Youjo Senki S2"
-        folder.mkdir()
-        numbered = folder / "08.mkv"
-        shutil.copyfile(anime, numbered)
-        player_samples(config, numbered, mpv, os.environ, season_two, 25)
-        print("Automatic uses the folder title for a bare episode filename")
-
-        black_clover = root / "[SubsPlease] Black Clover - 174 (1080p) [720FB31C].mkv"
-        shutil.copyfile(anime, black_clover)
-        database = config / "scripts/mpv-rich-presence/data.sqlite3"
-        with closing(sqlite3.connect(database)) as db, db:
-            db.execute(
-                "INSERT INTO records VALUES ('account','current',?)",
-                (json.dumps({"id": 1, "generation": "watch-test"}),),
-            )
-
-        enabled = False
-
-        def watch_time(sample):
-            nonlocal enabled
-            if not enabled:
-                assert not sample["watch"] and not sample["active"], sample
-                with closing(sqlite3.connect(database)) as db, db:
-                    db.execute(
-                        "UPDATE records SET value=? WHERE category='tracking' AND scope='global'",
-                        (json.dumps({"mode": "manual", "without_sharing": True}),),
-                    )
-                enabled = True
-                return False
-            if not sample.get("media"):
-                return False
-            assert sample["tracking"]["mode"] == "manual", sample
-            assert sample["match_title"] == "Black Clover 2nd Season", sample
-            assert sample["episode"] == "4" and sample["watch_episode"], sample
-            with closing(sqlite3.connect(database)) as db:
-                row = db.execute(
-                    "SELECT value FROM records WHERE category='watch' AND scope='1/195604/4/0'"
-                ).fetchone()
-            return row is not None and json.loads(row[0])["elapsed"] >= 2
-
-        player_samples(
-            config,
-            black_clover,
-            mpv,
-            os.environ,
-            watch_time,
-            25,
-            paused=False,
-            tracking={"mode": "off", "without_sharing": True},
-        )
-        print(
-            "Switching Off to Manual records Black Clover episode 174 under Season 2, episode 4"
-        )
-
-        episode_range = root / "[SubsPlease] Black Clover - 174-175 (1080p).mkv"
-        shutil.copyfile(anime, episode_range)
-
-        def range_requires_review(sample):
-            if not sample.get("media"):
-                return False
-            assert not sample["watch_episode"], sample
-            return True
-
-        player_samples(
-            config, episode_range, mpv, os.environ, range_requires_review, 25
-        )
-        print("An episode range stays ineligible for watch time")
-
-        correction = root / "[SubsPlease] Match Fixture - 06 (1080p).mkv"
-        shutil.copyfile(anime, correction)
-        with closing(sqlite3.connect(database)) as db, db:
-            db.execute(
-                "INSERT INTO records VALUES ('match','global',?)",
-                (json.dumps({"id": 195604, "offset": -2}),),
-            )
-
-        def corrected_episode(sample):
-            if not sample.get("media"):
-                return False
-            assert sample["media"] == 195604 and sample["episode"] == "4", sample
-            assert sample["watch_episode"], sample
-            return True
-
-        player_samples(config, correction, mpv, os.environ, corrected_episode, 25)
-        with closing(sqlite3.connect(database)) as db, db:
-            db.execute("DELETE FROM records WHERE category='match' AND scope='global'")
-        print(
-            "A manual AniList match and episode offset also supply the tracked episode"
-        )
-
-        loki = (
-            root / "Loki.S02E04.Heart.of.the.TVA.1080p.DSNP.WEB-DL.DDP5.1.H.264-NTb.mkv"
-        )
-        shutil.copyfile(anime, loki)
-
-        def loki_episode(sample):
-            with closing(sqlite3.connect(database)) as db:
-                row = db.execute(
-                    "SELECT value FROM records WHERE category='auto'"
-                ).fetchone()
-            if not row:
-                return False
-            hit = json.loads(row[0]).get("hit", {})
-            if hit.get("name") != "Loki":
-                return False
-            assert hit["numbering"] == "S02E04", hit
-            assert not sample.get("watch_episode"), sample
-            return True
-
-        player_samples(config, loki, mpv, os.environ, loki_episode, 30)
-        print("Automatic recognition uses Loki S02E04 and leaves AniList tracking off")
-
-        generic = root / "Screen Recording 2026-11-12.mkv"
-        shutil.copyfile(anime, generic)
-        player_samples(
-            config,
-            generic,
-            mpv,
-            os.environ,
-            lambda sample: (
-                sample["allowed"]
-                and not sample.get("media")
-                and sample["source"] == "auto"
-            ),
-            10,
-        )
-        print("A generic screen recording stays local")
-
-        folder_sequence = r"""
-local utils=require("mp.utils")
-local function panel(fields)
-    mp.commandv("script-message-to","rich_presence","panel",utils.format_json(fields))
-end
-mp.register_event("file-loaded",function()
-    mp.add_timeout(.8,function() panel({action="folder_exception",mode="window"}) end)
-    mp.add_timeout(1.8,function() panel({action="private",enabled=true}) end)
-    mp.add_timeout(2.8,function() panel({action="private",enabled=false}) end)
-    mp.add_timeout(3.8,function() panel({action="folder_filter",mode="disabled"}) end)
-end)
-"""
-        folder_states = []
-
-        def folder_filter(sample):
-            value = sample["allowed"]
-            if not folder_states or folder_states[-1] != value:
-                folder_states.append(value)
-            if folder_states != [False, True, False, True]:
-                return False
-            with closing(sqlite3.connect(database)) as db:
-                return (
-                    db.execute(
-                        "SELECT 1 FROM records WHERE category='folder-filter'"
-                    ).fetchone()
-                    is not None
-                )
-
-        player_samples(
-            config,
-            generic,
-            mpv,
-            os.environ,
-            folder_filter,
-            12,
-            extra_options=(
-                "--script-opts-append=rich-presence-folder_filter_mode=whitelist",
-            ),
-            driver=folder_sequence,
-        )
-        with closing(sqlite3.connect(database)) as db, db:
-            saved = db.execute(
-                "SELECT value FROM records WHERE category='folder-filter' AND scope='global'"
-            ).fetchone()
-            assert saved and json.loads(saved[0])["mode"] == "disabled"
-            db.execute("DELETE FROM records WHERE category='folder-filter'")
-        print(
-            "A window exception allows an empty whitelist and still honors private mode"
-        )
-
-        requests = []
-
-        class OfflineAniList(BaseHTTPRequestHandler):
-            def do_CONNECT(self):
-                requests.append(self.path)
-                self.send_error(503)
-
-            def log_message(self, *args):
-                pass
-
-        tv = root / "Severance.S01E02.mkv"
-        shutil.copyfile(anime, tv)
-        with HTTPServer(("127.0.0.1", 0), OfflineAniList) as proxy:
-            thread = threading.Thread(target=proxy.serve_forever)
-            thread.start()
-            try:
-                url = f"http://127.0.0.1:{proxy.server_port}"
-                environment = dict(
-                    os.environ,
-                    https_proxy=url,
-                    HTTPS_PROXY=url,
-                    NO_PROXY="",
-                    no_proxy="",
-                )
-                start = time.monotonic()
-
-                def still_local(sample):
-                    if not sample.get("allowed"):
-                        return False
-                    assert sample["source"] == "original", (
-                        "A failed AniList request enabled another provider"
-                    )
-                    return bool(requests) and time.monotonic() - start >= 4
-
-                player_samples(config, tv, mpv, environment, still_local, 12)
-                assert requests and set(requests) == {"graphql.anilist.co:443"}, (
-                    requests
-                )
-                print(
-                    "AniList outage keeps the local title without trying another provider"
-                )
-            finally:
-                proxy.shutdown()
-                thread.join()
+                archive.extractall(root / "package")
+            package = root / "package"
+        clip, film = root / "clip.mkv", root / "film.mkv"
+        # Real lengths, since the length is one of the things that is compared.
+        for path, seconds in ((clip, 1420), (film, 8880)):
+            subprocess.run([ffmpeg, "-loglevel", "error", "-f", "lavfi", "-i", "color=black:s=160x90:r=1", "-t", str(seconds),
+                            "-c:v", "ffv1", str(path)], check=True)
+        tools, movie = (package, mpv, clip, root), (package, mpv, film, root)
+        cases = [
+            Case(tools, "[SubsPlease] Youjo Senki S2 - 08 (1080p).mkv", anime(135865, "8")),
+            Case(tools, "08.mkv", anime(135865, "8"), folder="Youjo Senki S2"),
+            Case(tools, "[Judas] Black Clover - S04E16 (170).mkv", anime(97940, "170")),
+            Case(tools, "[SubsPlease] Black Clover - 172 (1080p).mkv", anime(195604, "2")),
+            Case(tools, "[SubsPlease] Black Clover - 174-175 (1080p).mkv", several_episodes),
+            Case(tools, "Sosou no Friren - 08.mkv", anime(154587, "8")),
+            Case(tools, "[SubsPlease] Match Fixture - 06 (1080p).mkv", anime(195604, "4"),
+                 records=[("match", "global", {"id": 195604, "offset": -2})]),
+            Case(tools, "[SubsPlease] Black Clover - 174 (1080p) [720FB31C].mkv", counts_time, playing=True,
+                 records=[("account", "current", {"id": 1, "generation": "watch-test"}), ("tracking", "global", {"mode": "off", "without_sharing": True})],
+                 steps={"3": {"action": "apply", "category": "tracking", "scope": "global", "values": {"mode": "manual"}}}),
+            Case(movie, "Loki.S02E04.Heart.of.the.TVA.1080p.DSNP.WEB-DL.DDP5.1.H.264-NTb.mkv", shown("tmdb-tv", "Loki")),
+            Case(movie, "Inception.2010.1080p.BluRay.x264.mkv", shown("tmdb-movie", "Inception")),
+            Case(tools, "Screen Recording 2026-11-12.mkv", stays_local(6)),
+            Case(tools, "Frieren - 08.mkv", stays_local(6, "Personal video"), folder="Camera",
+                 records=lambda media: [("personal-videos", "global", {"folders": [media.parent.as_posix()]})]),
+            Case(tools, "Holiday.mkv", filter_steps, options=("--script-opts-append=rich-presence-folder_filter_mode=whitelist",),
+                 steps={"1.5": {"action": "folder_exception", "mode": "window"}, "3": {"action": "private", "enabled": True},
+                        "4.5": {"action": "private", "enabled": False}, "6": {"action": "folder_filter", "mode": "disabled"}}),
+            Case(movie, "Severance.S01E02.mkv", outage, offline=True),
+        ]
+        failed = 0
+        with ThreadPoolExecutor(4) as pool:
+            for result in [pool.submit(case.run) for case in cases]:
+                try:
+                    print(result.result(), flush=True)
+                except AssertionError as problem:
+                    failed += 1
+                    print("FAILED", problem, flush=True)
+        if failed:
+            raise SystemExit(f"{failed} of {len(cases)} cases failed")
+        print(f"All {len(cases)} cases passed.")
 
 
 if __name__ == "__main__":
@@ -371,4 +231,4 @@ if __name__ == "__main__":
     parser.add_argument("mpv")
     parser.add_argument("ffmpeg")
     args = parser.parse_args()
-    verify(args.package, args.mpv, args.ffmpeg)
+    verify(args.package.resolve(), args.mpv, args.ffmpeg)

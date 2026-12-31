@@ -2,6 +2,7 @@
 """Check packaged Ask reviews and playlist transitions with a saved local proposal."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 import json
 import os
@@ -152,24 +153,11 @@ def verify(package, mpv, ffmpeg, capture=None, uosc=None):
         root = Path(directory)
         driver = root / "ask-driver.lua"
         driver.write_text(DRIVER, encoding="utf-8")
+        # As long as a real episode, since a much shorter file would rightly raise doubt. It plays from the last second.
         clip = root / "[SubsPlease] Black Clover - 174 (1080p) [720FB31C].mkv"
+        picture = "color=0x203848:s=1280x720:r=4" if capture else "color=s=160x90:r=4"
         subprocess.run(
-            [
-                ffmpeg,
-                "-v",
-                "error",
-                "-f",
-                "lavfi",
-                "-i",
-                "gradients=s=1280x720:r=24:c0=0x102133:c1=0x3b6574:c2=0x101820:n=3:speed=0.005"
-                if capture
-                else "color=s=160x90:r=4",
-                "-t",
-                "1",
-                "-c:v",
-                "ffv1",
-                str(clip),
-            ],
+            [ffmpeg, "-v", "error", "-f", "lavfi", "-i", picture, "-t", "1420", "-c:v", "ffv1", str(clip)],
             check=True,
         )
         next_clip = root / "Next clip.mkv"
@@ -178,9 +166,8 @@ def verify(package, mpv, ffmpeg, capture=None, uosc=None):
         shutil.copyfile(clip, fractional)
         recap = root / "[SubsPlease] Black Clover - 174 (Recap).mkv"
         shutil.copyfile(clip, recap)
-        for index, (timing, action, dismiss, playlist, expected, never) in enumerate(
-            cases
-        ):
+
+        def play(index, timing, action, dismiss, playlist, expected, never):
             config = root / f"mpv-{index}"
             with zipfile.ZipFile(package) as z:
                 z.extractall(config)
@@ -241,6 +228,7 @@ def verify(package, mpv, ffmpeg, capture=None, uosc=None):
                 f"--config-dir={config}",
                 "--script-opts=rich-presence-on=no",
                 "--pause",
+                "--start=-1",
                 "--vo=gpu-next" if capture else "--vo=null",
                 "--ao=null",
                 f"--script={driver}",
@@ -257,15 +245,15 @@ def verify(package, mpv, ffmpeg, capture=None, uosc=None):
                 MPVRP_ASK_NEVER="yes" if never else "no",
                 MPVRP_ASK_UOSC="yes" if uosc else "no",
                 MPVRP_ASK_EXTRA="yes" if extra else "no",
-                MPVRP_ASK_REASON="Recap or special"
+                MPVRP_ASK_REASON="Recap"
                 if timing == "auto-recap"
-                else "Fractional episode",
+                else "Half episode",
             )
             if capture:
                 env["MPVRP_ASK_CAPTURE"] = str(capture.resolve())
             process = subprocess.Popen(args, env=env)
             try:
-                deadline = time.monotonic() + 30
+                deadline = time.monotonic() + 100
                 with closing(sqlite3.connect(database)) as db:
                     while time.monotonic() < deadline and process.poll() is None:
                         row = db.execute(
@@ -290,7 +278,7 @@ def verify(package, mpv, ffmpeg, capture=None, uosc=None):
                     time.sleep(1.5)
                     signal.touch()
                 if action.startswith("osc-"):
-                    deadline = time.monotonic() + 30
+                    deadline = time.monotonic() + 100
                     with closing(sqlite3.connect(database)) as db:
                         while time.monotonic() < deadline and process.poll() is None:
                             row = db.execute("SELECT value FROM records WHERE category='player'").fetchone()
@@ -374,6 +362,10 @@ def verify(package, mpv, ffmpeg, capture=None, uosc=None):
                     except subprocess.TimeoutExpired:
                         process.terminate()
                         process.wait()
+
+        with ThreadPoolExecutor(1 if capture else 3) as pool:
+            for result in [pool.submit(play, index, *case) for index, case in enumerate(cases)]:
+                result.result()
 
 
 if __name__ == "__main__":
