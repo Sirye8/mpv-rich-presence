@@ -55,11 +55,11 @@ return function(options, modules, utils)
         waiting[file]={url=url,ready=ready}
         mp.commandv("script-message-to","rich_presence","image",mp.get_script_name(),mode,file,url)
     end
-    mp.register_script_message("panel-image",function(url,file,result)
+    mp.register_script_message("panel-image",function(url,file,result,colour)
         local request=waiting[file]
         if not request or request.url~=url then return end
         waiting[file]=nil
-        if result=="yes" then request.ready()
+        if result=="yes" then request.ready(colour)
         else mp.msg.verbose("Could not load a panel image. The panel can retry in 60 seconds.") end
     end)
 
@@ -118,7 +118,7 @@ return function(options, modules, utils)
     -- Anime covers in My list. A cover is decoded once and kept while the panel shows other parts of the list.
     -- Overlay ids 43 to 57 are free in mpv's own scripts and in thumbfast.
     local first_id,pool,keep=43,15,60
-    local width,height=160,240
+    local sizes={poster={160,240},film={160,240},square={192,192}}
     local covers,wanted,clock={},{},0
     local function cover_file()
         -- The file of the oldest cover that is off screen is used again once enough are kept.
@@ -146,7 +146,7 @@ return function(options, modules, utils)
             if cover and cover.ready then
                 local key=table.concat({cover.file,cover.used,item.x,item.y,item.w,item.h},":")
                 if displayed[id]~=key and mp.commandv("overlay-add",id,item.x,item.y,cover.file,0,"bgra",
-                    width,height,width*4,item.w,item.h) then displayed[id]=key end
+                    cover.size[1],cover.size[2],cover.size[1]*4,item.w,item.h) then displayed[id]=key end
             elseif displayed[id] then
                 mp.commandv("overlay-remove",id)
                 displayed[id]=nil
@@ -160,10 +160,11 @@ return function(options, modules, utils)
             local cover=covers[url]
             if not cover or not cover.ready and mp.get_time()>=cover.retry then
                 clock=clock+1
-                cover=cover or {file=cover_file()}
+                local kind=wanted[i].kind or "poster"
+                cover=cover or {file=cover_file(),size=sizes[kind],kind=kind}
                 cover.used,cover.retry=clock,mp.get_time()+60
                 covers[url]=cover
-                request_image("poster",cover.file,url,function() cover.ready=true; place_covers() end)
+                request_image(cover.kind,cover.file,url,function(colour) cover.ready,cover.colour=true,colour; place_covers() end)
             end
         end
     end
@@ -171,6 +172,7 @@ return function(options, modules, utils)
         wanted={}
         for _,item in ipairs(list) do
             if #wanted<pool and type(item.url)=="string" and (item.url:match("^https://s4%.anilist%.co/")
+                or (item.kind=="film" or item.kind=="square") and public(item.url)
                 or item.url:match("^https://cdn%.myanimelist%.net/") or item.url:match("^https://api%-cdn%.myanimelist%.net/")) then
                 wanted[#wanted+1]=item
             end

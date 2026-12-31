@@ -305,17 +305,23 @@ return function(model)
             end
             return
         end
-        local left=x+(item.glyph and 40 or 14)+offset
+        if item.search then
+            box(ass,x,y+2,r,b-2,theme.text,.10*content,(b-y-4)/2,item.editor and .85*content or nil,item.editor and theme.accent)
+            glyphs.search(ass,x+21+offset,mid,item.empty and theme.muted or theme.accent,content)
+            if item.erase then glyphs.close(ass,r-20,mid,theme.muted,content) end
+        end
+        local left=x+((item.glyph or item.search) and 40 or 14)+offset
         if item.glyph and glyphs[item.glyph] then glyphs[item.glyph](ass,x+22+offset,mid,theme.accent,content) end
-        local color=item.disabled and not item.value and theme.muted or item.accented and theme.accent or theme.text
+        local color=item.disabled and not item.value and theme.muted or item.accented and theme.accent or item.search and item.empty and theme.muted or theme.text
         if item.editor and editing then
-            box(ass,x+3,y+3,r-3,b-3,theme.text,.10*content,10,.8*content,theme.accent)
+            if not item.search then box(ass,x+3,y+3,r-3,b-3,theme.text,.10*content,10,.8*content,theme.accent) end
             local value=editing.selected and editing.value or editing.value:sub(1,editing.cursor).."│"..editing.value:sub(editing.cursor+1)
-            local first,last=x+14,r-14
+            local first,last=item.search and x+40 or x+14,r-(item.erase and 36 or 14)
             local shift=editing.selected and 0 or math.max(0,measure(editing.value:sub(1,editing.cursor),15)-(last-first-18))
             if editing.selected then box(ass,first-3,mid-10,math.min(last,first+measure(value,15)+4),mid+10,theme.accent,.35*content,4) end
             local clip=string.format("\\clip(%d,%d,%d,%d)",math.ceil(first),math.floor(y),math.floor(last),math.ceil(b))
             label(ass,first-shift,middle(mid,15),escape(value),15,theme.text,content,nil,false,clip)
+            if item.search and editing.value=="" then label(ass,first+8,middle(mid,15),escape(editing.prompt),15,theme.muted,content) end
         elseif item.stepper then
             -- One small pill holds minus, the number and plus, at the edge where other rows have their value.
             local minus,plus=item.stepper[1],item.stepper[2]
@@ -447,7 +453,7 @@ return function(model)
             local list={}
             for _,cover in ipairs(layout.covers) do
                 if cover.url and not covered(cover.x,cover.y,cover.w,cover.h) then
-                    list[#list+1]={url=cover.url,x=at(cover.x),y=at(cover.y),w=at(cover.w),h=at(cover.h)}
+                    list[#list+1]={url=cover.url,kind=cover.kind,x=at(cover.x),y=at(cover.y),w=at(cover.w),h=at(cover.h)}
                 end
             end
             model.covers.show(list)
@@ -906,7 +912,7 @@ return function(model)
             local found=false
             for i,row in ipairs(rows) do
                 if row.id==editing.id then
-                    rows[i]={id=row.id,label=editing.prompt,editor=true}
+                    rows[i]={id=row.id,label=editing.prompt,editor=true,search=row.search}
                     found=true
                     break
                 end
@@ -978,7 +984,7 @@ return function(model)
         local inner=right-left-2*m.edge
         local docked
         for _,row in ipairs(rows) do if row.docked then docked=row end end
-        local buttons=editing or model.compact or docked or save_row
+        local buttons=editing and not editing.live or model.compact or docked or save_row
         local hints=not buttons and ui.keyed and model.hints and model.hints(ui.page)
         local foot=buttons and 44 or hints and 34 or m.edge
         local available=math.max(m.step*2,math.min(h*(model.compact and .76 or .82)-min_top,max_bottom-min_top)-m.top-foot)
@@ -986,7 +992,7 @@ return function(model)
         -- Every row has its own height, and a gap above it where a new card starts.
         local tall,gaps,places,parts={},{},{},{}
         local function in_card(row)
-            return not (row.heading or row.cells or row.primary or row.button or row.plain or row.docked)
+            return row.inside or not (row.heading or row.cells or row.primary or row.button or row.plain or row.docked or row.search)
         end
         for i,row in ipairs(rows) do
             local before=rows[i-1]
@@ -994,7 +1000,12 @@ return function(model)
             if row.docked then tall[i],gaps[i]=0,0
             elseif row.heading then tall[i],gaps[i]=m.head,before and 2 or 0
             else
-                if row.cells then tall[i],places[i]=cell_layout(row,inner,available,m)
+                if row.cells then
+                    -- Buttons of the row above share its card, with a margin around them.
+                    local margin=row.inside and 10 or 0
+                    tall[i],places[i]=cell_layout(row,inner-margin*2,available,m)
+                    for _,place in ipairs(places[i]) do place.x=place.x+margin end
+                    tall[i]=tall[i]+margin
                 elseif row.plain then tall[i]=21
                 elseif row.button or row.primary then tall[i]=m.chip+4
                 else
@@ -1054,7 +1065,7 @@ return function(model)
             -- The blur shader draws the shadow too, softer and for less.
             glass=model.backdrop and theme.blur and theme.method=="frosted" and (not model.blur_works or model.blur_works()),
             bounds=bounds_key,focus=mem.id,rows={},header={},footer={},cells={},covers={},cards={}}
-        layout.title=fit(editing and editing.prompt or (home and "Rich Presence" or named(ui.page)),20,right-layout.title_x-(model.compact and 42 or 50),true)
+        layout.title=fit(editing and not editing.live and editing.prompt or (home and "Rich Presence" or named(ui.page)),20,right-layout.title_x-(model.compact and 42 or 50),true)
         ui.hits={}
         local function hit(group,x,y,r,b,id,key,fn,title,tip)
             local item={x=x,y=y,r=r,b=b,id=id,key=key,fn=fn,title=title,tip=tip}
@@ -1158,12 +1169,21 @@ return function(model)
             item.focused,item.disabled,item.primary,item.toggle,item.adjust,item.plain = mem.focus==i,row.disabled,row.primary,row.toggle,row.adjust,row.plain
             item.button=(row.button or row.primary) and not row.cells or nil
             item.editor,item.dropdown,item.heading,item.status=row.editor,row.dropdown,row.heading,row.status
+            if row.search then
+                item.search,item.empty=true,row.empty
+                if editing and editing.value~="" or not editing and not row.empty then
+                    item.erase=hit({},edge-34,mid-14,edge-6,mid+14,"erase","search:erase",function()
+                        if editing then editing.live(""); stop_edit(false) end
+                        if model.erase then model.erase() end
+                    end,"Clear","Clear the search.")
+                end
+            end
             item.change,item.opens=row.change,row.opens
             if item.toggle~=nil then go("on:"..key,item.toggle and 1 or 0,"slide",item.toggle and 1 or 0) end
             if row.media then
                 local media=row.media
                 local size=tall[i]-14
-                item.media={cover={url=media.cover,x=item.x+8,y=y+7,w=size/1.5,h=size},step=step,detail=media.detail,extra=media.extra,
+                item.media={cover={url=media.cover,kind=media.kind,x=item.x+8,y=y+7,w=media.kind=="square" and size or size/1.5,h=size},step=step,detail=media.detail,extra=media.extra,
                     extra_state=media.extra_state,progress=media.progress,total=media.total,large=media.large}
                 layout.covers[#layout.covers+1]=item.media.cover
             end
@@ -1174,11 +1194,12 @@ return function(model)
             if not item.cells then item.glyph=row.glyph end
             -- An arrow only where a row opens a page; dropdowns and links get their own.
             item.icon=not row.disabled and not item.button and not item.segments and row.toggle==nil and not row.heading and not item.cells and
-                (row.link and "external" or row.expanded and "up" or row.dropdown and "down" or row.opens and "right") or nil
+                row.search==nil and (row.link and "external" or row.expanded and "up" or row.dropdown and "down" or row.opens and "right") or nil
             item.action=item.fn~=nil and not item.icon and not row.adjust and not row.stepper and row.toggle==nil and not item.button
                 and not item.media and not item.slider and not item.segments
             if item.button then item.title,item.size=title or row.label,14 end
-            local label_left=item.x+(row.plain and 5 or item.glyph and 40 or 14)
+            if row.search then item.accented=false end
+            local label_left=item.x+(row.plain and 5 or (item.glyph or row.search) and 40 or 14)
             local inset=row.avatar and 58 or item.icon and 35 or 14
             item.label_right=item.r-inset
             if row.toggle~=nil then item.label_right=item.r-54
@@ -1192,7 +1213,7 @@ return function(model)
                 item.label_right=item.value_right-value_space-12
                 item.value=display(value,14,value_space)
             end
-            item.accented=item.action and not value
+            item.accented=item.action and not value and not row.search
             item.display=display(item.caption,15,item.label_right-label_left-6)
             if item.media then
                 local media=item.media
@@ -1208,8 +1229,8 @@ return function(model)
             button.glyph,button.round=glyph,14
             return button
         end
-        if back and not editing then round("back",pane+16,"back",ui.escape,"Back","Return to the previous page.") end
-        if not editing then
+        if back and not (editing and not editing.live) then round("back",pane+16,"back",ui.escape,"Back","Return to the previous page.") end
+        if not editing or editing.live then
             round("close",edge-14,"close",model.compact and ui.close or ui.shut,"Close",
                 model.compact and "Dismiss this prompt and keep the update for later." or "Close the panel.")
         end
@@ -1219,7 +1240,7 @@ return function(model)
             return button
         end
         local half=(pane+edge)/2
-        if editing then
+        if editing and not editing.live then
             foot_button(pane,half-4,"cancel",function() stop_edit(false) end,"Cancel","Discard this edit.")
             foot_button(half+4,edge,"save",function() stop_edit(true) end,"Done","Use the entered value.").primary=true
         elseif model.compact then
@@ -1562,7 +1583,14 @@ return function(model)
         for _,item in ipairs(in_popup and popup.rows or ui.hits) do
             if inside(item,x,y) and (in_popup or not item.key:match("^choice:")) then target=item; break end
         end
-        if editing and target and target.key~="save" and target.key~="cancel" then target=nil end
+        if editing and editing.live then
+            -- Pressing a result ends the typing. The results stay where they are.
+            if event=="down" and target and target.key~="row:"..tostring(editing.id) and target.key~="search:erase" then
+                editing=nil
+                unbind()
+                controls()
+            end
+        elseif editing and target and target.key~="save" and target.key~="cancel" then target=nil end
         local key=target and target.key
         if event=="hover" then
             if popup and not in_popup then target,key=nil,nil end
@@ -1705,6 +1733,7 @@ return function(model)
             bind("LEFT",sideways(-1),{complex=true,repeatable=true}); bind("RIGHT",sideways(1),{complex=true,repeatable=true})
             if not model.compact then bind("+",step_focused); bind("=",step_focused) end
             bind("ENTER",function() activate() end)
+            if model.search then bind("/",model.search); bind("Ctrl+f",model.search) end
         end
         if not model.compact or not dimensions() or ui.keyboard then
             keys()
@@ -1734,9 +1763,10 @@ return function(model)
         if save then session.done(session.value) end
     end
 
-    function ui.text(prompt, value, done)
+    -- With live, every change is passed on at once and the page stays usable while typing.
+    function ui.text(prompt, value, done, live)
         local mem=ui.memory[ui.page]
-        local session={prompt=prompt,value=tostring(value or ""),done=done,id=mem and mem.id}
+        local session={prompt=prompt,value=tostring(value or ""),done=done,live=live,id=mem and mem.id}
         editing=session
         clear_hover(true)
         pressed=nil
@@ -1746,6 +1776,9 @@ return function(model)
         if dimensions() and session.id then
             session.cursor=#session.value
             session.selected=true
+            local function changed()
+                if live then live(session.value); ui.draw() else redraw() end
+            end
             local function insert(value)
                 value=(value or ""):gsub("[%c]"," ")
                 if value=="" then return end
@@ -1754,7 +1787,7 @@ return function(model)
                 local i=session.cursor
                 session.value=session.value:sub(1,i)..value..session.value:sub(i+1)
                 session.cursor=i+#value
-                redraw()
+                changed()
             end
             local function boundary(direction)
                 local i=session.cursor
@@ -1775,13 +1808,13 @@ return function(model)
                     session.value=session.value:sub(1,first)..session.value:sub(last+1)
                     session.cursor=first
                 end
-                redraw()
+                changed()
             end
             bind("any_unicode",function(event)
                 if event.event~="up" and event.key_text then insert(event.key_text) end
             end,{complex=true,repeatable=true})
             bind("Ctrl+v",function() insert(mp.get_property("clipboard/text","")) end)
-            bind("Shift+Insert",function() insert(mp.get_property("clipboard/text","")) end)
+            bind("Shift+INS",function() insert(mp.get_property("clipboard/text","")) end)
             bind("Ctrl+a",function() session.selected=true; redraw() end)
             bind("LEFT",function() move(session.selected and 0 or boundary(-1)) end,{repeatable=true})
             bind("RIGHT",function() move(session.selected and #session.value or boundary(1)) end,{repeatable=true})
@@ -1790,7 +1823,12 @@ return function(model)
             bind("BS",function() erase(-1) end,{repeatable=true})
             bind("DEL",function() erase(1) end,{repeatable=true})
             bind("ENTER",function() stop_edit(true) end)
-            bind("ESC",function() stop_edit(false) end)
+            bind("ESC",function() if live then live("") end; stop_edit(false) end)
+            if live then
+                for key,delta in pairs({UP=-1,DOWN=1,TAB=1}) do
+                    bind(key,function() session.done=function() end; stop_edit(true); focus(delta) end)
+                end
+            end
             mp.enable_key_bindings(mouse_section,"allow-hide-cursor")
             mem.reveal=true
             ui.draw()

@@ -1,5 +1,13 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 local help = {
+    ["Open on last page"]="Open the panel on the section you used last instead of the first page.",
+    ["Search settings"]="Find any setting or page by name. Press / or Ctrl+F on the first page, type a word, then press Enter to open the first result.",
+    ["Switch: Sharing"]="Show or hide the Discord card for all media. It comes back the way it was, as a full or a generic card.",
+    ["Switch: Tracking"]="Count watch time and update your anime lists. Turning it on again brings back the mode you used last.",
+    ["Switch: Scrobbling"]="Send the music you play to Last.fm.",
+    ["Switch: Hide for 1 hour"]="Hide the Discord card of this window for an hour. Press again to show it now.",
+    ["Switch: Hide this file"]="Hide the Discord card for this file only.",
+    ["Switch: This window"]="Show this window's card on Discord instead of another mpv window's.",
     ["Now playing"]="See the current match, outgoing Discord card, and sharing status.",
     ["AniList"]="Edit your AniList and MyAnimeList entries, browse your whole list, and manage watch tracking.",
     ["Appearance"]="Preview the Discord card and save changes for a file, folder, or all media.",
@@ -280,6 +288,8 @@ local choices = {
         On="Count each part of the episode once while this is enabled. The watch timer and AniList threshold still count real playback time.",
         Off="Stop recording unique coverage. Watch time and AniList progress follow your tracking mode."},
     ["Filter mode"]={disabled="Ignore the folder list.",whitelist="Allow only listed folders and their subfolders. An empty whitelist blocks every file.",blacklist="Block listed folders and their subfolders. An empty blacklist blocks no files."},
+    ["Density"]={comfortable="Roomy rows and larger tiles. This is the default.",
+        compact="Tighter rows, so more fits on screen at once."},
     ["Blur method"]={frosted="Blurs a small copy of the picture. Gives the softest glass for the least GPU work.",
         classic="A light blur that keeps more detail behind the panel.",
         gaussian="Softens busy footage more evenly than Classic.",

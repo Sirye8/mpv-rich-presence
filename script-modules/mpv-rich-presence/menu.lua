@@ -1,6 +1,9 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later
+local make_home=dofile((debug.getinfo(1,"S").source:match("^@(.*[/\\])") or "").."home.lua")
+
 return function(make_sheet, send, options, help)
-    local sections={"Now playing","AniList","Last.fm","Appearance","Recognition & folders","Privacy & windows","Saved data","Diagnostics"}
+    local sections={"AniList","Last.fm","Appearance","Recognition & folders","Privacy & windows","Panel look","Saved data","Diagnostics"}
+    local home
     -- The page holds both sites. Its key stays "AniList", because saved settings and older releases use it.
     local function page_name(page) return page=="AniList" and "Anime lists" or page end
     local sources={
@@ -154,7 +157,7 @@ return function(make_sheet, send, options, help)
     local last_read
     local record
     local saved_groups={
-        {"Saved profiles",{"appearance","privacy","exclude","sources","tracking","scrobbling","panel","panel-theme","folder-filter","recognition-options","save-scopes","watch-retention","anilist-updates"}},
+        {"Saved profiles",{"appearance","privacy","exclude","sources","tracking","scrobbling","panel","panel-theme","panel-options","folder-filter","recognition-options","save-scopes","watch-retention","anilist-updates"}},
         {"Saved matches",{"match","provider","tv-rule"}},
         {"Saved caches",{"cache"}},
         {"Saved AniList data",{"watch","pending","skipped","history","entry"}},
@@ -168,7 +171,8 @@ return function(make_sheet, send, options, help)
         sources={"Recognition rules","Media type or provider choices saved for a file, folder or all files."},
         tracking={"Tracking preferences","AniList mode, threshold and Ask preferences saved for each scope. Watch history has its own category."},
         panel={"Panel settings","The saved panel position and optional Discord pin handoff. Clearing this record uses the default for each."},
-        ["panel-theme"]={"Panel theme","The saved panel palette, opacity and blur. Clearing this record restores Dark glass."},
+        ["panel-theme"]={"Panel theme","The saved panel palette, opacity and blur. Clearing this record restores Frosted glass."},
+        ["panel-options"]={"Panel options","Density, size, place, motion and the order of the first page. Clearing this record restores the defaults."},
         ["save-scopes"]={"Saved scope selections","The Save for choice remembered separately by each settings page. Clearing it restores each page's initial choice."},
         ["anilist-updates"]={"AniList update settings","Whether progress jumps are sent one episode at a time, whether start and finish dates are filled in, whether completion asks for a score, which list is tracked, the score format, and how Review now handles updates already on AniList or changed there. Clearing it restores the defaults."},
         ["watch-retention"]={"Watch retention settings","The number of months local watch records are kept without playback activity. Clearing it restores the three-month default."},
@@ -261,7 +265,7 @@ return function(make_sheet, send, options, help)
     end
     local function mal_alone() return (snap.account or {}).site=="myanimelist" end
     -- With MyAnimeList as the only list, its pages say MyAnimeList instead of AniList.
-    local list_pages={AniList=true,["My list"]=true,["Edit entry"]=true,["Pending updates"]=true,["Now playing"]=true,["Disconnect account"]=true}
+    local list_pages={AniList=true,["My list"]=true,["Edit entry"]=true,["Pending updates"]=true,["Now playing"]=true,["Disconnect account"]=true,Menu=true}
     local function site_words(value)
         if type(value)=="string" then return (value:gsub("AniList","MyAnimeList")) end
         if type(value)~="table" then return value end
@@ -326,6 +330,7 @@ return function(make_sheet, send, options, help)
     local function request(action,fields)
         local r=fields or {}; r.action=action; r.session=snap.session; send(r)
     end
+    local function save_options(values) request("apply",{category="panel-options",values=values}) end
     local function edits()
         return layout=="all" and draft or {[layout.."_layout"]=draft}
     end
@@ -616,7 +621,9 @@ return function(make_sheet, send, options, help)
             end
         end
         if page=="Menu" then
-            for _,title in ipairs(sections) do local dest=title; opens(row(page_name(dest),function() pick(dest) end,false,nil,dest)) end
+            local playing=snap.match and snap.match>0 and valid_entry and account.name and playing_row() or nil
+            if playing then list[#list]=nil end
+            home.rows(list,row,opens,heading,playing)
         elseif page=="Confirm" then
             -- Keep the entire target visible, including long folder names and titles.
             local text=pending and pending.label or "Action expired"
@@ -1048,6 +1055,11 @@ return function(make_sheet, send, options, help)
                     function(v) customize("method",v) end,nil,blur_names)
                 amount("Blur strength","strength",2,32," px")
             end
+            heading("Layout")
+            choice("Density",{"comfortable","compact"},(snap.panel_options or {}).density or "comfortable",function(v) save_options({density=v}); refresh() end)
+            local resume=(snap.panel_options or {}).resume==true
+            switch("Open on last page",resume,function() save_options({resume=not resume}); refresh() end)
+            heading("Defaults")
             row("Restore panel theme defaults",function()
                 request("clear",{category="panel-theme"}); refresh()
             end)
@@ -2101,7 +2113,14 @@ return function(make_sheet, send, options, help)
         end
         return list
     end
-    ui=make_sheet({sections=sections,rows=rows,refresh=refresh,notice=notice,scale=options.menu_scale,
+    home=make_home({sections=sections,page_name=page_name,rows=rows,pick=pick,help=function(key) return help(key) end,notice=notice,
+        ui=function() return ui end,snap=function() return snap end,save_options=save_options,
+        theme_name=function() return theme_names[theme_settings().preset] end,
+        request=function(action,fields) request(action,fields); refresh() end,
+        apply=function(category,values) request("apply",{category=category,values=values,scope="global"}); refresh() end})
+    ui=make_sheet({sections=sections,search=function() if ui.page=="Menu" then home.search() end end,
+        density=function() return (snap.panel_options or {}).density end,motion=function() return snap.panel_options end,
+        resume=function() return (snap.panel_options or {}).resume==true end,rows=rows,refresh=refresh,notice=notice,scale=options.menu_scale,
         avatar=options.avatar,backdrop=options.backdrop,blur_works=options.blur_works,theme=panel_theme,card_images=options.card_images,covers=options.covers,
         -- Now playing and the card editing pages show the outgoing card, including unapplied edits.
         card_preview=function(page)
@@ -2118,6 +2137,10 @@ return function(make_sheet, send, options, help)
         end,
         leaving=function(page) if page=="Appearance" then draft={}; replace=false end end,
         before_leave=function(page,leave)
+            if page=="Menu" then
+                if home.clear() then ui.draw(); return false end
+                return true
+            end
             if page~="Appearance" or (next(draft)==nil and not replace) then return true end
             unapplied=leave
             ui.push("Unapplied changes")
@@ -2130,7 +2153,9 @@ return function(make_sheet, send, options, help)
             ui.push("Unapplied changes")
             return false
         end,
-        closed=function() draft={}; drafts={}; pending=nil; clear_notice(); if ui.terminal then mp.set_property("term-status-msg",ui.old_term or "") end end})
+        closed=function() home.clear(); draft={}; drafts={}; pending=nil; clear_notice(); if ui.terminal then mp.set_property("term-status-msg",ui.old_term or "") end end})
+    -- The panel opens on the current file, with search one step above it.
+    if ui.memory then ui.memory.Menu={focus=1,top=1,id="Now playing"} end
     ui.update=function(value)
         if not ui.open then return end
         local key=tostring(value.session).."/"..tostring(value.match).."/"..tostring((value.account or {}).generation)
@@ -2147,6 +2172,7 @@ return function(make_sheet, send, options, help)
         -- The rows differ by tracked list, so a page opened before the first snapshot starts at its top.
         if mal_alone()~=((value.account or {}).site=="myanimelist") and ui.memory then ui.memory[ui.page]=nil end
         snap=value
+        home.update(value)
         for page,scope in pairs(scopes) do
             if (snap.save_scopes or {})[page]==scope then scopes[page]=nil end
         end
@@ -2162,7 +2188,7 @@ return function(make_sheet, send, options, help)
                 service("list-open",{key=picked})
             end
         end
-        if (ui.page=="AniList" or ui.page=="Now playing" or ui.page=="Edit entry") and value.allowed and (value.match or 0)>0 and (value.account or {}).id and last_read~=key then
+        if (ui.page=="Menu" or ui.page=="AniList" or ui.page=="Now playing" or ui.page=="Edit entry") and value.allowed and (value.match or 0)>0 and (value.account or {}).id and last_read~=key then
             last_read=key; service("read",{quiet=true})
         end
         ui.draw()

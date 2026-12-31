@@ -534,6 +534,8 @@ local function verify()
     assert(model.theme().rim~=glass_rim,"The rim color ignored the theme")
     initial.panel_theme=nil
     menu.update(initial)
+    find("Panel look","Density").pick("compact")
+    assert(applied.category=="panel-options" and applied.values.density=="compact")
     find("Panel look","Background blur").run()
     assert(applied.values.preset=="custom" and applied.values.blur==false)
     find("Panel look","Panel theme preset").run()
@@ -630,8 +632,39 @@ local function verify()
     assert(applied.category=="save-scopes" and applied.values["Recognition & folders"]=="global")
     -- The narrow first page names the lists page like its title does, and still opens it.
     local lists=find("Menu","AniList")
-    assert(lists.label=="Anime lists" and lists.tip,"The first page used the page's old name")
+    assert(lists.label:match("^Anime lists") and lists.tip,"The first page used the page's old name")
     for _,item in ipairs(model.rows("Menu")) do assert(not item.label:find("AniList",1,true)) end
+    -- Quick switches change the setting for all media, and a generic card comes back as a generic card.
+    local function tile(name)
+        for _,cell in ipairs(find("Menu","Quick switches").cells) do if cell.id==name then return cell end end
+    end
+    menu.update({session=8,has_file=true,privacy={mode="generic"}})
+    assert(tile("Sharing").on and tile("Sharing").sub=="Generic card")
+    tile("Sharing").run()
+    assert(applied.category=="privacy" and applied.scope=="global" and applied.values.mode=="hidden")
+    menu.update({session=8,has_file=true,privacy={mode="hidden"},panel_options={sharing_mode="generic"}})
+    assert(not tile("Sharing").on)
+    tile("Sharing").run()
+    assert(applied.values.mode=="generic","The switch turned a generic card into a full one")
+    tile("Tracking").run()
+    assert(menu.page=="Accounts","Tracking without an account did not offer to connect one")
+    tile("Hide for 1 hour").run()
+    assert(last_request.action=="hide_minutes" and last_request.minutes==60)
+    -- Every section of the panel can be opened from here.
+    for _,name in ipairs(model.sections) do assert(find("Menu",name),name.." is missing from the first page") end
+    -- Search looks through the settings of every page and opens the one that was picked.
+    typed="blur str"
+    find("Menu","Search settings").run()
+    assert(menu.page=="Panel look" and menu.memory["Panel look"].id=="Blur strength","Search did not open the setting")
+    typed="scrobble point"
+    menu.page="Menu"
+    find("Menu","Search settings").run()
+    assert(menu.page=="Last.fm" and menu.memory["Last.fm"].id=="Scrobble point")
+    typed=nil
+    assert(find("Menu","Result 1").label=="Scrobble point   Last.fm")
+    assert(model.before_leave("Menu")==false and not find("Menu","Result 1"),"Back did not clear the search first")
+    assert(model.before_leave("Menu")==true)
+    menu.update({session=8,has_file=true,has_local_folder=true})
     find("Menu","Recognition & folders").run()
     assert(find("Recognition & folders","Save for").label=="Save for   Global")
     find("Recognition & folders","Media recognition").run()
