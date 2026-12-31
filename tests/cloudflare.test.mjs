@@ -78,22 +78,26 @@ test("TMDB details include a validated IMDb ID in the same request", async t => 
   t.mock.method(globalThis, "fetch", async target => {
     seen.push(target.href);
     if (target.pathname.endsWith("/movie/157336"))
-      return Response.json({ id: 157336, title: "Interstellar", imdb_id: "tt0816692", budget: 1 });
+      return Response.json({ id: 157336, title: "Interstellar", imdb_id: "tt0816692", budget: 1, runtime: 169,
+        alternative_titles: { titles: [{ title: "Flora's Letter", type: "" }] } });
     if (target.pathname.endsWith("/tv/93405"))
-      return Response.json({ id: 93405, name: "Squid Game", external_ids: { imdb_id: "tt10919420", facebook_id: "x" } });
+      return Response.json({ id: 93405, name: "Squid Game", external_ids: { imdb_id: "tt10919420", facebook_id: "x" },
+        alternative_titles: { results: [{ iso_3166_1: "KR", title: "Ojingeo Game" }, { title: "Ojingeo Game" }, { title: 5 }] } });
     if (target.pathname.endsWith("/tv/1"))
       return Response.json({ id: 1, name: "Bad", external_ids: { imdb_id: "javascript:alert(1)" } });
-    return Response.json({ name: "Episode" });
+    return Response.json({ name: "Episode", runtime: 63, overview: "x" });
   });
   const get = async path => (await relay.fetch(new Request("https://login.example.org/metadata" + path), env)).json();
-  assert.equal((await get("/movie/157336")).imdb_id, "tt0816692");
-  assert.deepEqual(await get("/tv/93405"), { id: 93405, name: "Squid Game", imdb_id: "tt10919420" });
+  assert.deepEqual(await get("/movie/157336"), { id: 157336, title: "Interstellar", imdb_id: "tt0816692", runtime: 169,
+    alternative_titles: ["Flora's Letter"] });
+  assert.deepEqual(await get("/tv/93405"), { id: 93405, name: "Squid Game", imdb_id: "tt10919420",
+    alternative_titles: ["Ojingeo Game"] });
   assert.equal((await get("/tv/1")).imdb_id, undefined);
-  assert.deepEqual(await get("/tv/93405/season/1/episode/2"), { name: "Episode" });
+  assert.deepEqual(await get("/tv/93405/season/1/episode/2"), { name: "Episode", runtime: 63 });
   assert.deepEqual(seen, [
-    "https://api.themoviedb.org/3/movie/157336?append_to_response=external_ids",
-    "https://api.themoviedb.org/3/tv/93405?append_to_response=external_ids",
-    "https://api.themoviedb.org/3/tv/1?append_to_response=external_ids",
+    "https://api.themoviedb.org/3/movie/157336?append_to_response=external_ids%2Calternative_titles",
+    "https://api.themoviedb.org/3/tv/93405?append_to_response=external_ids%2Calternative_titles",
+    "https://api.themoviedb.org/3/tv/1?append_to_response=external_ids%2Calternative_titles",
     "https://api.themoviedb.org/3/tv/93405/season/1/episode/2",
   ]);
 });
@@ -237,7 +241,7 @@ test("TMDB relay keeps details for a day and never caches searches", async t => 
     assert.equal(response.headers.get("Cache-Control"), "no-store");
     assert.equal(response.headers.get("X-Relay-Cache"), i ? "hit" : null);
   }
-  assert.match(stored.get("https://api.themoviedb.org/3/movie/157336?append_to_response=external_ids").headers.get("Cache-Control"), /max-age=86400/);
+  assert.match(stored.get("https://api.themoviedb.org/3/movie/157336?append_to_response=external_ids%2Calternative_titles").headers.get("Cache-Control"), /max-age=86400/);
   for (let i = 0; i < 2; i++) await relay.fetch(new Request(root + "/metadata/search/movie?query=Interstellar"), env);
   assert.equal(upstream.mock.callCount(), 3);
   // A cached answer does not use up the caller's per-minute allowance.

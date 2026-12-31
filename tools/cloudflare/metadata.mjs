@@ -10,6 +10,13 @@ function imagePath(value) {
   return typeof value === "string" && /^\/[\w.-]{1,80}\.(?:jpg|png)$/.test(value) ? value : undefined;
 }
 
+// TMDB lists other names under titles for films and under results for shows.
+function alternativeTitles(value) {
+  const names = (value?.titles ?? value?.results)?.map(({ title }) => title)
+    .filter(title => typeof title === "string" && title.length <= 200);
+  return names && [...new Set(names)].slice(0, 60);
+}
+
 function movieFields(item) {
   return {
     id: item.id, title: item.title, name: item.name,
@@ -17,6 +24,13 @@ function movieFields(item) {
     poster_path: item.poster_path,
     imdb_id: imdbId(item.imdb_id ?? item.external_ids?.imdb_id),
     genres: item.genres?.map(({ name }) => ({ name })),
+    // Used to rank search results.
+    original_title: item.original_title ?? item.original_name,
+    original_language: item.original_language, origin_country: item.origin_country,
+    popularity: item.popularity, vote_count: item.vote_count, genre_ids: item.genre_ids,
+    runtime: item.runtime, episode_run_time: item.episode_run_time,
+    number_of_episodes: item.number_of_episodes, number_of_seasons: item.number_of_seasons,
+    alternative_titles: alternativeTitles(item.alternative_titles),
   };
 }
 
@@ -54,7 +68,7 @@ export async function metadata(request, url, env, ctx) {
     if (year) target.searchParams.set(yearKey, year);
   } else if (!path.includes("/episode/")) {
     // One request returns the IMDb ID for card buttons. TV details have it only under external_ids.
-    target.searchParams.set("append_to_response", "external_ids");
+    target.searchParams.set("append_to_response", "external_ids,alternative_titles");
   }
   // The plugin names these states in Diagnostics: missing setup, throttling and outages differ.
   if (!token) return new Response(null, { status: 503, headers: { ...noStore, "X-Relay-Reason": "not-configured" } });
@@ -84,7 +98,7 @@ export async function metadata(request, url, env, ctx) {
     if (result.ok && result.headers.get("Content-Type")?.includes("application/json")) {
       const data = await result.json();
       const output = search ? { results: data.results.slice(0, 10).map(movieFields) }
-        : path.includes("/episode/") ? { name: data.name, still_path: imagePath(data.still_path) }
+        : path.includes("/episode/") ? { name: data.name, still_path: imagePath(data.still_path), runtime: data.runtime }
         : movieFields(data);
       if (cache) {
         const stored = cache.put(key, Response.json(output, { headers: { "Cache-Control": `public, max-age=${detailSeconds}` } }))
