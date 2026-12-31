@@ -24,7 +24,8 @@ namespace mpvrp::recognition
         bool matched = false, show = false, tie = false;
         film_candidate hit;
         std::string why;
-        std::vector<film_candidate> top;
+        std::vector<film_candidate> top;        // the best three, which the decisions look at
+        std::vector<film_candidate> others;     // the next ones, only for a list to pick from
         int requests = 0;
     };
 

@@ -322,7 +322,12 @@ namespace mpvrp::recognition
             }
             sort(top);
         }
-        const auto keep = [&] { r.top.assign(top.begin(), top.begin() + static_cast<ptrdiff_t>(std::min<size_t>(3, top.size()))); };
+        const auto keep = [&]
+        {
+            const auto third = top.begin() + static_cast<ptrdiff_t>(std::min<size_t>(3, top.size()));
+            r.top.assign(top.begin(), third);
+            r.others.assign(third, top.begin() + static_cast<ptrdiff_t>(std::min<size_t>(8, top.size())));
+        };
         keep();
         if (top[0].title_score < .8 || top[0].score < 70) return refuse("best guess too weak");
         if (top.size() > 1 && top[0].score - top[1].score < 1.5)      // nothing sets them apart: the better known one is the likelier

@@ -333,9 +333,14 @@ namespace mpvrp::recognition
             {
                 double best = -1;
                 bool found = false;
+                // Seasons are linked one to the next, so the whole series is reached step by step.
+                std::vector<const anime*> series{&*x.entry};
+                for (size_t at = 0; at < series.size(); ++at)
+                    for (const auto& row : x.rows)
+                        if (std::none_of(series.begin(), series.end(), [&](const auto* s) { return s->id == row.entry->id; }) && related(*series[at], *row.entry)) series.push_back(&*row.entry);
                 for (const auto& row : x.rows)
                 {
-                    if (row.entry->id == x.entry->id || related(*x.entry, *row.entry)) best = std::max(best, row.title);
+                    if (std::any_of(series.begin(), series.end(), [&](const auto* s) { return s->id == row.entry->id; })) best = std::max(best, row.title);
                     else if (!found) { found = true; if (row.title >= .7) rival = x.rows[0].score - row.score; }
                 }
                 title = best >= 0 ? best : x.rows[0].title;
