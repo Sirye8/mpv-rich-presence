@@ -14,7 +14,9 @@ local layers={"shell","body","glow","popup"}
 
 return function(model)
     local theme=default_theme
-    local mouse_section = model.compact and "rich-presence-ask" or "rich-presence-panel"
+    -- Prompts share the screen with the panel, so each has its own keys, mouse area and layers.
+    local name = model.name or model.compact and "ask" or "sheet"
+    local mouse_section = "rich-presence-"..(model.compact and name or "panel")
     local ui = {open=false, page="Menu", memory={}, stack={}, hits={}}
     local overlays, frames, layout, refresh_timer, toast_timer, hover_timer, animation_timer = {},{}
     local dropdown_timer, pointer_action, focus_timer
@@ -24,7 +26,7 @@ return function(model)
     local stop_edit,controls
     local scale = 1
     local last_tick, marquee, leaning
-    local stale, body_state = true
+    local stale, body_state, body_text = true
     local touched = {}  -- things the pointer has been on, whose springs may still be moving
     local pointer_x,pointer_y = 0,0
     local motion = make_motion(function()
@@ -46,7 +48,7 @@ return function(model)
 
     -- Sizes of one density. The prompt is always small.
     local function metrics()
-        if model.compact then return {step=29,gap=7,head=20,chip=27,tile=42,top=42,radius=12,edge=8,shell=18} end
+        if model.compact then return {step=29,gap=7,head=20,chip=27,tile=42,card=112,line=58,top=42,radius=12,edge=model.width and 12 or 8,shell=18} end
         if model.density and model.density()=="compact" then
             return {step=31,gap=7,head=22,chip=26,tile=42,top=44,radius=12,edge=9,shell=18}
         end
@@ -56,13 +58,19 @@ return function(model)
     local function columns(w,h)
         local margins = mp.get_property_native("user-data/osc/margins",{})
         local min_left,max_right = 12+w*(margins.l or 0),w-12-w*(margins.r or 0)
-        local min_top = math.max(48,12+h*(margins.t or 0))
+        local min_top = math.max(model.compact and model.name and 14 or 48,12+h*(margins.t or 0))
         local max_bottom = math.min(h*.86,h-12-h*(margins.b or 0))
-        local width = math.min(max_right-min_left,model.compact and 360 or 430)
+        local width = math.min(max_right-min_left,model.width and model.width() or model.compact and 360 or 430)
         local position = model.position and model.position() or "top-left"
         local left = min_left
         if position:match("%-right$") then left=max_right-width
         elseif position=="center" or position:match("%-center$") then left=(min_left+max_right-width)/2 end
+        -- A prompt steps aside for the open panel when there is room next to it.
+        local other=model.avoid and model.avoid()
+        if other and left<other.right+12 and left+width>other.left-12 then
+            if other.right+12+width<=max_right then left=other.right+12
+            elseif other.left-12-width>=min_left then left=other.left-12-width end
+        end
         return left,left+width,position,min_top,max_bottom
     end
 
@@ -89,6 +97,15 @@ return function(model)
             local w=math.floor(math.min((width-8*(row.tiles-1))/row.tiles,(available-38)/1.5))
             for i=1,#row.cells do places[i]={x=(i-1)*(w+8),y=0,w=w,h=w*1.5+34} end
             return w*1.5+40,places
+        end
+        if row.cards then
+            local across=(row.list or width<430) and 1 or 2
+            local tall,gap=row.list and m.line or m.card,row.list and 6 or 8
+            local w=(width-8*(across-1))/across
+            for i=1,#row.cells do
+                places[i]={x=((i-1)%across)*(w+8),y=math.floor((i-1)/across)*(tall+gap),w=w,h=tall}
+            end
+            return math.ceil(#row.cells/across)*(tall+gap)-gap,places
         end
         if row.quick then
             local across=width<330 and 2 or 3
@@ -143,15 +160,37 @@ return function(model)
         body_state=nil
     end
 
+    -- While a prompt comes out of the edge or goes back, everything inside it grows and shrinks with it.
+    -- Returns how large that is right now, and what has to be added to a place before it is scaled.
+    local flight
+    local function measure_flight()
+        flight=nil
+        if not model.compact or not (ui.flying or ui.leaving) then return end
+        local left,top,right,bottom=motion.get("left"),motion.get("top"),motion.get("right"),motion.get("bottom")
+        local size=math.max(.04,math.min((right-left)/(layout.right-layout.left),(bottom-top)/(layout.bottom-layout.top),1.04))
+        -- Overlays have whole sizes, so the scale is rounded to one of them.
+        local h=math.floor(layout.h/size+.5)
+        size=layout.h/h
+        flight={size=size,w=math.floor(layout.w/size+.5),h=h,
+            x=(left+right)/2/size-(layout.left+layout.right)/2,y=(top+bottom)/2/size-(layout.top+layout.bottom)/2}
+    end
+
     local function paint(name,text)
         local w,h=layout.w,layout.h
+        if flight and name~="shell" and text~="" then
+            w,h=flight.w,flight.h
+            local function move(tag,x,y) return string.format("\\%s(%.2f,%.2f)",tag,x+flight.x,y+flight.y) end
+            text=text:gsub("\\(pos)%((%-?[%d%.]+),(%-?[%d%.]+)%)",move):gsub("\\(org)%((%-?[%d%.]+),(%-?[%d%.]+)%)",move):gsub("\\clip%((%-?%d+),(%-?%d+),(%-?%d+),(%-?%d+)%)",function(x,y,r,b)
+                return string.format("\\clip(%d,%d,%d,%d)",math.floor(x+flight.x),math.floor(y+flight.y),math.ceil(r+flight.x),math.ceil(b+flight.y))
+            end)
+        end
         local frame=w..":"..h..":"..text
         if frame==frames[name] then return end
         local overlay=overlays[name]
         if not overlay then
             if text=="" then return end
             overlay=mp.create_osd_overlay("ass-events")
-            for i,layer in ipairs(layers) do if layer==name then overlay.z=i+(model.compact and 10 or 0) end end
+            for i,layer in ipairs(layers) do if layer==name then overlay.z=i+(model.compact and (model.layer or 10) or 0) end end
             overlays[name]=overlay
         end
         overlay.res_x,overlay.res_y,overlay.data = w,h,text
@@ -238,7 +277,7 @@ return function(model)
             if hover>0 then box(ass,x,y,r,b,theme.text,0,item.round or 11,.18*hover*opacity,theme.text) end
         end
         if item.glyph then
-            glyphs[item.glyph](ass,(x+r)/2,mid,strong and theme.ink or theme.text,.9*opacity)
+            (glyphs[item.glyph] or icons[item.glyph])(ass,(x+r)/2,mid,strong and theme.ink or theme.text,.9*opacity)
             return
         end
         local space=r-x-(item.dropdown and 34 or 12)
@@ -444,6 +483,8 @@ return function(model)
         local function covered(x,y,size,tall)
             if shell<1 then return true end
             local r,b=x+size,y+(tall or size)
+            local other=model.above and model.above()
+            if other and other.left<r and other.right>x and other.top<b and other.bottom>y then return true end
             return (tooltip and tooltip.x<r and tooltip.x+tooltip.width>x
                     and tooltip.y<b and tooltip.y+tooltip.height+5>y)
                 or (popup and popup.x<r and popup.r>x and popup.y-8<b and popup.b+8>y)
@@ -453,7 +494,9 @@ return function(model)
             local list={}
             for _,cover in ipairs(layout.covers) do
                 if cover.url and not covered(cover.x,cover.y,cover.w,cover.h) then
-                    list[#list+1]={url=cover.url,kind=cover.kind,x=at(cover.x),y=at(cover.y),w=at(cover.w),h=at(cover.h)}
+                    local x,y,size=cover.x,cover.y,1
+                    if flight then size=flight.size; x,y=(x+flight.x)*size,(y+flight.y)*size end
+                    list[#list+1]={url=cover.url,kind=cover.kind,x=at(x),y=at(y),w=math.max(1,at(cover.w*size)),h=math.max(1,at(cover.h*size))}
                 end
             end
             model.covers.show(list)
@@ -469,9 +512,75 @@ return function(model)
             place and at(place.badge_x),place and at(place.badge_y),place and at(place.badge)) end
     end
 
+    -- One line: what it is about, what can be done, and a way to dismiss it.
+    local function draw_small(ass,small,opacity)
+        local mid=(small.y+small.b)/2
+        local tone=theme[small.tone or "accent"] or default_theme[small.tone] or theme.accent
+        if glyphs[small.glyph] then
+            badge(ass,small.x+21,mid,13,tone,.20*opacity)
+            glyphs[small.glyph](ass,small.x+21,mid,tone,opacity)
+        end
+        label(ass,small.text_x,middle(mid,14),small.text,14,theme.text,opacity,nil,true)
+    end
+
+    -- A title to pick: its cover, what it is, and how well the name fits.
+    local function draw_card(ass,item,opacity)
+        local x,y,r,b=item.x,item.y,item.r,item.b
+        box(ass,x,y,r,b,item.selected and theme.accent or theme.text,(item.selected and .15 or .065)*opacity,item.flat and (b-y)/2 or 12,
+            item.selected and .95*opacity or nil,theme.accent)
+        cover_box(ass,item.cover,opacity)
+        local left=item.cover.x+item.cover.w+11
+        if item.flat then
+            local mid=(y+b)/2
+            label(ass,left,middle(mid-9,14),item.lines[1].text,14,theme.text,opacity,nil,true)
+            label(ass,left,middle(mid+10,12),item.lines[2].text,12,theme.muted,opacity)
+            if item.badge then
+                local width=measure(item.badge,12,true)+16
+                box(ass,r-16-width,mid-10,r-16,mid+10,item.selected and theme.accent or theme.text,(item.selected and .95 or .13)*opacity,10)
+                label(ass,r-16-width/2,middle(mid,12),escape(item.badge),12,item.selected and theme.ink or theme.text,opacity,8,true)
+            end
+            return
+        end
+        local at=y+9
+        for _,line in ipairs(item.lines) do
+            label(ass,left,at,line.text,line.size,line.bold and theme.text or theme.muted,opacity,nil,line.bold)
+            at=at+line.size+4
+        end
+        if item.badge then
+            local width=measure(item.badge,12,true)+16
+            box(ass,left,b-28,left+width,b-9,item.selected and theme.accent or theme.text,(item.selected and .95 or .13)*opacity,9)
+            label(ass,left+width/2,middle(b-18.5,12),escape(item.badge),12,item.selected and theme.ink or theme.text,opacity,8,true)
+            if item.aside then label(ass,left+width+8,middle(b-18.5,12),fit(item.aside,12,r-left-width-16),12,theme.muted,opacity) end
+        end
+    end
+
+    -- Prompts live inside the window edge they are closest to: a small drop just behind it.
+    -- Returns that drop, and how each side of the prompt moves on its way out of it.
+    local function edge_seed(place,w,h)
+        local near={top=place.top,bottom=h-place.bottom,left=place.left,right=w-place.right}
+        local edge="top"
+        for _,side in ipairs({"bottom","left","right"}) do if near[side]<near[edge] then edge=side end end
+        local x,y=(place.left+place.right)/2,(place.top+place.bottom)/2
+        local seed={round=9}
+        local kinds={left="spread",right="spread",top="spread",bottom="spread"}
+        if edge=="top" or edge=="bottom" then
+            local half=math.min(38,(place.right-place.left)*.2)
+            seed.left,seed.right=x-half,x+half
+            if edge=="top" then seed.top,seed.bottom=-22,-3 else seed.top,seed.bottom=h+3,h+22 end
+        else
+            local half=math.min(26,(place.bottom-place.top)*.3)
+            seed.top,seed.bottom=y-half,y+half
+            if edge=="left" then seed.left,seed.right=-22,-3 else seed.left,seed.right=w+3,w+22 end
+        end
+        local opposite={top="bottom",bottom="top",left="right",right="left"}
+        kinds[edge],kinds[opposite[edge]]="trail","pop"
+        return seed,kinds
+    end
+
     local function draw_shell(open)
         local ass=assdraw.ass_new()
-        local glow=motion.get("near")
+        local glow=motion.get("near")-1.6*motion.get("push")
+        local rounding=motion.get("round",layout.m.shell)
         local seen=math.max(0,math.min(1,open*1.5))
         local left,top=motion.get("left"),motion.get("top")
         local right,bottom=motion.get("right"),motion.get("bottom")
@@ -480,14 +589,14 @@ return function(model)
         local up=layout.position:match("^bottom%-") and 1 or 0
         left,right=left+side-glow,right-side+glow
         top,bottom=top+tall*up-glow,bottom-tall*(1-up)+glow
-        local m=layout.m
+        rounding=math.max(0,math.min(rounding,(right-left)/2,(bottom-top)/2))
         if not layout.glass then
-            for i=1,3 do box(ass,left-i*2,top+5-i*2,right+i*2,bottom+5+i*2,"000000",.10*seen,m.shell+i*2) end
+            for i=1,3 do box(ass,left-i*2,top+5-i*2,right+i*2,bottom+5+i*2,"000000",.10*seen,rounding+i*2) end
         end
-        box(ass,left,top,right,bottom,theme.black,(theme.opacity or .87)*seen,m.shell,(theme.contrast and .9 or .20+.12*glow)*seen,theme.contrast and theme.text or theme.rim)
+        box(ass,left,top,right,bottom,theme.black,(layout.glass and theme.opacity or math.max(theme.opacity or .87,model.compact and .9 or 0))*seen,rounding,(theme.contrast and .9 or .20+.12*glow)*seen,theme.contrast and theme.text or theme.rim)
         paint("shell",ass.text)
         if model.backdrop then
-            model.backdrop({left*scale,top*scale,right*scale,bottom*scale},m.shell*scale,theme.blur,theme.strength,theme.method,seen)
+            model.backdrop({left*scale,top*scale,right*scale,bottom*scale},rounding*scale,theme.blur,theme.strength,theme.method,seen)
         end
     end
 
@@ -497,7 +606,13 @@ return function(model)
         if open<=0 and not motion.active("shell") then return end
         theme=model.theme and model.theme() or default_theme
         draw_shell(open)
+        measure_flight()
         local shell=math.max(0,math.min(1,(open-.45)/.5))
+        -- While it grows, what is inside waits until there is room for it.
+        local filled=math.min((motion.get("right")-motion.get("left"))/(layout.right-layout.left),
+            (motion.get("bottom")-motion.get("top"))/(layout.bottom-layout.top))
+        if flight then shell=shell*math.max(0,math.min(1,(filled-.06)/.22))
+        else shell=shell*math.max(0,math.min(1,(filled-.70)/.26)) end
         local content=shell*math.max(0,math.min(1,motion.get("page",1)))
         local offset=layout.direction*(1-motion.get("page",1))*14
 
@@ -520,6 +635,7 @@ return function(model)
         if stale or state~=body_state then
             local ass=assdraw.ass_new()
             local m=layout.m
+            if layout.small then draw_small(ass,layout.small,shell) end
             label(ass,layout.title_x+offset,layout.top+m.top/2-12,layout.title,20,theme.text,content,nil,true)
             for _,card in ipairs(layout.cards) do
                 box(ass,card.x,card.y,card.r,card.b,theme.contrast and theme.row or theme.text,(theme.contrast and .95 or .065)*content,m.radius,
@@ -527,7 +643,8 @@ return function(model)
             end
             for _,group in ipairs({layout.rows,layout.cells,layout.header,layout.footer}) do
                 for _,item in ipairs(group) do
-                    if item.cover then
+                    if item.lines then draw_card(ass,item,content)
+                    elseif item.cover then
                         cover_box(ass,item.cover,content)
                         label(ass,item.x,item.cover.y+item.cover.h+3,fit(item.title,12,item.r-item.x),12,theme.text,content)
                         progress_bar(ass,item.x,item.cover.y+item.cover.h+22,item.r,item.progress,item.total,content)
@@ -555,9 +672,10 @@ return function(model)
                 place.small_loaded=model.card_images and model.card_images.small_ready and model.card_images.small_ready(place.card.small_image)
                 D.draw_card(ass,place,shell)
             end
-            paint("body",ass.text)
+            body_text=ass.text
             body_state,stale=state,false
         end
+        paint("body",body_text)
 
         local ass=assdraw.ass_new()
         for _,item in ipairs(layout.rows) do
@@ -568,7 +686,8 @@ return function(model)
         end
         for _,item in ipairs(layout.cells) do
             local hot=item.cover and motion.get("hover:"..item.key) or 0
-            if hot>0 then box(ass,item.x-4,item.y-4,item.r+4,item.b+2,theme.text,.07*hot*content,9,.35*hot*content,theme.text) end
+            if hot>0 then local out=item.lines and 1 or 4
+                box(ass,item.x-out,item.y-out,item.r+out,item.b+(item.lines and 1 or 2),theme.text,.07*hot*content,item.flat and (item.b-item.y)/2+1 or item.lines and 13 or 9,.35*hot*content,theme.text) end
         end
         local ringed=motion.get("focus")
         if ringed>0 then
@@ -610,7 +729,14 @@ return function(model)
             if not motion.active(key) and motion.get(key)==0 then motion.clear(key); touched[key]=nil end
         end
         if not motion.active("hint") and motion.get("hint")==0 then tooltip=nil end
-        if not ui.open and not motion.active("shell") then
+        if not (motion.active("left") or motion.active("top") or motion.active("right") or motion.active("bottom")) then
+            ui.flying=nil
+            -- Back inside the edge, a prompt is gone.
+            if ui.leaving then motion.set("shell",0) end
+        end
+        if not ui.open and not motion.active("shell") and not (ui.leaving and motion.get("shell")>0) then
+            if ui.leaving then hide_images() end
+            ui.leaving=nil
             remove_overlay()
             if model.backdrop then model.backdrop() end
             layout=nil
@@ -759,7 +885,7 @@ return function(model)
     end
 
     local function bind(key, fn, opts)
-        local id = (model.compact and "rich_presence_ask_" or "rich_presence_sheet_") .. key
+        local id = "rich_presence_"..name.."_"..key
         local run=fn
         if not key:match("^any") then fn=function(event)
             if not ui.keyed then ui.keyed=true; stale=true end
@@ -775,7 +901,7 @@ return function(model)
 
     function ui.close()
         if not ui.open then return end
-        ui.open=false
+        ui.open,ui.hidden=false,nil
         ui.keyboard=nil
         ui.dismiss_choices(false)
         if editing and editing.dialog and input.terminate then input.terminate() end
@@ -793,14 +919,28 @@ return function(model)
             if sections[name] then ui.resume=name; break end
         end
         ui.stack,ui.hits,pressed,editing,drag,dropdown,slider_drag = {},{},nil,nil,nil,nil,nil
-        model.closed()
+        local place=layout and {left=motion.get("left"),top=motion.get("top"),right=motion.get("right"),bottom=motion.get("bottom"),round=motion.get("round",18)}
+        if model.closed(place) then
+            -- Another prompt grows out of this place, so this one goes at once.
+            remove_overlay()
+            layout=nil
+            motion.reset()
+        end
         if layout and next(overlays) then
             motion.set("page",1)
-            go("shell",0,"leave")
-            if motion.active("shell") then render() end
+            local seed=model.compact and motion.has("left") and edge_seed(layout,layout.w,layout.h)
+            if seed then
+                -- The way it came: it shrinks towards the edge and slips back inside.
+                ui.leaving=true
+                for key,value in pairs(seed) do go(key,value,"sink",nil,.4) end
+                if motion.active("left") or motion.active("top") then render() else ui.leaving=nil; motion.set("shell",0) end
+            else
+                go("shell",0,"leave")
+                if motion.active("shell") then render() end
+            end
         end
-        hide_images()
-        if not motion.active("shell") then
+        if not ui.leaving then hide_images() end
+        if not motion.active("shell") and not ui.leaving then
             stop_animation()
             remove_overlay()
             layout=nil
@@ -808,6 +948,31 @@ return function(model)
             -- The blur stays behind the panel while it fades out, then goes with it.
             if model.backdrop then model.backdrop() end
         end
+    end
+
+    -- Leaves the screen at once and says where it was, so another prompt can take its place and grow from there.
+    -- It keeps its page, and comes back with ui.show(nil, place).
+    function ui.vanish()
+        if not ui.open or ui.hidden then return end
+        local place=layout and {left=motion.get("left"),top=motion.get("top"),right=motion.get("right"),bottom=motion.get("bottom"),round=motion.get("round",18)}
+        ui.dismiss_choices(false)
+        if editing and stop_edit then stop_edit(false) end
+        ui.hidden=true
+        forget_pointer()
+        if refresh_timer then refresh_timer:kill(); refresh_timer=nil end
+        mp.unobserve_property(ui.draw)
+        mp.unobserve_property(ui.mouse_moved)
+        unbind()
+        stop_animation()
+        hide_images()
+        remove_overlay()
+        layout=nil
+        motion.reset()
+        return place or {}
+    end
+    -- Where it is right now, for the panel and the prompts to keep out of each other's way.
+    function ui.bounds()
+        if ui.open and not ui.hidden and layout then return {left=layout.left,top=layout.top,right=layout.right,bottom=layout.bottom} end
     end
 
     local function show_page(page, direction)
@@ -895,8 +1060,9 @@ return function(model)
     end
 
     function ui.draw()
-        if not ui.open or (editing and editing.dialog) then return end
-        local rows=model.rows(ui.page)
+        if not ui.open or ui.hidden or (editing and editing.dialog) then return end
+        local small=model.small and model.small(ui.page)
+        local rows=small and {} or model.rows(ui.page)
         -- Rows can share an id, such as search results with the same title. Number the repeats
         -- so focus returns to the row that was picked after the page is rebuilt.
         local seen={}
@@ -966,7 +1132,8 @@ return function(model)
                         (entry.selected and "✓ " or "")..entry.label..(entry.disabled and " (unavailable)" or "")
                 end
             end
-            if model.compact then lines[#lines+1]=model.footer().." · Esc" end
+            if small then lines[1]=small.text end
+            if model.compact and model.footer and model.footer() then lines[#lines+1]=model.footer().." · Esc" end
             local frame=table.concat(lines,"\n")
             if frame~=last_terminal then mp.set_property("term-status-msg",frame); last_terminal=frame end
             ui.terminal=true
@@ -981,12 +1148,27 @@ return function(model)
         stale=true
         local m=metrics()
         local left,right,position,min_top,max_bottom = columns(w,h)
+        local text
+        if small then
+            -- As wide as its words, within the window.
+            local actions=0
+            for _,action in ipairs(small.actions or {}) do actions=actions+measure(action.label,13,true)+30 end
+            local around=(small.glyph and 42 or 18)+actions+(small.close and 40 or 16)
+            local width=math.min(w-24,math.max(120,measure(small.text,14,true)+8+around))
+            text=fit(small.text,14,width-around,true)
+            local middle_x=(left+right)/2
+            if position:match("%-right$") then left=right-width
+            elseif position:match("%-left$") then right=left+width
+            else left=math.max(12,math.min(middle_x-width/2,w-12-width)); right=left+width end
+            m=metrics(); m.top,m.shell=0,21
+        end
         local inner=right-left-2*m.edge
         local docked
         for _,row in ipairs(rows) do if row.docked then docked=row end end
-        local buttons=editing and not editing.live or model.compact or docked or save_row
+        local foot_text=not small and model.compact and model.footer and model.footer()
+        local buttons=not small and (editing and not editing.live or foot_text or docked or save_row)
         local hints=not buttons and ui.keyed and model.hints and model.hints(ui.page)
-        local foot=buttons and 44 or hints and 34 or m.edge
+        local foot=small and 0 or buttons and 44 or hints and 34 or m.edge
         local available=math.max(m.step*2,math.min(h*(model.compact and .76 or .82)-min_top,max_bottom-min_top)-m.top-foot)
 
         -- Every row has its own height, and a gap above it where a new card starts.
@@ -1040,7 +1222,7 @@ return function(model)
             while last_row(mem.top)<mem.focus do mem.top=mem.top+1 end
             mem.reveal=nil
         end
-        local shown=total>available and available or math.max(m.step,total)
+        local shown=small and 42 or total>available and available or math.max(m.step,total)
         local height=m.top+shown+foot
         local top = position:match("^bottom%-") and math.max(min_top,max_bottom-height) or min_top
         if position=="center" then top=math.max(min_top,math.min((h-height)/2,max_bottom-height)) end
@@ -1050,10 +1232,25 @@ return function(model)
         local bounds_key = table.concat(bounds,":")
         if not previous or previous.bounds~=bounds_key or previous.page~=ui.page then
             -- The panel stretches to its new size instead of jumping, except when the window itself changed.
+            local from=not previous and ui.from
+            if from and from.left then
+                for key,value in pairs(from) do motion.set(key,value) end
+                previous={w=math.floor(w),h=math.floor(h),position=position,page=ui.page,direction=1}
+            end
+            ui.from=nil
+            ui.flying=ui.flying or not layout
+            local seed,kinds
+            if not previous and model.compact then
+                seed,kinds=edge_seed({left=left,top=top,right=right,bottom=bottom},math.floor(w),math.floor(h))
+                for key,value in pairs(seed) do motion.set(key,value) end
+                previous={w=math.floor(w),h=math.floor(h),position=position,page=ui.page,direction=1}
+            end
             local jump=not previous or previous.w~=math.floor(w) or previous.h~=math.floor(h) or previous.position~=position
             for key,value in pairs({left=left,top=top,right=right,bottom=bottom}) do
-                if jump then motion.set(key,value) else go(key,value,"panel",value,.1) end
+                if jump then motion.set(key,value) else go(key,value,kinds and kinds[key] or "panel",value,.1) end
             end
+            if jump then motion.set("round",m.shell) else go("round",m.shell,"glide",m.shell,.1) end
+            if not (motion.active("left") or motion.active("top") or motion.active("right") or motion.active("bottom")) then ui.flying=nil end
             clear_hover(true)
             pressed=nil
         end
@@ -1065,7 +1262,7 @@ return function(model)
             -- The blur shader draws the shadow too, softer and for less.
             glass=model.backdrop and theme.blur and theme.method=="frosted" and (not model.blur_works or model.blur_works()),
             bounds=bounds_key,focus=mem.id,rows={},header={},footer={},cells={},covers={},cards={}}
-        layout.title=fit(editing and not editing.live and editing.prompt or (home and "Rich Presence" or named(ui.page)),20,right-layout.title_x-(model.compact and 42 or 50),true)
+        layout.title=small and "" or fit(editing and not editing.live and editing.prompt or (home and "Rich Presence" or named(ui.page)),20,right-layout.title_x-(model.compact and 42 or 50),true)
         ui.hits={}
         local function hit(group,x,y,r,b,id,key,fn,title,tip)
             local item={x=x,y=y,r=r,b=b,id=id,key=key,fn=fn,title=title,tip=tip}
@@ -1081,6 +1278,18 @@ return function(model)
         -- A label whose rows start further down would only be a loose word at the edge.
         while last>mem.top and rows[last].heading and rows[last+1] do last=last-1 end
         local card
+        if small then
+            local x=right-(small.close and 40 or 12)
+            for i=#(small.actions or {}),1,-1 do
+                local action=small.actions[i]
+                local width=measure(action.label,13,true)+22
+                local button=hit(layout.cells,x-width,top+8,x,bottom-8,"small","small:"..i,action.run,action.label,action.tip)
+                button.primary=action.primary
+                x=x-width-8
+            end
+            layout.small={x=left,y=top,b=bottom,text=text,text_x=left+(small.glyph and 42 or 18),glyph=small.glyph,tone=small.tone}
+            last=0
+        end
         for i=mem.top,last do
             local row=rows[i]
             if i>mem.top then y=y+gaps[i] end
@@ -1122,6 +1331,28 @@ return function(model)
                         cell.run,cell.label,cell.tip or row.tip)
                     part.cell,part.row,part.selected,part.dropdown=n,row,cell.selected,cell.dropdown
                     part.disabled,part.primary=not cell.run,cell.primary
+                    if row.cards then
+                        local size=place.h-16
+                        part.cover={url=cell.cover,kind=cell.kind,x=x+8,y=part.y+8,w=cell.kind=="square" and size*.8 or size/1.5,h=cell.kind=="square" and size*.8 or size}
+                        part.badge,part.aside,part.lines=cell.badge,cell.aside,{}
+                        local space=part.r-part.cover.x-part.cover.w-20
+                        -- The name gets two lines, everything else one.
+                        local lines=wrap(cell.label,space,14,true)
+                        if #lines>2 then lines[2]=lines[2].." "..lines[3] end
+                        for i=1,math.min(2,#lines) do part.lines[i]={text=fit(lines[i],14,space,true),size=14,bold=true} end
+                        if row.list then
+                            -- One pill per title: the name on top, everything else on the line below it.
+                            part.flat=true
+                            part.cover.x,part.cover.y=x+14,part.y+6
+                            part.cover.h=place.h-12
+                            part.cover.w=cell.kind=="square" and part.cover.h or part.cover.h/1.5
+                            local room=part.r-part.cover.x-part.cover.w-(cell.badge and measure(cell.badge,12,true)+16 or 0)-38
+                            part.lines={{text=fit(cell.label,14,room,true),size=14,bold=true},
+                                {text=fit(table.concat(cell.details or {}," · "),12,room),size=12}}
+                        else for _,detail in ipairs(cell.details or {}) do
+                            if #part.lines<(cell.badge and 4 or 5) then part.lines[#part.lines+1]={text=fit(detail,12,space),size=12} end end end
+                        layout.covers[#layout.covers+1]=part.cover
+                    end
                     if row.quick then
                         part.quick,part.glyph,part.sub,part.on=true,cell.glyph,cell.sub,cell.on
                         go("on:"..part.key,cell.on and 1 or 0,"slide",cell.on and 1 or 0)
@@ -1230,9 +1461,15 @@ return function(model)
             return button
         end
         if back and not (editing and not editing.live) then round("back",pane+16,"back",ui.escape,"Back","Return to the previous page.") end
-        if not editing or editing.live then
+        if small then
+            if small.close then
+                local button=hit(layout.header,right-35,top+7,right-7,bottom-7,"close","close",ui.close,"Close",small.close_tip)
+                button.glyph,button.round="close",14
+            end
+            if small.run then hit({},left,top,right,bottom,"small","small:body",small.run,small.text,small.tip) end
+        elseif not editing or editing.live then
             round("close",edge-14,"close",model.compact and ui.close or ui.shut,"Close",
-                model.compact and "Dismiss this prompt and keep the update for later." or "Close the panel.")
+                model.compact and (model.close_tip or "Dismiss this prompt and keep the update for later.") or "Close the panel.")
         end
         local function foot_button(x,r,key,fn,title,tip)
             local button=hit(layout.footer,x,bottom-37,r,bottom-9,key,key,fn,title,tip)
@@ -1243,9 +1480,9 @@ return function(model)
         if editing and not editing.live then
             foot_button(pane,half-4,"cancel",function() stop_edit(false) end,"Cancel","Discard this edit.")
             foot_button(half+4,edge,"save",function() stop_edit(true) end,"Done","Use the entered value.").primary=true
-        elseif model.compact then
-            foot_button(pane,edge,"later",ui.close,model.footer()..(ui.keyboard and "" or " · Tab for keys"),
-                "Keep this update for later and let mpv continue.")
+        elseif foot_text then
+            foot_button(pane,edge,"later",model.footer_run or ui.close,foot_text..((ui.keyboard or model.quiet) and "" or " · Tab for keys"),
+                model.footer_tip or "Keep this update for later and let mpv continue.")
         elseif docked then
             foot_button(pane,half-4,"cancel",function() ui.back(true) end,"Cancel","Discard the unsaved preview.")
             local apply=foot_button(half+4,edge,"apply",docked.run,docked.label,docked.tip)
@@ -1527,7 +1764,9 @@ return function(model)
         x,y=x/scale,y/scale
         pointer_x,pointer_y=x,y
         if event=="hover" and ui.keyed then ui.keyed=nil; if not editing then ui.draw() end end
-        go("near",inside({x=layout.left,y=layout.top,r=layout.right,b=layout.bottom},x,y) and 1 or 0,"rise",0)
+        go("near",inside({x=layout.left,y=layout.top,r=layout.right,b=layout.bottom},x,y) and (model.compact and 2 or 1) or 0,"rise",0)
+        if model.compact and event~="hover" then go("push",event=="down" and motion.target("near")>0 and 1 or 0,"press",0) end
+        if event=="hover" and model.entered and motion.target("near")>0 then model.entered() end
         local popup=layout.dropdown
         local in_popup=inside(popup,x,y)
         local near=in_popup or (popup and x>=popup.x and x<popup.r and
@@ -1667,7 +1906,7 @@ return function(model)
     end
 
     ui.mouse_moved=function(_,position)
-        if position and position.hover==false then drag,pressed,slider_drag=nil,nil,nil; watch_dropdown_pointer(false); clear_hover(false); go("near",0,"rise",0); render()
+        if position and position.hover==false then drag,pressed,slider_drag=nil,nil,nil; watch_dropdown_pointer(false); clear_hover(false); go("near",0,"rise",0); go("push",0,"press",0); render()
         else pointer("hover") end
     end
     local function scroll(delta)
@@ -1741,17 +1980,26 @@ return function(model)
                 bind("BS",ui.leave)
                 bind("TAB",ui.next_group)
             end
-        elseif model.compact then
+        elseif not model.quiet then
             -- The ask prompt leaves the arrow keys to mpv for seeking until Tab asks for them.
             bind("TAB",function()
                 ui.keyboard=true
-                mp.remove_key_binding("rich_presence_ask_TAB")
+                mp.remove_key_binding("rich_presence_"..name.."_TAB")
                 keys()
                 ui.draw()
             end)
         end
-        bind("ESC",model.compact and ui.close or ui.escape)
+        if not model.quiet or ui.keyboard then bind("ESC",model.compact and not model.quiet and ui.close or ui.escape) end
         mp.enable_key_bindings(mouse_section,"allow-hide-cursor")
+    end
+
+    -- Gives a prompt that leaves the keyboard alone the keys, for whoever opened it with one.
+    function ui.take_keys()
+        if not ui.open or ui.hidden or ui.keyboard then return end
+        ui.keyboard,ui.keyed=true,true
+        unbind()
+        controls()
+        ui.draw()
     end
 
     stop_edit=function(save)
@@ -1877,8 +2125,10 @@ return function(model)
     end
 
     ui.measure=measure
-    function ui.show(page)
-        if ui.open then
+    -- From is where the prompt before it was, to grow out of that place.
+    function ui.show(page,from)
+        local back=ui.open and ui.hidden
+        if ui.open and not back then
             if page then ui.stack={"Menu"}; show_page(page,1)
             -- The menu key closes the panel. The model can hold it, for example to ask about unapplied edits.
             else ui.shut() end
@@ -1887,13 +2137,17 @@ return function(model)
         if toast_timer then toast_timer:kill(); toast_timer=nil; remove_overlay() end
         ui.old_term=mp.get_property("term-status-msg","")
         ui.terminal,last_terminal=false,nil
-        ui.open=true
-        page=page or model.resume and model.resume() and ui.resume or nil
+        ui.open,ui.hidden,ui.from=true,nil,from
+        page=page or back and ui.page or model.resume and model.resume() and ui.resume or nil
         ui.page=page or "Menu"
-        ui.stack=page and {"Menu"} or {}
-        ui.keyed=true
+        if not back then ui.stack=page and not model.quiet and {"Menu"} or {} end
+        ui.keyed=not model.quiet or nil
         motion.set("page",1); motion.set("hint",0)
         if not motion.has("shell") then motion.set("shell",0) end
+        if from and from.left or model.compact then motion.set("shell",1) end
+        if from and from.left then motion.set("page",.15); go("page",1,"fade") end
+        -- Called back while it was still slipping into the edge: it turns around where it is.
+        if ui.leaving then ui.leaving,ui.flying=nil,true; if layout then layout.bounds=nil end end
         go("shell",1,"panel")
         controls()
         D.update_font()

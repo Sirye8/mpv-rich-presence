@@ -4,6 +4,10 @@
 -- Each kind has a pull (how fast it gets there) and a damping (1 never overshoots, less bounces).
 local kinds={
     panel={17,.72},     -- the panel and the pill growing
+    pop={13,.68},       -- a prompt coming out of the window edge
+    spread={11,.66},    -- getting wider on the way
+    trail={9,.78},      -- its near side, which lets go of the edge last
+    sink={15,1},        -- back into the edge
     leave={24,1},       -- anything that goes away
     glide={26,.80},     -- the selection moving between rows
     rise={30,.55},      -- a tile lifting under the pointer

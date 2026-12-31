@@ -157,7 +157,7 @@ return function(make_sheet, send, options, help)
     local last_read
     local record
     local saved_groups={
-        {"Saved profiles",{"appearance","privacy","exclude","sources","tracking","scrobbling","panel","panel-theme","panel-options","folder-filter","recognition-options","save-scopes","watch-retention","anilist-updates"}},
+        {"Saved profiles",{"appearance","privacy","exclude","sources","tracking","scrobbling","panel","panel-theme","panel-options","folder-filter","recognition-options","recognition-prompt","save-scopes","watch-retention","anilist-updates"}},
         {"Saved matches",{"match","provider","tv-rule"}},
         {"Saved caches",{"cache"}},
         {"Saved AniList data",{"watch","pending","skipped","history","entry"}},
@@ -178,6 +178,7 @@ return function(make_sheet, send, options, help)
         ["watch-retention"]={"Watch retention settings","The number of months local watch records are kept without playback activity. Clearing it restores the three-month default."},
         ["folder-filter"]={"Folder filter override","The saved folder filter mode or list. Removing it restores both values from rich-presence.conf."},
         ["recognition-options"]={"Optional recognition settings","Clear the switches for conditional TV folder rules and local metadata files. Saved rules and the sidecar files stay available."},
+        ["recognition-prompt"]={"Not-sure prompt settings","When and where the prompt asks which title a file is. Clearing it restores the defaults."},
         ["tv-rule"]={"TV folder rules","Saved series identities and approved filename titles for an exact folder. Removing a folder record removes its rules. File-specific matches stay available."},
         match={"AniList corrections","Pinned AniList IDs, episode offsets and non-anime flags. Open a record to remove individual fields."},
         provider={"Other provider matches","Pinned movie, TV and music metadata. Clearing a match returns the scope to automatic lookup or its chosen provider."},
@@ -327,6 +328,10 @@ return function(make_sheet, send, options, help)
         return cached_theme
     end
     options.panel_theme=panel_theme
+    -- How the panel and the prompts move, from the saved options.
+    options.motion_of=function(saved)
+        return {style=saved.motion,speed=saved.speed,magnetic=saved.magnetic,lift=saved.lift}
+    end
     local function request(action,fields)
         local r=fields or {}; r.action=action; r.session=snap.session; send(r)
     end
@@ -681,6 +686,7 @@ return function(make_sheet, send, options, help)
                 row("Fingerprint this file",function() start_search("acoustid") end)
             end
             opens(row("View outgoing card",function() draft={}; replace=false; ui.push("Card preview") end))
+            row("Pick the title",snap.has_file and options.pick_title or nil)
             opens(row("Correct match",function() pick("Recognition & folders") end))
             if snap.allowed and (snap.match or 0)>0 then
                 row("Correct episode",function()
@@ -1059,11 +1065,44 @@ return function(make_sheet, send, options, help)
             choice("Density",{"comfortable","compact"},(snap.panel_options or {}).density or "comfortable",function(v) save_options({density=v}); refresh() end)
             local resume=(snap.panel_options or {}).resume==true
             switch("Open on last page",resume,function() save_options({resume=not resume}); refresh() end)
+            heading("Prompts")
+            local look=snap.panel_options or {}
+            choice("Prompts appear",{"pill","corners"},look.prompts or "pill",function(v) save_options({prompts=v}); refresh() end,nil,
+                {pill="In one pill",corners="In own corners"})
+            if look.prompts~="corners" then
+                choice("Pill place",{"top-left","top-center","top-right","bottom-left","bottom-center","bottom-right"},look.pill_place or "top-center",
+                    function(v) save_options({pill_place=v}); refresh() end)
+            end
             heading("Defaults")
             row("Restore panel theme defaults",function()
                 request("clear",{category="panel-theme"}); refresh()
             end)
             row("Cancel",ui.back)
+        elseif page=="Not-sure prompt" then
+            local saved=snap.prompt_options or {}
+            local function set(key,value) request("apply",{category="recognition-prompt",values={[key]=value}}); refresh() end
+            row("Pick the title",snap.has_file and options.pick_title or nil)
+            local on=saved.enabled~=false
+            switch("Ask when unsure",on,function() set("enabled",not on) end)
+            if on then
+                choice("When to ask",{"doubt","balanced","often"},saved.level or "balanced",function(v) set("level",v) end,nil,
+                    {doubt="Real doubt",balanced="Balanced",often="Often"})
+                choice("Ask about",{"all","videos","music"},saved.about or "all",function(v) set("about",v) end,nil,
+                    {all="Everything",videos="Videos",music="Music"})
+                choice("Prompt opens",{"full","small"},saved.start or "full",function(v) set("start",v) end,nil,{full="With titles",small="Small"})
+                choice("Title view",{"list","grid"},saved.view or "list",function(v) set("view",v) end,nil,{list="List",grid="Grid"})
+                choice("Titles shown",{"0","3","5","8"},tostring(saved.titles or 0),function(v) set("titles",tonumber(v)) end,
+                    nil,{["0"]="By score",["3"]="3",["5"]="5",["8"]="8"})
+                local seconds=saved.seconds or 30
+                local shown=seconds==0 and "never" or tostring(seconds)
+                choice("Prompt closes after",{"15","30","60","never"},shown,function(v) set("seconds",tonumber(v) or 0) end,
+                    seconds>0 and seconds.." s" or nil,{["15"]="15 s",["30"]="30 s",["60"]="60 s",never="Never"})
+                if (snap.panel_options or {}).prompts=="corners" then
+                    choice("Prompt corner",ask_positions,saved.position or "bottom-right",function(v) set("position",v) end)
+                end
+                switch("Hold list updates",saved.hold~=false,function() set("hold",saved.hold==false) end)
+            end
+            opens(row("Prompt style",function() ui.push("Panel look") end))
         elseif page=="Recognition & folders" then
             scope_row()
             local folder=(snap.folder_filter or {}).current
@@ -1101,6 +1140,7 @@ return function(make_sheet, send, options, help)
             choice("AcoustID fingerprinting",{"auto","ask","off"},fingerprint,function(v)
                 apply("recognition-options",{fingerprint=v,confirm_fingerprint=v=="ask"},"global")
             end,nil,{auto="Automatic",ask="Ask",off="Off"})
+            opens(row("Not-sure prompt",function() ui.push("Not-sure prompt") end))
             opens(row("Provider settings and credits",function() ui.push("Providers") end))
             -- One search form for every provider, prefilled with the current title.
             local provider=search_provider or (({["tmdb-movie"]="tmdb-movie",["tmdb-tv"]="tmdb-tv",tvmaze="tvmaze",
@@ -2113,13 +2153,13 @@ return function(make_sheet, send, options, help)
         end
         return list
     end
-    home=make_home({sections=sections,page_name=page_name,rows=rows,pick=pick,help=function(key) return help(key) end,notice=notice,
+    home=make_home({sections=sections,page_name=page_name,rows=rows,pick=pick,pick_title=options.pick_title,help=function(key) return help(key) end,notice=notice,
         ui=function() return ui end,snap=function() return snap end,save_options=save_options,
         theme_name=function() return theme_names[theme_settings().preset] end,
         request=function(action,fields) request(action,fields); refresh() end,
         apply=function(category,values) request("apply",{category=category,values=values,scope="global"}); refresh() end})
     ui=make_sheet({sections=sections,search=function() if ui.page=="Menu" then home.search() end end,
-        density=function() return (snap.panel_options or {}).density end,motion=function() return snap.panel_options end,
+        density=function() return (snap.panel_options or {}).density end,motion=function() return options.motion_of(snap.panel_options or {}) end,above=options.prompt_bounds,
         resume=function() return (snap.panel_options or {}).resume==true end,rows=rows,refresh=refresh,notice=notice,scale=options.menu_scale,
         avatar=options.avatar,backdrop=options.backdrop,blur_works=options.blur_works,theme=panel_theme,card_images=options.card_images,covers=options.covers,
         -- Now playing and the card editing pages show the outgoing card, including unapplied edits.

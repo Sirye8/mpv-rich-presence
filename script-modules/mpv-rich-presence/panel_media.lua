@@ -3,47 +3,57 @@ return function(options, modules, utils)
     -- mpv names a shader's options after its file, without the extension.
     local shaders={blur={file=utils.join_path(modules,"panel-blur.glsl"),prefix="panel-blur/"},
         frost={file=utils.join_path(modules,"panel-frost.glsl"),prefix="panel-frost/"}}
-    local parameters={"rp_left","rp_top","rp_right","rp_bottom","rp_radius","rp_strength","rp_method","rp_shadow"}
+    -- The panel and both prompts can be glass at the same time. They share the look, not the place.
+    local shape={"left","top","right","bottom","radius","shadow"}
+    local slots={panel="rp_",pill="rp2_",pick="rp3_"}
     local methods={classic=0,gaussian=1,box=2}
     local active,geometry=nil,nil
+    local areas,owners={},{}
     local function stop_blur()
         if not active then return end
         mp.commandv("change-list","glsl-shaders","remove",active.file)
-        for _,key in ipairs(parameters) do
-            mp.commandv("change-list","glsl-shader-opts","remove",active.prefix..key)
+        for _,name in pairs(slots) do
+            for _,key in ipairs(shape) do mp.commandv("change-list","glsl-shader-opts","remove",active.prefix..name..key) end
         end
+        for _,key in ipairs({"rp_strength","rp_method"}) do mp.commandv("change-list","glsl-shader-opts","remove",active.prefix..key) end
         active,geometry=nil,nil
     end
     -- Blur needs mpv's gpu-next output. Without it a see-through theme has to be darker to stay readable.
     options.blur_works=function() return mp.get_property("current-vo")=="gpu-next" end
-    options.backdrop=function(bounds,radius,enabled,strength,method,shadow)
-        if not bounds or not enabled or not options.blur_works() then
-            stop_blur()
-            return
-        end
+    options.backdrop=function(bounds,radius,enabled,strength,method,shadow,slot,owner)
+        slot=slot or "panel"
         local d=mp.get_property_native("osd-dimensions") or {}
-        if not d.w or not d.h then stop_blur(); return end
         local l,t,r,b=d.ml or 0,d.mt or 0,d.mr or 0,d.mb or 0
-        if bounds[3]<=l or bounds[4]<=t or bounds[1]>=d.w-r or bounds[2]>=d.h-b then
-            stop_blur()
-            return
+        if not bounds or not enabled or not options.blur_works() or not d.w or not d.h
+            or bounds[3]<=l or bounds[4]<=t or bounds[1]>=d.w-r or bounds[2]>=d.h-b then
+            -- A prompt that is still fading out must not take the glass from the one that replaced it.
+            if owners[slot]==owner then areas[slot],owners[slot]=nil,nil end
+        else
+            owners[slot]=owner
+            areas[slot]={bounds[1]-l,bounds[2]-t,bounds[3]-l,bounds[4]-t,radius,shadow or 1,strength=strength or 6,method=method}
         end
-        local shader=method=="frosted" and shaders.frost or shaders.blur
+        local lead=areas.panel or areas.pill or areas.pick
+        if not lead then stop_blur(); return end
+        local shader=lead.method=="frosted" and shaders.frost or shaders.blur
         if active and active~=shader then stop_blur() end
-        local values={bounds[1]-l,bounds[2]-t,bounds[3]-l,bounds[4]-t,radius,strength or 6,methods[method] or 0,shadow or 1}
-        local key=table.concat(values,",",1,#values)
+        local values={rp_strength=lead.strength,rp_method=methods[lead.method] or 0}
+        local key={lead.strength,values.rp_method}
+        for name,prefix in pairs(slots) do
+            for i,part in ipairs(shape) do
+                local value=string.format("%.2f",areas[name] and areas[name][i] or 0)
+                values[prefix..part]=value
+                key[#key+1]=value
+            end
+        end
+        key=table.concat(key,",")
         if geometry==key then return end
         local args=mp.get_property_native("glsl-shader-opts") or {}
-        for i,name in ipairs(parameters) do
-            args[shader.prefix..name]=string.format("%.2f",values[i])
-        end
+        for name,value in pairs(values) do args[shader.prefix..name]=tostring(value) end
         if not mp.set_property_native("glsl-shader-opts",args) then return end
         if not active then
-            active=mp.commandv("change-list","glsl-shaders","append",shader.file) and shader or nil
-            if not active then
-                for _,name in ipairs(parameters) do
-                    mp.commandv("change-list","glsl-shader-opts","remove",shader.prefix..name)
-                end
+            if mp.commandv("change-list","glsl-shaders","append",shader.file) then active=shader
+            else
+                for name in pairs(values) do mp.commandv("change-list","glsl-shader-opts","remove",shader.prefix..name) end
             end
         end
         if active then geometry=key end
@@ -168,9 +178,17 @@ return function(options, modules, utils)
             end
         end
     end
-    options.covers={show=function(list)
+    local lists={}
+    options.covers={show=function(list,owner)
+        lists[owner or "panel"]=list
         wanted={}
-        for _,item in ipairs(list) do
+        -- The prompt is on top, so its covers come first.
+        local all={}
+        for _,item in ipairs(lists.pick or {}) do all[#all+1]=item end
+        for name,items in pairs(lists) do
+            if name~="pick" then for _,item in ipairs(items) do all[#all+1]=item end end
+        end
+        for _,item in ipairs(all) do
             if #wanted<pool and type(item.url)=="string" and (item.url:match("^https://s4%.anilist%.co/")
                 or (item.kind=="film" or item.kind=="square") and public(item.url)
                 or item.url:match("^https://cdn%.myanimelist%.net/") or item.url:match("^https://api%-cdn%.myanimelist%.net/")) then

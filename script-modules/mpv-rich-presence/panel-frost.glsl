@@ -17,6 +17,45 @@
 //!TYPE float
 24.0
 
+//!PARAM rp2_left
+//!TYPE float
+0.0
+//!PARAM rp2_top
+//!TYPE float
+0.0
+//!PARAM rp2_right
+//!TYPE float
+0.0
+//!PARAM rp2_bottom
+//!TYPE float
+0.0
+//!PARAM rp2_radius
+//!TYPE float
+0.0
+//!PARAM rp2_shadow
+//!TYPE float
+0.0
+//!PARAM rp3_left
+//!TYPE float
+0.0
+//!PARAM rp3_top
+//!TYPE float
+0.0
+//!PARAM rp3_right
+//!TYPE float
+0.0
+//!PARAM rp3_bottom
+//!TYPE float
+0.0
+//!PARAM rp3_radius
+//!TYPE float
+0.0
+//!PARAM rp3_shadow
+//!TYPE float
+0.0
+//!PARAM rp_method
+//!TYPE float
+0.0
 //!PARAM rp_shadow
 //!TYPE float
 1.0
@@ -30,10 +69,16 @@
 
 // The picture behind the panel is blurred as a copy with an eighth of its width and height, so a
 // wide blur needs few samples. Everything away from the panel is skipped.
+bool near(vec2 p, vec4 box, float radius, float reach) {
+    return radius > 0.0 && all(greaterThan(p, box.xy - reach)) && all(lessThan(p, box.zw + reach));
+}
+
 vec4 hook() {
     vec2 p = HOOKED_pos * HOOKED_size;
     float reach = 3.0 * rp_strength + 16.0;
-    if (p.x < rp_left - reach || p.x > rp_right + reach || p.y < rp_top - reach || p.y > rp_bottom + reach)
+    if (!near(p, vec4(rp_left, rp_top, rp_right, rp_bottom), rp_radius, reach)
+        && !near(p, vec4(rp2_left, rp2_top, rp2_right, rp2_bottom), rp2_radius, reach)
+        && !near(p, vec4(rp3_left, rp3_top, rp3_right, rp3_bottom), rp3_radius, reach))
         return vec4(0.0);
     vec4 sum = vec4(0.0);
     for (int x = 0; x < 2; ++x)
@@ -65,19 +110,37 @@ vec4 hook() {
 //!BIND RP_ACROSS
 //!DESC Rich Presence frosted glass (down)
 
+// How far a point is outside the rounded box, negative inside it.
+float outside(vec2 p, vec4 box, float radius) {
+    vec2 q = abs(p - (box.xy + box.zw) * 0.5) - (box.zw - box.xy) * 0.5 + radius;
+    return length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - radius;
+}
+
+// The shadow falls a little downwards and fades with the distance.
+float shade(vec2 p, vec4 box, float radius, float strength) {
+    float away = max(outside(p - vec2(0.0, 0.35 * radius), box, radius), 0.0) / radius;
+    return 1.0 - 0.42 * strength * exp(-1.6 * away * away) * smoothstep(4.0, 3.0, away);
+}
+
 vec4 hook() {
     vec2 p = HOOKED_pos * HOOKED_size;
-    vec2 center = vec2(rp_left + rp_right, rp_top + rp_bottom) * 0.5;
-    vec2 extent = vec2(rp_right - rp_left, rp_bottom - rp_top) * 0.5;
-    vec2 q = abs(p - center) - extent + rp_radius;
-    float edge = length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - rp_radius;
     vec4 original = HOOKED_tex(HOOKED_pos);
-    if (rp_radius <= 0.0 || edge > 4.0 * rp_radius)
-        return original;
-    // The shadow falls a little downwards and fades with the distance to the panel.
-    q = abs(p - center - vec2(0.0, 0.35 * rp_radius)) - extent + rp_radius;
-    float away = max(length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - rp_radius, 0.0) / rp_radius;
-    original.rgb *= 1.0 - 0.42 * rp_shadow * exp(-1.6 * away * away) * smoothstep(4.0, 3.0, away);
+    float edge = 1e6;
+    if (rp_radius > 0.0) {
+        vec4 box = vec4(rp_left, rp_top, rp_right, rp_bottom);
+        edge = outside(p, box, rp_radius);
+        original.rgb *= shade(p, box, rp_radius, rp_shadow);
+    }
+    if (rp2_radius > 0.0) {
+        vec4 box = vec4(rp2_left, rp2_top, rp2_right, rp2_bottom);
+        edge = min(edge, outside(p, box, rp2_radius));
+        original.rgb *= shade(p, box, rp2_radius, rp2_shadow);
+    }
+    if (rp3_radius > 0.0) {
+        vec4 box = vec4(rp3_left, rp3_top, rp3_right, rp3_bottom);
+        edge = min(edge, outside(p, box, rp3_radius));
+        original.rgb *= shade(p, box, rp3_radius, rp3_shadow);
+    }
     if (edge >= 0.0)
         return original;
     vec4 sum = vec4(0.0);

@@ -22,6 +22,7 @@ local utils = require("mp.utils")
 local options = {
     appearance_preset = "original",
     menu_key = "Alt+p",
+    pick_key = "Alt+i",
     menu_scale = 1,
     menu_animations = true,
     panel_blur = true,
@@ -151,7 +152,7 @@ mp.register_event("shutdown",function()
     if worker then mp.abort_async_command(worker) end
 end)
 
-local menu, ask
+local menu, ask, pick, stage
 options.open_url = function(url)
     local host = type(url)=="string" and url:match("^https?://([^/?#]+)")
     if not host or host:find("@",1,true) or url:find('[%s%c\\"]') then return end
@@ -167,16 +168,38 @@ ok, menu = pcall(function()
     dofile(utils.join_path(modules,"panel_media.lua"))(options,modules,utils)
     local sheet = dofile(utils.join_path(modules,"sheet.lua"))
     local help = dofile(utils.join_path(modules,"menu_help.lua"))
-    ask = dofile(utils.join_path(modules,"ask.lua"))(sheet,panel,options,function(id)
+    stage = dofile(utils.join_path(modules,"pill.lua"))(sheet,options)
+    pick = dofile(utils.join_path(modules,"pick.lua"))(stage,panel)
+    ask = dofile(utils.join_path(modules,"ask.lua"))(stage,panel,function(id)
         options.open_url("https://anilist.co/anime/"..id)
     end)
-    return dofile(utils.join_path(modules,"menu.lua"))(sheet,panel,options,help)
+    options.prompt_bounds=stage.bounds
+    options.pick_title=pick.open
+    local panel_sheet=dofile(utils.join_path(modules,"menu.lua"))(sheet,panel,options,help)
+    options.panel_bounds=panel_sheet.bounds
+    return panel_sheet
 end)
 if ok then
     mp.add_key_binding(options.menu_key,"rich-presence-menu",function() menu.show() end)
+    if options.pick_key~="" then mp.add_key_binding(options.pick_key,"rich-presence-pick",pick.open) end
+    mp.register_script_message("pick",pick.open)
+    mp.register_script_message("pick-offer",function(raw)
+        local data=utils.parse_json(raw)
+        if data then pick.offer(data) end
+    end)
+    mp.register_script_message("pick-results",function(raw)
+        local data=utils.parse_json(raw)
+        if data then pick.results(data) end
+    end)
+    mp.register_script_message("look",function(raw)
+        local data=utils.parse_json(raw)
+        if data then stage.update(data.theme,data.look) end
+    end)
     mp.register_script_message("menu",function(page) menu.show(page) end)
     mp.register_script_message("notice",function(message,page)
-        if page=="AniList update" then ask.notice(message) else menu.toast(message,page) end
+        if page=="AniList update" then ask.notice(message)
+        elseif pick.notice(message) or not menu.open and stage.message(message) then return
+        else menu.toast(message,page) end
     end)
     mp.register_script_message("ask-review",function(raw)
         local data=utils.parse_json(raw)
@@ -192,7 +215,7 @@ if ok then
     end)
     mp.register_script_message("snapshot",function(raw)
         local data=utils.parse_json(raw)
-        if data then menu.update(data) end
+        if data then stage.update(data.panel_theme,data.panel_options); menu.update(data) end
     end)
 else
     mp.msg.warn("Could not load the Rich Presence menu: "..tostring(menu))

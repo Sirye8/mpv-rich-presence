@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later
-return function(make_sheet, send, options, review_entry)
-    local popup, offer, prompt, deadline, busy, notice, look
+return function(stage, send, review_entry)
+    local view, popup, offer, prompt, deadline, busy, notice
     local timer, transition, keep_open, keep_open_pause
     local bindings={}
     local statuses={CURRENT="Watching",PLANNING="Planning",PAUSED="Paused",
@@ -53,12 +53,8 @@ return function(make_sheet, send, options, review_entry)
         popup.draw()
     end
 
-    popup=make_sheet({
-        compact=true,sections={},scale=options.menu_scale,animate=options.menu_animations,
-        -- The offer carries the saved panel look, since the panel may not have been opened yet.
-        theme=function() return options.panel_theme and options.panel_theme(look or {}) end,
-        position=function() return prompt and prompt.position or "top-right" end,
-        refresh=function() popup.draw() end,
+    view=stage.sheet({
+        name="ask",
         footer=function()
             if busy then return "Later · Saving…" end
             local action=prompt and prompt.proposal.review_only and "Continue" or "Later"
@@ -118,15 +114,18 @@ return function(make_sheet, send, options, review_entry)
             end
             return rows
         end,
-    })
+    },3,function() return prompt and prompt.position or "top-right" end)
+    popup=view.ui
 
     local function show(command)
         if prompt then return true end
         local w,h=mp.get_osd_size()
         if not (w and w>0 and h>0) and not mp.get_property_bool("terminal",true) then return false end
-        prompt,busy,notice,look=offer,false,nil,offer.theme
+        prompt,busy,notice=offer,false,nil
+        -- The offer carries the saved look, since the panel may not have been opened yet.
+        stage.update(offer.theme,offer.options)
         set_timeout(prompt.seconds)
-        local ok,err=pcall(popup.show,prompt.proposal.review_only and "Review AniList match" or named("AniList update"))
+        local ok,err=pcall(stage.show,view,prompt.proposal.review_only and "Review AniList match" or named("AniList update"))
         if not ok then
             mp.msg.warn("Could not show AniList review: "..tostring(err))
             if popup.open then popup.close() else prompt=nil; set_timeout(0) end

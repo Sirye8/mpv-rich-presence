@@ -1,0 +1,116 @@
+-- SPDX-License-Identifier: AGPL-3.0-or-later
+-- Decides which prompt is on screen. By default all of them share one pill that grows into whatever has
+-- something to ask. With corners chosen, only prompts set to the same corner take turns.
+return function(make_sheet, options)
+    local M={}
+    local theme,look={},{}
+    local places={}
+    local layer=0
+
+    -- The saved look of the panel. It comes with each offer and snapshot, since the panel may never have been open.
+    function M.update(new_theme,new_look)
+        if type(new_theme)=="table" then theme=new_theme end
+        if type(new_look)=="table" then look=new_look end
+    end
+    function M.look() return look end
+    function M.shared() return look.prompts~="corners" end
+
+    -- Level says who wins when two want the same place. Position is the corner this prompt has of its own.
+    function M.sheet(model,level,position)
+        local view={level=level,small=model.small,page="Menu"}
+        layer=layer+10
+        local closed=model.closed
+        for key,value in pairs({compact=true,sections={},layer=layer,scale=options.menu_scale,
+            animate=options.menu_animations,covers=options.covers and {show=function(list) options.covers.show(list,model.name) end},
+            blur_works=options.blur_works,
+            theme=function() return options.panel_theme and options.panel_theme(theme) end,
+            motion=function() return options.motion_of and options.motion_of(look) end,
+            avoid=function() return options.panel_bounds and options.panel_bounds() end,
+            backdrop=options.backdrop and function(bounds,radius,enabled,strength,method,shadow)
+                options.backdrop(bounds,radius,enabled,strength,method,shadow,model.name=="pick" and "pick" or "pill",view)
+            end,
+            refresh=function() view.ui.draw() end}) do
+            if model[key]==nil then model[key]=value end
+        end
+        model.position=function() return M.shared() and (look.pill_place or "top-center") or position() end
+        model.closed=function(place)
+            local list=places[view.key] or {}
+            local on_top=list[#list]==view
+            for i=#list,1,-1 do if list[i]==view then table.remove(list,i) end end
+            if closed then closed() end
+            -- Whoever waited comes back out of the place this one had.
+            local waiting=list[#list]
+            if not on_top or not waiting then return false end
+            waiting.ui.show(not waiting.ui.open and waiting.page or nil,place)
+            return true
+        end
+        view.ui=make_sheet(model)
+        view.position=position
+        return view
+    end
+
+    function M.show(view,page)
+        view.key,view.page=M.shared() and "pill" or view.position(),page
+        local list=places[view.key] or {}
+        places[view.key]=list
+        for i=#list,1,-1 do if list[i]==view then table.remove(list,i) end end
+        local top=list[#list]
+        if top and view.level<top.level then
+            local i=1
+            while list[i].level<=view.level do i=i+1 end
+            table.insert(list,i,view)
+            return
+        end
+        list[#list+1]=view
+        view.ui.show(page,top and top.ui.vanish())
+    end
+    function M.close(view)
+        if view.ui.open then view.ui.close(); return end
+        local list=places[view.key] or {}
+        for i=#list,1,-1 do if list[i]==view then table.remove(list,i) end end
+    end
+    -- Covers of the panel are drawn above everything, so it has to know what lies over it.
+    function M.bounds()
+        for _,list in pairs(places) do
+            local bounds=list[#list] and list[#list].ui.bounds()
+            if bounds then return bounds end
+        end
+    end
+
+    -- Short messages. They step in for a prompt that is still small, and leave a grown one alone.
+    local message,timer
+    local said={}
+    local function stay()
+        if timer then timer:kill() end
+        timer=mp.add_timeout(said.action and 8 or 4,function() timer=nil; M.close(message) end)
+    end
+    message=M.sheet({name="message",quiet=true,
+        rows=function() return {} end,
+        small=function()
+            return {text=said.text or "",glyph=said.glyph or "share",run=function() M.close(message) end,tip="Dismiss",
+                actions=said.action and {{label=said.action.label,primary=true,tip=said.action.tip,run=function()
+                    local run=said.action.run
+                    M.close(message)
+                    run()
+                end}} or nil}
+        end,
+        entered=function() if timer then stay() end end,
+        closed=function() if timer then timer:kill(); timer=nil end end},1,function() return "top-right" end)
+    function M.message(text,action,glyph)
+        local w,h=mp.get_osd_size()
+        if not w or w<=0 or h<=0 then return false end
+        local list=places[M.shared() and "pill" or "top-right"] or {}
+        local top=list[#list]
+        if top and top~=message and not (top.small and top.small()) then return false end
+        said={text=text,action=action,glyph=glyph}
+        if top==message and message.ui.open then message.ui.draw()
+        else
+            message.level=top and top.level or 1
+            M.show(message,"Message")
+        end
+        stay()
+        return true
+    end
+    M.message_ui=message.ui
+    return M
+end

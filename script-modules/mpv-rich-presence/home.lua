@@ -7,7 +7,7 @@ return function(menu)
     local inner={Accounts={"AniList"},["Pending updates"]={"AniList"},["Recent scrobbles"]={"Last.fm"},
         ["Card text"]={"Appearance"},["Artwork & badge"]={"Appearance"},["Card buttons"]={"Appearance"},
         ["Timer & pause"]={"Appearance"},["Card links"]={"Appearance"},["Card preview"]={"Appearance"},
-        Providers={"Recognition & folders"},["Match evidence"]={"Now playing"},["Now playing"]={},
+        Providers={"Recognition & folders"},["Not-sure prompt"]={"Recognition & folders"},["Match evidence"]={"Now playing"},["Now playing"]={},
         ["Settings transfer"]={"Saved data"},["Saved profiles"]={"Saved data"},["Saved matches"]={"Saved data"},
         ["Saved AniList data"]={"Saved data"},["Saved Last.fm data"]={"Saved data"},["Saved MyAnimeList data"]={"Saved data"}}
     -- These read folders or an account to fill themselves, so only their names are searched.
@@ -199,6 +199,7 @@ return function(menu)
         file.tip=menu.help("Now playing")
         list[#list+1]=file
         list[#list+1]={id="Current file",label="Current file",inside=true,cells={
+            {id="Pick the title",label="Pick the title",run=snap.has_file and menu.pick_title or nil,tip=menu.help("Pick the title")},
             {id="Correct match",label="Correct match",run=function() menu.pick("Recognition & folders") end,tip=menu.help("Correct match")},
             {id="Why this match?",label="Why this match?",run=function() menu.pick("Now playing"); menu.ui().push("Match evidence") end,
                 tip=menu.help("Why this match?")},

@@ -15,7 +15,7 @@ package.loaded["mp.input"]={get=function(value) input=value end}
 mp={
     add_forced_key_binding=function(key,id,fn) bindings[key]=fn end,
     remove_key_binding=function(id)
-        local key=id:gsub("^rich_presence_sheet_",""):gsub("^rich_presence_ask_","")
+        local key=id:gsub("^rich_presence_sheet_",""):gsub("^rich_presence_ask_",""):gsub("^rich_presence_pick_","")
         bindings[key]=nil
     end,
     observe_property=function(name,kind,fn) observed[fn]=true end,
@@ -1138,10 +1138,14 @@ local function verify()
 
     local popup_model,popup_request
     local popup_theme
-    local ask=dofile(modules.."/ask.lua")(function(value)
+    local popup_ui
+    local stage=dofile(modules.."/pill.lua")(function(value)
+        if value.name~="ask" then return {} end
         popup_model=value
-        return {show=function() end,draw=function() end,close=value.closed}
-    end,function(req) popup_request=req end,{menu_animations=false,panel_theme=function(saved) popup_theme=saved; return {text="FFFFFF"} end})
+        popup_ui={show=function() popup_ui.open=true end,draw=function() end,close=function() popup_ui.open=false; value.closed() end}
+        return popup_ui
+    end,{menu_animations=false,panel_theme=function(saved) popup_theme=saved; return {text="FFFFFF"} end})
+    local ask=dofile(modules.."/ask.lua")(stage,function(req) popup_request=req end)
     local function popup_row(id)
         for _,item in ipairs(popup_model.rows()) do if item.id==id then return item end end
     end
@@ -1149,8 +1153,12 @@ local function verify()
     proposal.repeat_count=nil
     proposal.base={id=9,status="PAUSED"}
     proposal.account="test"
-    ask.offer({id="first",session=8,position="bottom-left",seconds=10,timing="threshold",proposal=proposal,theme={preset="contrast"}})
-    assert(popup_model.compact and popup_model.position()=="bottom-left")
+    ask.offer({id="first",session=8,position="bottom-left",seconds=10,timing="threshold",proposal=proposal,theme={preset="contrast"},options={prompts="corners"}})
+    assert(popup_model.compact and popup_model.position()=="bottom-left","The prompt left its own corner")
+    stage.update(nil,{pill_place="bottom-center"})
+    assert(popup_model.position()=="bottom-center","The shared pill ignored its place")
+    stage.update(nil,{})
+    assert(popup_model.position()=="top-center","The shared pill is not at the top center")
     assert(popup_model.footer()=="Later · 10 s")
     assert(popup_model.theme().text=="FFFFFF" and popup_theme.preset=="contrast","The prompt ignored the panel look")
     assert(popup_row("status").label=="Status   Paused → Watching")
@@ -1179,6 +1187,137 @@ local function verify()
     ask.offer({id="second",session=8,position="top-right",seconds=0,timing="threshold",proposal=proposal})
     assert(popup_model.footer()=="Later" and #timers==timer_count)
     popup_model.closed()
+
+    -- A prompt comes out of the edge it is closest to and goes back into it.
+    width,height=1280,720
+    for place,side in pairs({["top-center"]=2,["bottom-right"]=3}) do
+        local box,seen
+        local moving=dofile(modules.."/pill.lua")(sheet,{backdrop=function(bounds,_,_,_,_,shadow) box,seen=bounds,shadow end})
+        moving.update({},{pill_place=place})
+        moving.message("Saved")
+        local first=box
+        if side==2 then assert(first[4]<=0,"The pill did not start inside the top edge")
+        else assert(first[1]>=width,"The pill did not start inside the right edge") end
+        settle()
+        local grown=box
+        assert(grown[1]>0 and grown[2]>0 and grown[3]<width and grown[4]<height and grown[3]-grown[1]>40,"The pill did not grow out of the edge")
+        moving.message_ui.close()
+        assert(box and seen==1,"The pill was gone at once")
+        clock=clock+1/60; animation().fn()
+        -- The text gets smaller together with it.
+        local full=height
+        for _=1,3 do clock=clock+1/60; animation().fn() end
+        assert(paint:find("Saved",1,true) and paint_height>full*1.02,"The text did not shrink with the pill")
+        -- Called back on its way out, it turns around instead of starting over.
+        moving.message("Again")
+        assert(box[4]>0 and box[1]<width,"The pill jumped back into the edge")
+        settle()
+        assert(math.abs(box[2]-grown[2])<1,"The pill did not come back")
+        moving.message_ui.close()
+        settle()
+        assert(box==nil and moving.message_ui.bounds()==nil,"The pill did not leave")
+    end
+
+    -- The not-sure prompt and the shared pill, with the real sheet.
+    local sent={}
+    local shared=dofile(modules.."/pill.lua")(sheet,{menu_animations=false})
+    local picker=dofile(modules.."/pick.lua")(shared,function(req) sent[#sent+1]=req end)
+    local list_prompt=dofile(modules.."/ask.lua")(shared,function(req) sent[#sent+1]=req end)
+    local pick_ui=picker.view.ui
+    local function press(label)
+        for _,item in ipairs(pick_ui.hits) do if item.title==label then return (item.action or item.fn)() end end
+        error("No button "..label)
+    end
+    local titles={{provider="anilist",kind="anime",id=1,name="Gintama",year="2006",format="TV",episodes=201,match=92,rating=85,popularity=300000,cover="https://s4.anilist.co/a.jpg"},
+        {provider="tmdb-movie",kind="movie",id=2,name="Gintama",year="2017",match=90,votes=500,rating=70,cover=""}}
+    local function unsure(id,extra)
+        local value={id=id,session=8,file="Gintama - 03.mkv",label="Gintama",episodes=true,series=true,one=true,video=true,doubt=1,candidates=titles,options={}}
+        for key,item in pairs(extra or {}) do value[key]=item end
+        return value
+    end
+    picker.offer(unsure("8-1"))
+    assert(pick_ui.open and paint:find("Gintama - 03.mkv",1,true) and paint:find("201 episodes",1,true) and paint:find("92%",1,true),"The prompt does not show its titles")
+    assert(paint:find("Ignore · 30 s",1,true),"The prompt does not count down")
+    assert(not bindings.DOWN and not bindings.ESC and not bindings.TAB,"The prompt took the keyboard")
+    assert(bounds[5]=="rich-presence-pick" and math.abs(bounds[1]+bounds[3]-width)<=2 and bounds[2]<height*.1,"The pill is not at the top center")
+    -- An update prompt needs an answer first. The other one comes back after it.
+    list_prompt.offer({id="over",session=8,seconds=0,timing="threshold",proposal=proposal})
+    assert(pick_ui.hidden and paint:find("Update",1,true),"Two prompts share one place")
+    list_prompt.offer({})
+    assert(pick_ui.open,"Closing the update prompt lost the other one")
+    list_prompt.reset()
+    assert(pick_ui.open and not pick_ui.hidden,"The waiting prompt did not come back")
+    -- A title that was picked before has no list yet. It arrives while the picker is open.
+    picker.offer({})
+    picker.offer(unsure("8-0",{manual=true,chosen=true,looking=true,candidates={}}))
+    assert(paint:find("Looking for titles",1,true),"The picker did not say that it is looking")
+    picker.offer(unsure("8-0b",{manual=true,chosen=true}))
+    assert(paint:find("This one",1,true) and paint:find("Automatic",1,true),"The titles did not arrive in the open picker")
+    picker.offer({})
+    -- The number of titles follows their scores. The rest is one click away.
+    local many={}
+    for i=1,8 do many[i]={provider="tmdb-tv",kind="tv",id=i,name="Same "..i,year="201"..i,match=100,behind=i<=5 and i or 40} end
+    local function shown() local n=0; for _,item in ipairs(pick_ui.hits) do if item.lines then n=n+1 end end; return n end
+    local function flat() for _,item in ipairs(pick_ui.hits) do if item.lines then return item.flat==true end end end
+    picker.offer(unsure("8-1",{candidates=many}))
+    assert(shown()==5 and flat(),"Titles that came close are missing from the list")
+    press("More")
+    assert(shown()>5,"More did not show the other titles")
+    picker.offer({})
+    for i=1,8 do many[i].behind=i==1 and 0 or 50 end
+    picker.offer(unsure("8-1",{candidates=many,options={view="grid"}}))
+    assert(shown()==3 and not flat(),"The grid view did not show three titles")
+    picker.offer({})
+    picker.offer(unsure("8-1",{candidates=many,options={titles=5}}))
+    assert(shown()==5,"The chosen number of titles was ignored")
+    picker.offer({})
+    picker.offer(unsure("8-1"))
+    press("This one")
+    local last=sent[#sent]
+    assert(last.action=="pick_choose" and last.id=="8-1" and last.candidate.id==1 and last.reach=="series" and not pick_ui.open,"The picked title was not saved for the series")
+    assert(picker.notice("Choice saved.") and paint:find("Saved: Gintama (2006)",1,true) and paint:find("Undo",1,true),"The saved choice cannot be undone")
+    assert(not picker.notice("Choice saved."),"An older choice was announced twice")
+    picker.offer(unsure("8-2"))
+    press("Never this file"); last=sent[#sent]
+    assert(last.candidate=="none" and last.reach=="file")
+    picker.offer(unsure("8-3"))
+    press("Never this series"); last=sent[#sent]
+    assert(last.candidate=="none" and last.reach=="series")
+    picker.offer(unsure("8-4"))
+    press("Close"); last=sent[#sent]
+    assert(last.action=="pick_dismiss" and not last.quiet and last.id=="8-4")
+    picker.offer(unsure("8-5"))
+    for _,item in ipairs(pick_ui.hits) do if item.key=="later" then item.fn(); break end end
+    last=sent[#sent]
+    assert(last.action=="pick_dismiss" and last.quiet and not pick_ui.open,"Ignore did not keep the series quiet")
+    -- Searching: a new kind asks again, answers to an older search are dropped.
+    picker.offer(unsure("8-6",{manual=true}))
+    assert(bindings.DOWN and bindings.ESC and not paint:find("Ignore",1,true),"The picker opened by hand did not take the keys")
+    press("None of these")
+    assert(pick_ui.page=="Search")
+    bindings.ENTER()
+    last=sent[#sent]
+    assert(last.action=="pick_search" and last.provider=="anilist" and last.query=="Gintama")
+    local old=last.request
+    press("Film"); last=sent[#sent]
+    assert(last.provider=="tmdb-movie" and last.request~=old)
+    picker.results({id=old,state="ready",results={titles[1]}})
+    assert(paint:find("Searching",1,true),"An old answer replaced the current search")
+    picker.results({id=last.request,state="ready",results={titles[2]}})
+    press("This file"); press("This one"); last=sent[#sent]
+    assert(last.action=="pick_choose" and last.candidate.provider=="tmdb-movie" and last.reach=="file")
+    -- Small first, and gone with the file.
+    picker.offer(unsure("8-7",{options={start="small",seconds=0}}))
+    assert(paint:find("Is this Gintama (2006)?",1,true) and not paint:find("201 episodes",1,true),"The small prompt is not small")
+    picker.offer(unsure("8-8",{manual=true}))
+    assert(bindings.DOWN and paint:find("201 episodes",1,true),"The shortcut did not open the small prompt")
+    picker.offer({})
+    picker.offer(unsure("8-7",{options={start="small",seconds=0}}))
+    press("Other")
+    assert(paint:find("201 episodes",1,true) and not paint:find("Ignore ·",1,true),"The small prompt did not grow")
+    local answers=#sent
+    picker.offer({})
+    assert(not pick_ui.open and #sent==answers,"A prompt that was withdrawn still answered")
 
     width,height=1280,720
     local closed_popup=false

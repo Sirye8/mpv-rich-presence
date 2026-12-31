@@ -13,6 +13,45 @@
 //!PARAM rp_radius
 //!TYPE float
 0.0
+//!PARAM rp2_left
+//!TYPE float
+0.0
+//!PARAM rp2_top
+//!TYPE float
+0.0
+//!PARAM rp2_right
+//!TYPE float
+0.0
+//!PARAM rp2_bottom
+//!TYPE float
+0.0
+//!PARAM rp2_radius
+//!TYPE float
+0.0
+//!PARAM rp2_shadow
+//!TYPE float
+0.0
+//!PARAM rp3_left
+//!TYPE float
+0.0
+//!PARAM rp3_top
+//!TYPE float
+0.0
+//!PARAM rp3_right
+//!TYPE float
+0.0
+//!PARAM rp3_bottom
+//!TYPE float
+0.0
+//!PARAM rp3_radius
+//!TYPE float
+0.0
+//!PARAM rp3_shadow
+//!TYPE float
+0.0
+//!PARAM rp_shadow
+//!TYPE float
+1.0
 //!PARAM rp_strength
 //!TYPE float
 6.0
@@ -24,14 +63,21 @@
 //!BIND HOOKED
 //!DESC Rich Presence panel blur
 
+// How far a point is outside the rounded box, negative inside it.
+float outside(vec2 p, vec4 box, float radius) {
+    if (radius <= 0.0)
+        return 1e6;
+    vec2 q = abs(p - (box.xy + box.zw) * 0.5) - (box.zw - box.xy) * 0.5 + radius;
+    return length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - radius;
+}
+
 vec4 hook() {
     vec2 p = HOOKED_pos * HOOKED_size;
-    vec2 center = vec2(rp_left + rp_right, rp_top + rp_bottom) * 0.5;
-    vec2 extent = vec2(rp_right - rp_left, rp_bottom - rp_top) * 0.5;
-    vec2 q = abs(p - center) - extent + rp_radius;
-    float edge = length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - rp_radius;
+    float edge = min(min(outside(p, vec4(rp_left, rp_top, rp_right, rp_bottom), rp_radius),
+        outside(p, vec4(rp2_left, rp2_top, rp2_right, rp2_bottom), rp2_radius)),
+        outside(p, vec4(rp3_left, rp3_top, rp3_right, rp3_bottom), rp3_radius));
     vec4 original = HOOKED_tex(HOOKED_pos);
-    if (rp_radius <= 0.0 || edge >= 0.0)
+    if (edge >= 0.0)
         return original;
 
     // Samples spread over a disk along a golden-angle spiral. A fixed grid stretched to a large
