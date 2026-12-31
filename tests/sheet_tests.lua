@@ -1218,6 +1218,48 @@ local function verify()
         assert(box==nil and moving.message_ui.bounds()==nil,"The pill did not leave")
     end
 
+    -- Resizing, moving and zooming the panel, with the mouse.
+    do
+        local place,saves,resets={},0,{}
+        local framed=sheet({sections={},sizable=true,animate=false,closed=function() end,rows=function() return {{label="One",run=function() end}} end,refresh=function() end,
+            place=function() return place end,save_place=function(values) saves=saves+1; for key,value in pairs(values) do place[key]=value end end,
+            reset_place=function(what) resets[#resets+1]=what; place={} end})
+        framed.show("Test")
+        local function mouse(name) for _,bind in ipairs(mouse_bindings) do if bind[1]==name then return bind end end end
+        local size=height/paint_height
+        local function drag(from_x,from_y,to_x,to_y)
+            x,y=from_x*size,from_y*size
+            framed.mouse_moved(nil,{hover=true}); mouse("mbtn_left")[3]()
+            x,y=to_x*size,to_y*size
+            framed.mouse_moved(nil,{hover=true}); mouse("mbtn_left")[4]()
+            clock=clock+2
+            return framed.bounds()
+        end
+        local function same(one,two) return math.abs(one-two)<=1.5 end
+        local before=framed.bounds()
+        local after=drag(before.right,before.bottom,before.right+100,before.bottom+120)
+        assert(same(after.left,before.left) and same(after.right,before.right+100) and same(after.bottom,before.bottom+120),"The corner did not resize the panel")
+        assert(saves==1 and place.width and place.height,"The new size was not saved once")
+        local moved=drag(after.left+60,after.top+12,after.left+260,after.top+92)
+        assert(same(moved.left,after.left+200) and same(moved.top,after.top+80) and same(moved.right-moved.left,after.right-after.left),"The title did not move the panel")
+        moved=drag(moved.left+60,moved.top+12,moved.left+60+moved.left*-1+20,moved.top+12)
+        assert(place.x==0 and same(moved.left,12),"The panel did not snap to the edge")
+        place.lock_place,place.lock_size=true,true
+        framed.draw()
+        local locked=drag(moved.left+60,moved.top+12,moved.left+200,moved.top+80)
+        locked=drag(locked.right,locked.bottom,locked.right+90,locked.bottom+90)
+        assert(same(locked.left,moved.left) and same(locked.right,moved.right) and saves==3,"A locked panel moved")
+        place.lock_place,place.lock_size=nil,nil
+        mouse("ctrl+wheel_up")[2]()
+        assert(place.zoom==105 and framed.bounds().right*1.05>moved.right,"Ctrl and the wheel did not zoom")
+        place.zoom=nil; clock=clock+2; framed.draw()
+        local box=framed.bounds()
+        x,y=box.right*size,(box.top+box.bottom)/2*size
+        for _=1,2 do mouse("mbtn_left")[3](); mouse("mbtn_left")[4](); clock=clock+.1 end
+        assert(resets[1]=="size","A double click on an edge did not reset the size")
+        framed.close()
+    end
+
     -- The not-sure prompt and the shared pill, with the real sheet.
     local sent={}
     local shared=dofile(modules.."/pill.lua")(sheet,{menu_animations=false})

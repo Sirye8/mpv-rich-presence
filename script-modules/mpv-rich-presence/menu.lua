@@ -335,6 +335,7 @@ return function(make_sheet, send, options, help)
     local function request(action,fields)
         local r=fields or {}; r.action=action; r.session=snap.session; send(r)
     end
+    local reset_look,keep_look
     local function save_options(values) request("apply",{category="panel-options",values=values}) end
     local function edits()
         return layout=="all" and draft or {[layout.."_layout"]=draft}
@@ -1015,9 +1016,10 @@ return function(make_sheet, send, options, help)
             local position=snap.panel_position
             if not position or position=="" then position="config" end
             choice("Panel position",panel_positions,position,function(v)
+                reset_look("x","y")
                 if v=="config" then request("clear",{category="panel",scope="global",field="position"}); refresh()
                 else apply("panel",{position=v},"global") end
-            end,position=="config" and "Config · "..config_position or nil)
+            end,(snap.panel_options or {}).x and "Moved by hand" or position=="config" and "Config · "..config_position or nil)
             local config=theme_settings()
             local function save(values,reset)
                 request("apply",{category="panel-theme",values=values,replace=reset})
@@ -1065,13 +1067,34 @@ return function(make_sheet, send, options, help)
             choice("Density",{"comfortable","compact"},(snap.panel_options or {}).density or "comfortable",function(v) save_options({density=v}); refresh() end)
             local resume=(snap.panel_options or {}).resume==true
             switch("Open on last page",resume,function() save_options({resume=not resume}); refresh() end)
+            heading("Size and place")
+            local placed=snap.panel_options or {}
+            local function measure(name,key,low,high,suffix,standard)
+                row(name.."   "..(placed[key] and placed[key]..suffix or standard),function()
+                    ui.text(name.." ("..low.." to "..high..", empty for the default)",placed[key] or "",function(value)
+                        if not value:match("%S") then reset_look(key); refresh(); return end
+                        local n=tonumber(value)
+                        if not n or n~=math.floor(n) or n<low or n>high then
+                            return notice("Enter a whole number from "..low.." to "..high..".")
+                        end
+                        keep_look({[key]=n}); refresh()
+                    end)
+                end)
+            end
+            measure("Zoom","zoom",60,200,"%","100%")
+            measure("Panel width","width",280,1200,"","Automatic")
+            measure("Panel height","height",200,2400,"","Automatic")
+            switch("Lock position",placed.lock_place==true,function() keep_look({lock_place=placed.lock_place~=true}); refresh() end)
+            switch("Lock size",placed.lock_size==true,function() keep_look({lock_size=placed.lock_size~=true}); refresh() end)
+            local changed=placed.x or placed.width or placed.height or placed.zoom or placed.pill_x
+            row("Reset size and place",changed and function() reset_look("x","y","width","height","zoom","pill_x","pill_y"); refresh() end or nil)
             heading("Prompts")
             local look=snap.panel_options or {}
             choice("Prompts appear",{"pill","corners"},look.prompts or "pill",function(v) save_options({prompts=v}); refresh() end,nil,
                 {pill="In one pill",corners="In own corners"})
             if look.prompts~="corners" then
                 choice("Pill place",{"top-left","top-center","top-right","bottom-left","bottom-center","bottom-right"},look.pill_place or "top-center",
-                    function(v) save_options({pill_place=v}); refresh() end)
+                    function(v) reset_look("pill_x","pill_y"); save_options({pill_place=v}); refresh() end,look.pill_x and "Moved by hand" or nil)
             end
             heading("Defaults")
             row("Restore panel theme defaults",function()
@@ -2158,7 +2181,19 @@ return function(make_sheet, send, options, help)
         theme_name=function() return theme_names[theme_settings().preset] end,
         request=function(action,fields) request(action,fields); refresh() end,
         apply=function(category,values) request("apply",{category=category,values=values,scope="global"}); refresh() end})
-    ui=make_sheet({sections=sections,search=function() if ui.page=="Menu" then home.search() end end,
+    -- What a new place, size or zoom changes at once, before the plugin has answered.
+    keep_look=function(values)
+        snap.panel_options=snap.panel_options or {}
+        for key,value in pairs(values) do snap.panel_options[key]=value end
+        save_options(values)
+    end
+    reset_look=function(...)
+        for _,key in ipairs({...}) do if snap.panel_options then snap.panel_options[key]=nil end end
+        request("clear",{category="panel-options",fields={...}})
+    end
+    ui=make_sheet({sections=sections,sizable=true,place=function() return snap.panel_options or {} end,save_place=keep_look,
+        reset_place=function(what) if what=="size" then reset_look("width","height") else reset_look("x","y") end end,
+search=function() if ui.page=="Menu" then home.search() end end,
         density=function() return (snap.panel_options or {}).density end,motion=function() return options.motion_of(snap.panel_options or {}) end,above=options.prompt_bounds,
         resume=function() return (snap.panel_options or {}).resume==true end,rows=rows,refresh=refresh,notice=notice,scale=options.menu_scale,
         avatar=options.avatar,backdrop=options.backdrop,blur_works=options.blur_works,theme=panel_theme,card_images=options.card_images,covers=options.covers,

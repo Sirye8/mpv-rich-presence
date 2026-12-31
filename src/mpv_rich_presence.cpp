@@ -861,6 +861,12 @@ static void handle_client_message(rich_presence_state& state, mpv_event_client_m
                             if (saved.empty()) state.store->clear(category,"global");
                             else state.store->put(category,"global",saved);
                         }
+                        else if (category=="panel-options" && req.contains("fields"))
+                        {
+                            for (const auto& field : req.at("fields")) saved.erase(field.get<std::string>());
+                            if (saved.empty()) state.store->clear(category,"global");
+                            else state.store->put(category,"global",saved);
+                        }
                         else state.store->clear(category,"global");
                     }
                     else if (const auto& values = req.at("values"); valid_settings(category,values))

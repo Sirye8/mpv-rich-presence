@@ -26,6 +26,11 @@ return function(make_sheet, options)
             theme=function() return options.panel_theme and options.panel_theme(theme) end,
             motion=function() return options.motion_of and options.motion_of(look) end,
             avoid=function() return options.panel_bounds and options.panel_bounds() end,
+            place=function() return M.shared() and {x=look.pill_x,y=look.pill_y,lock_place=look.lock_place} or {lock_place=true} end,
+            save_place=function(values)
+                look.pill_x,look.pill_y=values.x,values.y
+                if options.save_look then options.save_look({pill_x=values.x,pill_y=values.y}) end
+            end,
             backdrop=options.backdrop and function(bounds,radius,enabled,strength,method,shadow)
                 options.backdrop(bounds,radius,enabled,strength,method,shadow,model.name=="pick" and "pick" or "pill",view)
             end,

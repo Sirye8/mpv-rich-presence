@@ -4,6 +4,7 @@ local ok_input, input = pcall(require, "mp.input")
 local here = debug.getinfo(1,"S").source:match("^@(.*[/\\])") or ""
 local D = dofile(here.."draw.lua")
 local make_motion = dofile(here.."motion.lua")
+local make_frame = dofile(here.."frame.lua")
 local default_theme,utf8_char,escape,advance,measure,display,fit=D.theme,D.char,D.escape,D.advance,D.measure,D.display,D.fit
 local box,badge,icons,glyphs,label,middle=D.box,D.badge,D.icons,D.glyphs,D.label,D.middle
 local bold_scale=D.bold_scale
@@ -34,6 +35,8 @@ return function(model)
         return model.motion and model.motion() or {}
     end)
 
+    local frame = make_frame(model)
+
     local function dimensions()
         local w,h = mp.get_osd_size()
         if not w or w<=0 or not h or h<=0 then return end
@@ -41,7 +44,7 @@ return function(model)
         -- osd-scale-by-window is off.
         local base = mp.get_property_native("osd-scale-by-window",true)==false
             and (tonumber(mp.get_property_native("display-hidpi-scale",1)) or 1) or h/740
-        local factor = math.max(.76, math.min(base, 2.4)) * (model.scale or 1)
+        local factor = math.max(.76, math.min(base, 2.4)) * (model.scale or 1) * frame.zoom()
         factor = math.min(factor, w/300, h/380)
         return w/factor,h/factor,factor
     end
@@ -60,9 +63,18 @@ return function(model)
         local min_left,max_right = 12+w*(margins.l or 0),w-12-w*(margins.r or 0)
         local min_top = math.max(model.compact and model.name and 14 or 48,12+h*(margins.t or 0))
         local max_bottom = math.min(h*.86,h-12-h*(margins.b or 0))
-        local width = math.min(max_right-min_left,model.width and model.width() or model.compact and 360 or 430)
+        local place=frame.place()
+        local width = math.min(max_right-min_left,model.width and model.width() or model.sizable and place.width or model.compact and 360 or 430)
         local position = model.position and model.position() or "top-left"
         local left = min_left
+        if place.x or place.y then
+            local room=frame.room(w,h,margins,min_top)
+            local moved=frame.across(place,room,width)
+            if moved then
+                local side=place.x<=0 and "left" or place.x>=1000 and "right" or "center"
+                return moved,moved+width,(place.y or 0)>=1000 and "bottom-"..side or "top-"..side,min_top,room.bottom,place,room
+            end
+        end
         if position:match("%-right$") then left=max_right-width
         elseif position=="center" or position:match("%-center$") then left=(min_left+max_right-width)/2 end
         -- A prompt steps aside for the open panel when there is room next to it.
@@ -71,7 +83,7 @@ return function(model)
             if other.right+12+width<=max_right then left=other.right+12
             elseif other.left-12-width>=min_left then left=other.left-12-width end
         end
-        return left,left+width,position,min_top,max_bottom
+        return left,left+width,position,min_top,max_bottom,place,frame.room(w,h,margins,min_top)
     end
 
     -- A page can be shown under another name while its key stays the same.
@@ -594,6 +606,13 @@ return function(model)
             for i=1,3 do box(ass,left-i*2,top+5-i*2,right+i*2,bottom+5+i*2,"000000",.10*seen,rounding+i*2) end
         end
         box(ass,left,top,right,bottom,theme.black,(layout.glass and theme.opacity or math.max(theme.opacity or .87,model.compact and .9 or 0))*seen,rounding,(theme.contrast and .9 or .20+.12*glow)*seen,theme.contrast and theme.text or theme.rim)
+        local held=motion.get("grip")
+        if held>0 and ui.grip then
+            local x,y=(left+right)/2,(top+bottom)/2
+            local function bar(l,t,r,b) box(ass,l,t,r,b,theme.accent,.95*held,2) end
+            if ui.grip:find("l") then bar(left-2,y-26,left+2,y+26) elseif ui.grip:find("r") then bar(right-2,y-26,right+2,y+26) end
+            if ui.grip:find("t") then bar(x-26,top-2,x+26,top+2) elseif ui.grip:find("b") then bar(x-26,bottom-2,x+26,bottom+2) end
+        end
         paint("shell",ass.text)
         if model.backdrop then
             model.backdrop({left*scale,top*scale,right*scale,bottom*scale},rounding*scale,theme.blur,theme.strength,theme.method,seen)
@@ -903,6 +922,7 @@ return function(model)
         if not ui.open then return end
         ui.open,ui.hidden=false,nil
         ui.keyboard=nil
+        frame.drop()
         ui.dismiss_choices(false)
         if editing and editing.dialog and input.terminate then input.terminate() end
         forget_pointer()
@@ -1147,7 +1167,7 @@ return function(model)
         scale=factor
         stale=true
         local m=metrics()
-        local left,right,position,min_top,max_bottom = columns(w,h)
+        local left,right,position,min_top,max_bottom,place_now,room = columns(w,h)
         local text
         if small then
             -- As wide as its words, within the window.
@@ -1156,7 +1176,7 @@ return function(model)
             local around=(small.glyph and 42 or 18)+actions+(small.close and 40 or 16)
             local width=math.min(w-24,math.max(120,measure(small.text,14,true)+8+around))
             text=fit(small.text,14,width-around,true)
-            local middle_x=(left+right)/2
+            local middle_x=place_now.x and room.left+(room.right-room.left)*place_now.x/1000 or (left+right)/2
             if position:match("%-right$") then left=right-width
             elseif position:match("%-left$") then right=left+width
             else left=math.max(12,math.min(middle_x-width/2,w-12-width)); right=left+width end
@@ -1169,7 +1189,8 @@ return function(model)
         local buttons=not small and (editing and not editing.live or foot_text or docked or save_row)
         local hints=not buttons and ui.keyed and model.hints and model.hints(ui.page)
         local foot=small and 0 or buttons and 44 or hints and 34 or m.edge
-        local available=math.max(m.step*2,math.min(h*(model.compact and .76 or .82)-min_top,max_bottom-min_top)-m.top-foot)
+        local fixed=model.sizable and place_now.height and math.max(200,math.min(place_now.height,room.bottom-min_top))
+        local available=math.max(m.step*2,(fixed or math.min(h*(model.compact and .76 or .82)-min_top,max_bottom-min_top))-m.top-foot)
 
         -- Every row has its own height, and a gap above it where a new card starts.
         local tall,gaps,places,parts={},{},{},{}
@@ -1222,10 +1243,11 @@ return function(model)
             while last_row(mem.top)<mem.focus do mem.top=mem.top+1 end
             mem.reveal=nil
         end
-        local shown=small and 42 or total>available and available or math.max(m.step,total)
+        local shown=small and 42 or fixed and available or total>available and available or math.max(m.step,total)
         local height=m.top+shown+foot
         local top = position:match("^bottom%-") and math.max(min_top,max_bottom-height) or min_top
         if position=="center" then top=math.max(min_top,math.min((h-height)/2,max_bottom-height)) end
+        if place_now.x then top=frame.down(place_now,room,height) or top end
         local bottom = top+height
         local bounds = {math.floor(left*scale),math.floor(top*scale),math.ceil(right*scale),math.ceil(bottom*scale)}
         local previous = layout
@@ -1245,7 +1267,7 @@ return function(model)
                 for key,value in pairs(seed) do motion.set(key,value) end
                 previous={w=math.floor(w),h=math.floor(h),position=position,page=ui.page,direction=1}
             end
-            local jump=not previous or previous.w~=math.floor(w) or previous.h~=math.floor(h) or previous.position~=position
+            local jump=not previous or frame.dragging() or previous.w~=math.floor(w) or previous.h~=math.floor(h) or previous.position~=position
             for key,value in pairs({left=left,top=top,right=right,bottom=bottom}) do
                 if jump then motion.set(key,value) else go(key,value,kinds and kinds[key] or "panel",value,.1) end
             end
@@ -1571,10 +1593,13 @@ return function(model)
                     badge_x=math.floor(x+14+centre-badge/2),badge_y=math.floor(at+38+centre-badge/2)}
             end
         end
-        local mouse_bounds=table.concat(bounds,":")
+        -- The edges can be taken from just outside as well.
+        local around=model.sizable and not place_now.lock_size and math.floor(frame.reach*scale) or 0
+        local mouse_bounds=table.concat(bounds,":")..":"..around
         if not previous or previous.mouse_bounds~=mouse_bounds then
-            mp.set_mouse_area(bounds[1],bounds[2],bounds[3],bounds[4],mouse_section)
+            mp.set_mouse_area(bounds[1]-around,bounds[2]-around,bounds[3]+around,bounds[4]+around,mouse_section)
         end
+        layout.room=room
         layout.mouse_bounds=mouse_bounds
         place_focus(not previous or previous.page~=ui.page)
         if tooltip then
@@ -1767,8 +1792,46 @@ return function(model)
         go("near",inside({x=layout.left,y=layout.top,r=layout.right,b=layout.bottom},x,y) and (model.compact and 2 or 1) or 0,"rise",0)
         if model.compact and event~="hover" then go("push",event=="down" and motion.target("near")>0 and 1 or 0,"press",0) end
         if event=="hover" and model.entered and motion.target("near")>0 then model.entered() end
+        if frame.held() then
+            if event=="hover" then
+                if frame.drag(x,y,layout.room) then
+                    if pressed then touch("press:"..pressed,0,"press"); pressed=nil end
+                    clear_hover(true)
+                    ui.draw()
+                end
+                if frame.dragging() then return end
+            elseif frame.drop() then
+                pressed,ui.grip=nil,nil
+                go("grip",0,"fade",0); go("push",0,"press",0)
+                ui.draw()
+                return
+            end
+        end
         local popup=layout.dropdown
         local in_popup=inside(popup,x,y)
+        local grip=not popup and not drag and not slider_drag and frame.grip(layout,x,y)
+        if grip then ui.grip=grip end
+        if model.sizable then go("grip",grip and 1 or 0,"fade",0) end
+        if event=="down" then
+            local again=ui.last_down and mp.get_time()-ui.last_down.at<.35 and math.abs(ui.last_down.x-x)+math.abs(ui.last_down.y-y)<8
+            ui.last_down={at=mp.get_time(),x=x,y=y}
+            if grip then
+                -- Twice on an edge goes back to the size of its own.
+                if again and model.reset_place then ui.last_down=nil; frame.forget(); model.reset_place("size"); ui.draw(); return end
+                frame.take(grip,layout,x,y)
+                return
+            end
+            local on_title=y<layout.top+layout.m.top
+            if frame.movable() and not popup and not editing and (layout.small or on_title) then
+                local button
+                for _,item in ipairs(layout.header) do if inside(item,x,y) then button=true end end
+                if again and not button and not layout.small and model.reset_place then
+                    ui.last_down=nil; frame.forget(); model.reset_place("place"); ui.draw(); return
+                end
+                frame.take("move",layout,x,y)
+            end
+        end
+        if grip and event=="hover" then clear_hover(false); render(); return end
         local near=in_popup or (popup and x>=popup.x and x<popup.r and
             y>=math.min(popup.y,popup.anchor.y) and y<math.max(popup.b,popup.anchor.b)) or
             (popup and inside(popup.anchor,x,y))
@@ -1906,7 +1969,8 @@ return function(model)
     end
 
     ui.mouse_moved=function(_,position)
-        if position and position.hover==false then drag,pressed,slider_drag=nil,nil,nil; watch_dropdown_pointer(false); clear_hover(false); go("near",0,"rise",0); go("push",0,"press",0); render()
+        if frame.dragging() then pointer("hover")
+        elseif position and position.hover==false then go("grip",0,"fade",0); drag,pressed,slider_drag=nil,nil,nil; watch_dropdown_pointer(false); clear_hover(false); go("near",0,"rise",0); go("push",0,"press",0); render()
         else pointer("hover") end
     end
     local function scroll(delta)
@@ -1939,6 +2003,17 @@ return function(model)
         {"mbtn_left",nil,function() pointer("down") end,function() pointer("up") end},
         {"mbtn_left_dbl","ignore"},
     }
+    if model.sizable then
+        local function zoom(step)
+            return function()
+                local now=math.floor(frame.zoom()*100+.5)
+                local to=math.max(60,math.min(200,now+step))
+                if to~=now and not frame.place().lock_size then frame.change({zoom=to}); ui.draw() end
+            end
+        end
+        bindings[#bindings+1]={"ctrl+wheel_up",zoom(5)}
+        bindings[#bindings+1]={"ctrl+wheel_down",zoom(-5)}
+    end
     if mp.register_script_message and mp.get_script_name then
         local name=mouse_section.."-wheel"
         mp.add_key_binding(nil,name,function(event)
