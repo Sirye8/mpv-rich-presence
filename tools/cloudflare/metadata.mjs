@@ -27,7 +27,7 @@ function movieFields(item) {
     // Used to rank search results.
     original_title: item.original_title ?? item.original_name,
     original_language: item.original_language, origin_country: item.origin_country,
-    popularity: item.popularity, vote_count: item.vote_count, genre_ids: item.genre_ids,
+    popularity: item.popularity, vote_count: item.vote_count, vote_average: item.vote_average, genre_ids: item.genre_ids,
     runtime: item.runtime, episode_run_time: item.episode_run_time,
     number_of_episodes: item.number_of_episodes, number_of_seasons: item.number_of_seasons,
     alternative_titles: alternativeTitles(item.alternative_titles),
