@@ -967,6 +967,17 @@ namespace mpvrp::recognition
             const auto& t0 = top;
             const auto folder_season = fs.empty() ? 0 : fs[0].season.value_or(0);
             const auto nonzero = [](std::optional<int> value) { return value.value_or(0) ? *value : 1; };
+            const auto& marker = RX(R"(\b(?:ova|oad|oav|specials?|sp|recap)\b)", true);
+            const auto base = norm(marker.replace(n.title, ""));
+            // "Show OVA 2" without a subtitle means the entry that is called just that, when there is one.
+            if (!n.half && n.episode != 0 && n.season.value_or(0) <= 1 && folder_season <= 1 && norm(marker.replace(n.subtitle, "")).empty())
+                for (const auto& r : rows())
+                {
+                    const auto& x = *r.entry;
+                    const auto called = [&](const std::string& name) { return marker.test(name) && norm(marker.replace(name, "")) == base; };
+                    if (is_extra(x.format) && (called(x.romaji) || called(x.english)) && nonzero(n.episode) <= released(x) && length_fit(n.minutes, x.duration) >= 0)
+                        return ok(r.entry, nonzero(n.episode), "extra");
+                }
             if (!n.half && n.episode != 0 && n.season.value_or(0) <= 1 && folder_season <= 1 && t0.title >= .93 && (is_extra(t0.entry->format) || !edges(*t0.entry, {"PARENT"}).empty())
                 && nonzero(n.episode) <= released(*t0.entry)) return ok(t0.entry, nonzero(n.episode), "extra");      // the file names the extra itself
             anime_ref m;
@@ -1052,9 +1063,8 @@ namespace mpvrp::recognition
             ids recaps;
             for (const auto& x : edges(*parent, {"SUMMARY"})) recaps.push_back(x.id);
             const bool says_recap = RX(R"((?i)recap|summary|compilation|soushuuhen|digest)").test(n.title + " " + n.subtitle);
-            const auto& marker = RX(R"(\b(?:ova|oad|oav|specials?|sp|recap)\b)", true);
             const auto sub = marker.replace(n.subtitle, "");
-            const auto text = norm(n.title + " " + sub), base = norm(marker.replace(n.title, ""));
+            const auto text = norm(n.title + " " + sub);
             std::vector<std::string> said;
             for (auto& w : words(norm(sub))) if (length(w) > 2) said.push_back(std::move(w));
             struct candidate { double score; int sure; double size; anime_ref entry; };
