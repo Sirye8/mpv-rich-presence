@@ -431,12 +431,19 @@ namespace mpvrp
         return out;
     }
 
+    json choice_of(const json& candidate, const std::string& label)
+    {
+        const auto provider = text(candidate, "provider");
+        json value{{"provider", provider}, {"label", label}, {"saved", static_cast<int64_t>(std::time(nullptr))}};
+        if (provider != "none") for (const auto* name : {"id", "kind", "name", "title", "year", "cover", "artist", "artist_names", "album", "release", "release_group", "link", "groups"}) if (candidate.contains(name)) value[name] = candidate[name];
+        return value;
+    }
+
     void save_choice(profile_store& store, const lookup_job& job, const json& candidate, const std::string& reach)
     {
         const auto scopes = scopes_of(job);
         const auto provider = text(candidate, "provider");
-        json value{{"provider", provider}, {"label", scopes.label.empty() ? job.name : scopes.label}, {"saved", static_cast<int64_t>(std::time(nullptr))}};
-        if (provider != "none") for (const auto* name : {"id", "kind", "name", "title", "year", "cover", "artist", "artist_names", "album", "release", "release_group", "link", "groups"}) if (candidate.contains(name)) value[name] = candidate[name];
+        const auto value = choice_of(candidate, scopes.label.empty() ? job.name : scopes.label);
         if (reach == "file" || scopes.series.empty())
         {
             if (!scopes.file.empty()) store.put("choice", scopes.file, value);

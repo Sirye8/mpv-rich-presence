@@ -6,7 +6,7 @@ return function(make_sheet, send, options, help)
     local sections={"AniList","Last.fm","Appearance","Recognition & folders","Privacy & windows","Panel look","Saved data","Diagnostics"}
     local home
     -- The page holds both sites. Its key stays "AniList", because saved settings and older releases use it.
-    local function page_name(page) return page=="AniList" and "Anime lists" or page end
+    local function page_name(page) return page=="AniList" and "Anime lists" or page=="Match evidence" and "Why this match" or page end
     local sources={
         {"auto","Automatic"},{"anime","Anime"},{"movie-tv","Movies & TV"},{"movie","Movies"},{"tv","TV"},
         {"original","Original"},{"local","Local only"},{"tmdb-movie","TMDB movies"},{"tmdb-tv","TMDB TV"},{"tvmaze","TVmaze"},
@@ -154,8 +154,8 @@ return function(make_sheet, send, options, help)
     local last_read
     local record
     local saved_groups={
-        {"Saved profiles",{"appearance","privacy","exclude","sources","tracking","scrobbling","panel","panel-theme","panel-options","folder-filter","recognition-options","recognition-prompt","save-scopes","watch-retention","anilist-updates"}},
-        {"Saved matches",{"match","provider","tv-rule"}},
+        {"Saved profiles",{"appearance","privacy","exclude","sources","tracking","scrobbling","panel","panel-theme","panel-options","folder-filter","recognition-options","recognition-prompt","personal-videos","save-scopes","watch-retention","anilist-updates"}},
+        {"Saved matches",{"choice","match","provider","tv-rule"}},
         {"Saved caches",{"cache"}},
         {"Saved AniList data",{"watch","pending","skipped","history","entry"}},
         {"Saved Last.fm data",{"lastfm-queue","lastfm-history"}},
@@ -176,6 +176,8 @@ return function(make_sheet, send, options, help)
         ["folder-filter"]={"Folder filter override","The saved folder filter mode or list. Removing it restores both values from rich-presence.conf."},
         ["recognition-options"]={"Optional recognition settings","Clear the switches for conditional TV folder rules and local metadata files. Saved rules and the sidecar files stay available."},
         ["recognition-prompt"]={"Not-sure prompt settings","When and where the prompt asks which title a file is. Clearing it restores the defaults."},
+        ["personal-videos"]={"Personal video settings","What happens with personal videos, and the folders you marked as personal. Clearing it restores the defaults."},
+        choice={"Saved choices","Titles you picked for a file or a series, and names you chose to leave unrecognized."},
         ["tv-rule"]={"TV folder rules","Saved series identities and approved filename titles for an exact folder. Removing a folder record removes its rules. File-specific matches stay available."},
         match={"AniList corrections","Pinned AniList IDs, episode offsets and non-anime flags. Open a record to remove individual fields."},
         provider={"Other provider matches","Pinned movie, TV and music metadata. Clearing a match returns the scope to automatic lookup or its chosen provider."},
@@ -191,10 +193,47 @@ return function(make_sheet, send, options, help)
         entry={"Cached list entries","The last local copy of AniList progress and status. The player refreshes it from AniList when needed."},
     }
     local function category_for(page)
+        if page=="Saved choices" or page=="Saved choice" then return "choice" end
         for key,category in pairs(saved_categories) do
             if page=="Saved: "..category[1] then return key end
         end
     end
+    -- Why this match, in plain words.
+    local compared={index=1}
+    local reasons={matched="The name and what is known about the file fit best",isrc="The recording code in its tags",
+        ["nothing found"]="No service knows a title like this name",["best guess too weak"]="Titles were found, but none fits well enough",
+        ["two different titles fit equally well"]="Two different titles fit equally well",extra="A special or extra",
+        ["film or show"]="A film or show with this name fits",["fits better than the anime"]="It fits better than the anime with this name",
+        ["several artists have this song"]="Several artists have a song with this name",
+        ["you picked it"]="You picked it",["extra or clip"]="An extra or a clip, not the title itself"}
+    -- What a point stands for: when it helps, and when it counts against the title.
+    local point_words={title={"The name fits","The name does not fit"},rank={"High in the search results","Low in the search results"},
+        known={"Many people know it","Hardly anyone knows it"},popularity={"Popular","Not popular"},
+        year={"The year fits","The year is different"},length={"The length fits","The length does not fit"},
+        episode={"The episode title fits","It has no such episode"},artist={"The artist fits","The artist is different"},
+        album={"The album fits","The album is different"},version={"The version fits","Another version, such as live or a remix"},
+        others={"All artists fit","Only one of several artists fits"},kind={"The kind of title fits","The kind of title does not fit"},
+        signs={"The symbols in the name fit","The symbols in the name differ"},format={"The format in the name fits","Another format than the name says"},
+        unreleased={"Already out","Not out yet"},season={"The season fits","Another season"},
+        words={"All words are in its name","Some words are missing from its name"},
+        style={"Named like an anime release","Named like a film or show release"}}
+    local function text_or(value) return type(value)=="string" and value~="" and value or nil end
+    local function title_name(title)
+        local name=text_or(title.name) or text_or(title.title) or "Unknown title"
+        if title.kind=="recording" and text_or(title.artist) then name=title.artist.." - "..name end
+        local year=tostring(title.year or "")
+        return year:match("^%d%d%d%d$") and name.." ("..year..")" or name
+    end
+    local function cover_kind(title) return title.kind=="recording" and "square" or title.kind~="anime" and "film" or nil end
+    -- What a saved choice covers.
+    local function choice_reach(scope)
+        if scope:match("^file:") then return "This file only" end
+        if scope:match("^song:") then return "This song" end
+        if scope:match("^title:") then return "This title in any folder" end
+        local season=scope:match("|(%d+)$")
+        return season and scope:match("|[^|]*|%d+$") and "Season "..season or "Every episode"
+    end
+    local function absolute(path) return path:match("^%a:[/\\]") or path:match("^%a:$") or path:match("^[/\\][/\\]") or path:sub(1,1)=="/" end
     local panel_positions={"config","top-left","top-center","top-right","bottom-left","bottom-center","bottom-right"}
     local config_position="top-left"
     for _,position in ipairs(panel_positions) do
@@ -322,9 +361,9 @@ return function(make_sheet, send, options, help)
         ui.push("Edit entry")
         if key then service("list-open",{key=key}) end
     end
-    local function start_search(provider,query,scope,identifier)
+    local function start_search(provider,query,scope,identifier,saved_choice)
         search_number=search_number+1
-        search={id=tostring(search_number),provider=provider,query=query,session=snap.session,scope=scope,identifier=identifier}
+        search={id=tostring(search_number),provider=provider,query=query,session=snap.session,scope=scope,identifier=identifier,choice=saved_choice}
         service("search",{provider=provider,query=query,identifier=identifier,request=search.id,notice_page="Search results"})
         if ui.page~="Search results" then ui.push("Search results") else ui.draw() end
     end
@@ -690,10 +729,46 @@ return function(make_sheet, send, options, help)
             row("Use this window for Discord",function() request("claim"); refresh() end)
             if snap.match and snap.match>0 and not valid_entry then opens(row("View AniList progress",function() pick("AniList") end)) end
         elseif page=="Match evidence" then
+            local why=snap.why or {}
+            local titles=why.candidates or {}
+            if why.reason and why.reason~="" then
+                local reason=reasons[why.reason] or why.reason:gsub(", shown but not counted$",". Shown, but not counted on your list"):gsub("^%l",string.upper)
+                row("Reason   "..reason,nil,false,nil,"Reason").tip=reason
+                if #titles>0 and not why.chosen then
+                    row("How sure   "..(({[0]="Sure","Real doubt","Some doubt","A little doubt"})[why.doubt or 0] or "Sure"),nil,false,nil,"How sure").tip=
+                        "How close the other titles came. The Not-sure prompt settings decide from which level on you are asked."
+                end
+            end
+            if #titles>0 then
+                if compared.session~=snap.session or not titles[compared.index] then compared={session=snap.session,index=1} end
+                heading("Titles that were compared")
+                for i,title in ipairs(titles) do
+                    local behind=tonumber(title.behind) or 0
+                    local detail=(title.match and string.format("Name fits %.0f%% · ",title.match) or "")
+                        ..(i==1 and "best" or behind<=0 and "just as good" or string.format("%.0f points behind",behind))
+                    local item=row(title_name(title).."   "..detail,function() compared.index=i; ui.draw() end,false,nil,"Title "..i)
+                    item.media={cover=text_or(title.cover),title=title_name(title),detail=detail,kind=cover_kind(title)}
+                    item.span,item.tip=2,"Show what spoke for and against this title."
+                end
+                local title=titles[compared.index]
+                heading("Points for "..title_name(title))
+                local points,sum=copy(title.points or {}),0
+                table.sort(points,function(a,b) return math.abs(a.points)>math.abs(b.points) end)
+                for _,point in ipairs(points) do
+                    sum=sum+point.points
+                    local words=point_words[point.name] or {point.name,point.name}
+                    local item=row((point.points<0 and words[2] or words[1]).."   "..string.format("%+.0f",point.points),nil,false,nil,"Point "..point.name)
+                    item.status=point.points<0 and "warn" or "ok"
+                    item.tip="Read only. "..(point.points<0 and "Points taken off this title." or "Points given to this title.")
+                end
+                if #points==0 then row("Reached through another season or a saved id",nil,false,nil,"No points")
+                else row("Together   "..string.format("%.0f",sum),nil,false,nil,"Together").tip="Read only. The title with the most points is used." end
+            end
+            heading("Rules")
             row("Recognition   "..(snap.recognition_status or "Waiting"))
             row("Provider   "..(snap.provider or "local"))
             row("Recognition set by   "..rule_from(snap.source_scope))
-            row("Match set by   "..rule_from(snap.match_scope))
+            row("Match set by   "..(why.chosen and "Your saved choice" or (snap.match_scope or "configuration")=="configuration" and "Automatic recognition" or rule_from(snap.match_scope)))
             if snap.episode_review and snap.episode_review~="" then row("Review reason   "..snap.episode_review) end
             local names={kind="Media kind",title="Title",year="Year",season="Season",episode="Episode",tmdb="TMDB ID",imdb="IMDb ID"}
             for _,key in ipairs({"kind","title","year","season","episode","tmdb","imdb"}) do
@@ -1114,7 +1189,35 @@ return function(make_sheet, send, options, help)
                 end
                 switch("Hold list updates",saved.hold~=false,function() set("hold",saved.hold==false) end)
             end
+            opens(row("Saved choices",function() filter=""; ui.push("Saved choices") end))
             opens(row("Prompt style",function() ui.push("Panel look") end))
+        elseif page=="Personal videos" then
+            local saved=snap.personal_options or {}
+            local folders=saved.folders or {}
+            local function set(values) request("apply",{category="personal-videos",values=values}); refresh() end
+            choice("Personal videos",{"ignore","ask","media"},saved.mode or "ignore",function(v) set({mode=v}) end,nil,
+                {ignore="Leave alone",ask="Ask",media="Like any file"})
+            heading("Your personal folders")
+            local current,listed=(snap.folder_filter or {}).current,false
+            for _,path in ipairs(folders) do listed=listed or path==current end
+            local function add(path)
+                path=path:match("^%s*(.-)%s*$"):gsub('^"(.*)"$',"%1")
+                if not absolute(path) then return notice("Enter an absolute folder path.") end
+                for _,other in ipairs(folders) do if other==path then return notice("That folder is already listed.") end end
+                if #folders>=256 then return notice("The list is full.") end
+                local paths=copy(folders); paths[#paths+1]=path
+                set({folders=paths})
+            end
+            for i,path in ipairs(folders) do
+                row("Remove   "..path,function()
+                    local paths={}
+                    for _,other in ipairs(folders) do if other~=path then paths[#paths+1]=other end end
+                    set({folders=paths})
+                end,false,nil,"Folder "..i).tip="Stop treating "..path.." as a personal folder. You can undo this."
+            end
+            if #folders==0 then row("No folders yet",nil,false,nil,"No folders").tip="Videos in a personal folder are never looked up, whatever they are called." end
+            row("Add the current folder",current and current~="" and not listed and function() add(current) end or nil)
+            row("Add a folder",function() ui.text("Absolute folder path","",add) end)
         elseif page=="Recognition & folders" then
             scope_row()
             local folder=(snap.folder_filter or {}).current
@@ -1153,6 +1256,8 @@ return function(make_sheet, send, options, help)
                 apply("recognition-options",{fingerprint=v,confirm_fingerprint=v=="ask"},"global")
             end,nil,{auto="Automatic",ask="Ask",off="Off"})
             opens(row("Not-sure prompt",function() ui.push("Not-sure prompt") end))
+            opens(row("Personal videos",function() ui.push("Personal videos") end))
+            opens(row("Saved choices",function() filter=""; ui.push("Saved choices") end))
             opens(row("Provider settings and credits",function() ui.push("Providers") end))
             -- One search form for every provider, prefilled with the current title.
             local provider=search_provider or (({["tmdb-movie"]="tmdb-movie",["tmdb-tv"]="tmdb-tv",tvmaze="tvmaze",
@@ -1216,13 +1321,19 @@ return function(make_sheet, send, options, help)
             elseif result.id~=search.id then row("Searching…")
             elseif result.state=="failed" then
                 row("Search failed   "..(result.error or "Provider unavailable"))
-                row("Retry search",function() start_search(search.provider,search.query,search.scope,search.identifier) end)
+                row("Retry search",function() start_search(search.provider,search.query,search.scope,search.identifier,search.choice) end)
             else
                 local current=search
                 local tv=current.provider=="tmdb-tv" or current.provider=="tvmaze"
                 for _,r in ipairs(result.results or {}) do
                     local hit=r
                     row(hit.title,function()
+                        if current.choice then
+                            if search~=current then return end
+                            request("choice",{scope=current.choice,op="use",request=current.id,candidate={id=hit.id,provider=hit.provider}})
+                            ui.back(); refresh()
+                            return
+                        end
                         local target=tv and "file" or scope
                         if not require_scope(target) then return end
                         confirm("Use "..hit.title.." for "..target,function()
@@ -1230,7 +1341,7 @@ return function(make_sheet, send, options, help)
                             service("select",{candidate=hit,scope=target,request=current.id})
                         end)
                     end)
-                    if tv and snap.has_local_folder and (snap.recognition_options or {}).tv_rules then
+                    if tv and not current.choice and snap.has_local_folder and (snap.recognition_options or {}).tv_rules then
                         local function save_rule(dedicated)
                             local prompt=dedicated and ("Does this folder contain only "..hit.title.."? Files with only an episode number can use this series.")
                                 or ("Save a folder rule for "..hit.title.."?")
@@ -1314,7 +1425,7 @@ return function(make_sheet, send, options, help)
             local function set_folders(paths) update({folders=paths}) end
             local function add(path)
                 path=path:match("^%s*(.-)%s*$"):gsub('^"(.*)"$',"%1")
-                if not (path:match("^%a:[/\\]") or path:match("^%a:$") or path:match("^[/\\][/\\]") or path:sub(1,1)=="/") then
+                if not absolute(path) then
                     notice("Enter an absolute folder path."); return
                 end
                 local paths=copy(folders)
@@ -2035,6 +2146,62 @@ return function(make_sheet, send, options, help)
             end
             row("Export settings",function() transfer("export-settings","Save settings to a new JSON file") end)
             row("Import settings",function() transfer("import-settings","Open a settings JSON file") end)
+        elseif page=="Saved choices" then
+            local count,shown=(snap.record_counts or {}).choice or 0,0
+            if count>6 or filter~="" then
+                row("Filter choices"..(filter~="" and "   "..filter or ""),function() ui.text("Filter saved choices",filter,function(v) filter=v end) end)
+                if filter~="" then row("Clear search",function() filter="" end) end
+            end
+            for _,item in ipairs(snap.records or {}) do
+                local saved=item.category=="choice" and item.choice
+                if saved and (item.scope.." "..(item.label or "").." "..title_name(saved)):lower():find(filter:lower(),1,true) then
+                    shown=shown+1
+                    local none=saved.provider=="none"
+                    local title=none and (item.label~="" and item.label or "Unnamed") or title_name(saved)
+                    local detail=(none and "Not recognized" or item.label or "").." · "..choice_reach(item.scope)
+                    local entry=opens(row(title.."   "..detail,function() record=item; ui.push("Saved choice") end,false,nil,"choice:"..item.scope))
+                    entry.media={cover=text_or(saved.cover),title=title,detail=detail,kind=cover_kind(saved)}
+                    entry.span,entry.tip=2,"Change or forget this choice."
+                end
+            end
+            if shown==0 then
+                row(count==0 and "No saved choices" or filter=="" and "Loading choices…" or "No matching choices",nil,false,nil,"No choices").tip=
+                    "Titles you pick in the prompt are listed here, together with the files and series you left unrecognized."
+            elseif count>1 then
+                row("Forget all   "..count,function() confirm("Forget all "..count.." saved choices? These files go back to automatic recognition.",function()
+                    service("clear",{category="choice",notice_page=page})
+                end) end)
+            end
+        elseif page=="Saved choice" and record then
+            local item
+            for _,other in ipairs(snap.records or {}) do if other.category=="choice" and other.scope==record.scope then item=other end end
+            if not item then
+                row("This choice was forgotten",nil,false,nil,"Forgotten").tip="Recognition decides again. Press Ctrl+Z to bring the choice back."
+                return list
+            end
+            local saved,scope_name=item.choice or {},item.scope
+            local none=saved.provider=="none"
+            local change=function(op) request("choice",{scope=scope_name,op=op}); refresh() end
+            row("File name says   "..(item.label or ""),nil,false,nil,"File name says")
+            row("Your answer   "..(none and "Not recognized" or title_name(saved)),nil,false,nil,"Your answer")
+            row("Used for   "..choice_reach(scope_name),nil,false,nil,"Used for")
+            local place=scope_name:match("^file:(.*)$") or scope_name:match("^series:([^|]*)|")
+            if place and place~="" then row("Where   "..place,nil,false,nil,"Where").tip=place end
+            if saved.saved then row("Saved on   "..os.date("%d %b %Y",saved.saved),nil,false,nil,"Saved on") end
+            heading("Change it")
+            local kinds={anilist="anilist",["tmdb-movie"]="tmdb-movie",wikidata="tmdb-movie",["tmdb-tv"]="tmdb-tv",tvmaze="tmdb-tv",musicbrainz="musicbrainz"}
+            local provider=record.look or kinds[saved.provider] or scope_name:match("^song:") and "musicbrainz" or "anilist"
+            if snap.has_file and snap.allowed then
+                choice("Look for",{"anilist","tmdb-movie","tmdb-tv","musicbrainz"},provider,function(v) record.look=v; ui.draw() end,nil,
+                    {anilist="Anime",["tmdb-movie"]="Film",["tmdb-tv"]="TV show",musicbrainz="Music"})
+            end
+            row("Choose another title",snap.has_file and snap.allowed and function()
+                ui.text("Search for a title",item.label or "",function(q)
+                    if q:match("%S") then start_search(provider,q,"file",nil,scope_name) end
+                end)
+            end or nil).tip="Search for the right title. A file has to be open for this."
+            if not none then row("Leave it unrecognized",function() change("none") end).tip="Show only the plain file name for it: no cover, lookups or tracking. You can undo this." end
+            row("Forget this choice",function() change("forget") end).tip="Go back to automatic recognition. You can undo this."
         elseif category_for(page) then
             local cat=category_for(page)
             local label,description=saved_categories[cat][1],saved_categories[cat][2]
@@ -2095,7 +2262,7 @@ return function(make_sheet, send, options, help)
                 if group[1]==page then
                     for _,key in ipairs(group[2]) do
                         local name,description=saved_categories[key][1],saved_categories[key][2]
-                        opens(row(name.."   "..(counts[key] or 0),function() filter=""; ui.push("Saved: "..name) end)).tip=description
+                        opens(row(name.."   "..(counts[key] or 0),function() filter=""; ui.push(key=="choice" and name or "Saved: "..name) end)).tip=description
                     end
                     break
                 end

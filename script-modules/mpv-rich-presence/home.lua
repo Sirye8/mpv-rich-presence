@@ -7,11 +7,11 @@ return function(menu)
     local inner={Accounts={"AniList"},["Pending updates"]={"AniList"},["Recent scrobbles"]={"Last.fm"},
         ["Card text"]={"Appearance"},["Artwork & badge"]={"Appearance"},["Card buttons"]={"Appearance"},
         ["Timer & pause"]={"Appearance"},["Card links"]={"Appearance"},["Card preview"]={"Appearance"},
-        Providers={"Recognition & folders"},["Not-sure prompt"]={"Recognition & folders"},["Match evidence"]={"Now playing"},["Now playing"]={},
+        Providers={"Recognition & folders"},["Not-sure prompt"]={"Recognition & folders"},["Personal videos"]={"Recognition & folders"},["Match evidence"]={"Now playing"},["Now playing"]={},
         ["Settings transfer"]={"Saved data"},["Saved profiles"]={"Saved data"},["Saved matches"]={"Saved data"},
         ["Saved AniList data"]={"Saved data"},["Saved Last.fm data"]={"Saved data"},["Saved MyAnimeList data"]={"Saved data"}}
     -- These read folders or an account to fill themselves, so only their names are searched.
-    local names_only={["Folder filters"]={"Privacy & windows"},["My list"]={"AniList"}}
+    local names_only={["Folder filters"]={"Privacy & windows"},["My list"]={"AniList"},["Saved choices"]={"Recognition & folders"}}
     local query,index="",nil
     local wanted -- what a switch should show next, to notice when a narrower rule keeps it as it was
     local home={}

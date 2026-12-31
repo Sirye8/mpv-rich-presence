@@ -889,6 +889,31 @@ static void handle_client_message(rich_presence_state& state, mpv_event_client_m
                 tell_look(state);
                 tell_panel(state, "saved", {{"undone", true}});
             }
+            else if (action == "choice" && state.store)
+            {
+                // The Saved choices page: forget one, leave its files unrecognized, or give them a title that was searched for.
+                const auto scope = req.at("scope").get<std::string>(), op = req.at("op").get<std::string>();
+                auto before = state.store->get("choice", scope);
+                if (before.empty()) return;
+                const auto label = before.value("label", std::string{});
+                if (op == "forget") state.store->clear("choice", scope);
+                else if (op == "none") state.store->put("choice", scope, choice_of({{"provider", "none"}}, label));
+                else if (op == "use")
+                {
+                    // The panel names a row. What is saved is the row as the service gave it.
+                    const auto answer = state.lookup->searched();
+                    if (text(answer, "id") != req.at("request").get<std::string>()) return;
+                    nlohmann::json found;
+                    for (const auto& row : answer.value("results", nlohmann::json::array()))
+                        if (found.is_null() && row.value("id", nlohmann::json()) == req.at("candidate").at("id")
+                            && text(row, "provider") == text(req.at("candidate"), "provider")) found = row;
+                    if (found.is_null()) return;
+                    state.store->put("choice", scope, choice_of(found, label));
+                }
+                else return;
+                read_profiles(state);
+                remember_change(state, "choice", scope, std::move(before));
+            }
             else if ((action == "apply" || action == "clear") && state.store)
             {
                 const auto category = req.at("category").get<std::string>();
@@ -1893,6 +1918,8 @@ auto mpv_open_cplugin_impl(mpv_handle* ctx) -> int
                 {"hosted",state.store && state.panel_page=="Diagnostics" ? state.store->get("service-status","global") : nlohmann::json::object()},
                 {"metadata_origin",result ? result->origin : nlohmann::json::object()},
                 {"recognition_status", recognition_status(state, allowed)},
+                {"why", state.panel_page=="Match evidence" && result ? nlohmann::json{{"reason",result->why},{"doubt",result->doubt},
+                    {"chosen",!result->chosen_by.empty()},{"candidates",result->candidates}} : nlohmann::json::object()},
                 {"episode_watch",std::move(episode_watch)},{"recognition_options",state.recognition_options},
                 {"prompt_options",state.prompt_options},{"personal_options",state.personal_options},
                 {"fingerprint_available",result && result->fingerprint_available},

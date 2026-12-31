@@ -214,6 +214,11 @@ namespace mpvrp
         {
             auto row = json{{"category",column(stmt.get(),0)},{"scope",column(stmt.get(),1)}};
             if (row.at("category") == "match") row["fields"] = json::parse(column(stmt.get(),2));
+            if (row.at("category") == "choice")
+            {
+                row["choice"] = json::parse(column(stmt.get(),2));
+                row["label"] = row["choice"].value("label",std::string{});
+            }
             if (row.at("category") == "lastfm-queue")
             {
                 const auto entry = json::parse(column(stmt.get(),2));

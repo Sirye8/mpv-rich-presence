@@ -1085,6 +1085,63 @@ local function verify()
     assert(find("Match evidence","Metadata tmdb").label=="TMDB ID   from tvshow.nfo")
     assert(find("Match evidence","Metadata episode").label=="Episode   from Episode 4.nfo")
     snapshot.metadata_origin=nil
+
+    -- Why this match: the titles that were compared, and the points of the marked one.
+    snapshot.why={reason="matched",doubt=2,candidates={
+        {name="First",year="2023",kind="anime",match=98,behind=0,points={{name="title",points=74},{name="length",points=-6}}},
+        {name="Second",year="",kind="movie",match=80,behind=12.4,points={{name="year",points=-20}}}}}
+    menu.update(snapshot)
+    assert(find("Match evidence","How sure").label=="How sure   Some doubt")
+    assert(find("Match evidence","Title 1").media.title=="First (2023)")
+    assert(find("Match evidence","Point length").label=="The length does not fit   -6")
+    assert(find("Match evidence","Together").label=="Together   68")
+    find("Match evidence","Title 2").run()
+    assert(find("Match evidence","Point year").label=="The year is different   -20" and not find("Match evidence","Point length",true))
+    snapshot.why={reason="you picked it",chosen=true,candidates={}}
+    menu.update(snapshot)
+    assert(find("Match evidence","Match set by").label=="Match set by   Your saved choice")
+    snapshot.why=nil
+
+    -- Saved choices: open one, leave it unrecognized, give it another title, forget it.
+    local kept="series:Z:/lib/Show|show|2"
+    snapshot.records={{category="choice",scope=kept,label="Show",choice={provider="anilist",name="Picked",year="2020",saved=1700000000}},
+        {category="choice",scope="title:86|",label="86",choice={provider="none"}}}
+    snapshot.record_counts={choice=2}
+    snapshot.has_file,snapshot.allowed=true,true
+    menu.update(snapshot)
+    assert(find("Saved choices","choice:"..kept).media.detail=="Show · Season 2")
+    assert(find("Saved choices","choice:title:86|").media.detail=="Not recognized · This title in any folder")
+    find("Saved choices","choice:"..kept).run()
+    menu.update(snapshot)
+    assert(find("Saved choice","Where").label=="Where   Z:/lib/Show")
+    find("Saved choice","Leave it unrecognized").run()
+    assert(last_request.op=="none" and last_request.scope==kept)
+    typed="other"
+    find("Saved choice","Choose another title").run()
+    typed=nil
+    assert(job.op=="search" and job.query=="other" and job.provider=="anilist")
+    snapshot.service.search={id=job.request,state="ready",results={{id=7,provider="anilist",title="Other (2001)"}}}
+    menu.update(snapshot)
+    find("Search results","Other (2001)").run()
+    assert(last_request.op=="use" and last_request.candidate.id==7 and last_request.request==job.request)
+    find("Saved choice","Forget this choice").run()
+    assert(last_request.op=="forget")
+    snapshot.records,snapshot.record_counts,snapshot.service.search={},nil,nil
+    menu.update(snapshot)
+    assert(find("Saved choice","Forgotten") and find("Saved choices","No choices"))
+
+    -- Personal videos: the mode and the list of folders.
+    snapshot.personal_options={folders={"C:/Home"}}
+    snapshot.folder_filter={mode="disabled",passes=true,current="C:/Phone",folders={}}
+    menu.update(snapshot)
+    find("Personal videos","Add the current folder").run()
+    assert(applied.category=="personal-videos" and #applied.values.folders==2 and applied.values.folders[2]=="C:/Phone")
+    find("Personal videos","Folder 1").run()
+    assert(#applied.values.folders==0)
+    find("Personal videos","Personal videos").run()
+    select_choice("ask")
+    assert(applied.values.mode=="ask")
+    snapshot.personal_options=nil
     snapshot.save_scopes={["Recognition & folders"]="folder"}
     snapshot.has_local_folder=true
     snapshot.folder_filter={mode="disabled",passes=true,current=modules,folders={}}

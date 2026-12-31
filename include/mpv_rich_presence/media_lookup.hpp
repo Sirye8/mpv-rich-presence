@@ -56,6 +56,7 @@ namespace mpvrp
     struct choice_scopes { std::string file, season, series, label; bool episodes = false; };
     choice_scopes scopes_of(const lookup_job& job);
     // Saves what the user picked: a candidate, or {"provider":"none"} to leave it unrecognized. "file" or "series".
+    nlohmann::json choice_of(const nlohmann::json& candidate, const std::string& label);
     void save_choice(profile_store& store, const lookup_job& job, const nlohmann::json& candidate, const std::string& reach);
 
     class media_lookup
