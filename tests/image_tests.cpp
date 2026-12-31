@@ -103,6 +103,14 @@ namespace
                  "RIFF\xFF\xFF\xFF\xFFWEBPVP8 garbage"s, "\x89PNG\r\n\x1a\n"s + std::string(200, '\xFF'), "GIF89a"s + std::string(50, '\xFF')})
             CHECK(!decode_image(data, "cover"));
         CHECK(!decode_image(png(10, 10), "other"));
+        const auto film = decode_image(png(160, 240), "film"), square = decode_image(png(300, 300), "square");
+        CHECK(film && film->size() == poster->size() && square && square->size() == 192 * 192 * 4);
+        // A small red part stands out more than the grey around it. Grey alone has no colour.
+        std::vector<uint8_t> grey(160 * 240 * 4, 90);
+        for (size_t i = 3; i < grey.size(); i += 4) grey[i] = 255;
+        CHECK(cover_colour(grey).empty());
+        for (size_t i = 0; i < grey.size() / 10; i += 4) { grey[i] = 20; grey[i + 1] = 30; grey[i + 2] = 220; }
+        CHECK(cover_colour(grey) == "DC1E14");
         CHECK(!decode_image(std::string(600 * 1024, 'x'), "avatar"));
         // A small file that says it is enormous.
         auto huge = png(10, 10);
@@ -144,7 +152,7 @@ namespace
         const auto answered = [&](const std::string& url) { std::lock_guard guard(lock); return answers.contains(url); };
         const auto ready = [&](const std::string& url) { std::lock_guard guard(lock); return answers.contains(url) && answers[url]; };
         {
-            image_loader loader([&] { ++connections; return transport(send); }, [&](const image_loader::request& r, bool ok) { std::lock_guard guard(lock); answers[r.url] = ok; });
+            image_loader loader([&] { ++connections; return transport(send); }, [&](const image_loader::request& r, bool ok, const std::string&) { std::lock_guard guard(lock); answers[r.url] = ok; });
             CHECK(connections == 0);
             const std::vector<std::array<std::string, 2>> good{{"https://image.example/a", "cover"}, {"https://s4.anilist.co/a", "avatar"},
                 {"https://cdn.myanimelist.net/a", "poster"}, {"https://art.example/front", "cover"}};

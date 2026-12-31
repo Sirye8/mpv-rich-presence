@@ -17,7 +17,9 @@
 
 #include "mpv_rich_presence/settings_rules.hpp"
 
+#include <algorithm>
 #include <cstdint>
+#include <map>
 #include <regex>
 #include <set>
 #include <string>
@@ -103,7 +105,7 @@ namespace mpvrp
             if (category=="panel-theme")
             {
                 static const std::regex rgb("[0-9A-Fa-f]{6}");
-                if (!((key=="preset" && (val=="frosted" || val=="glass" || val=="midnight" || val=="graphite" || val=="contrast" || val=="custom")) ||
+                if (!((key=="preset" && (val=="frosted" || val=="glass" || val=="midnight" || val=="graphite" || val=="light" || val=="contrast" || val=="custom")) ||
                     ((key=="background" || key=="accent") && val.is_string() &&
                         std::regex_match(val.get_ref<const std::string&>(),rgb)) ||
                     (key=="opacity" && val.is_number_integer() && val>=40 && val<=100) ||
@@ -112,6 +114,35 @@ namespace mpvrp
                     (key=="blur" && val.is_boolean()) ||
                     // Set by High contrast and kept when it is customized.
                     (key=="contrast" && val.is_boolean()))) return false;
+            }
+            if (category=="panel-options")
+            {
+                static const std::regex rgb("[0-9A-Fa-f]{6}");
+                static const std::map<std::string, std::set<std::string>> choices{
+                    {"density",{"comfortable","compact"}}, {"motion",{"springy","calm","off"}}, {"speed",{"relaxed","normal","fast"}},
+                    {"accent",{"cover","card","windows","theme","custom"}}, {"scheme",{"theme","windows"}}, {"prompts",{"pill","corners"}},
+                    {"pill_place",{"top-left","top-center","top-right","bottom-left","bottom-center","bottom-right"}},
+                    {"sharing_mode",{"full","generic"}}, {"tracking_mode",{"manual","ask","auto"}}};
+                static const std::map<std::string, std::pair<int,int>> numbers{
+                    {"width",{280,1200}}, {"height",{200,2400}}, {"x",{0,1000}}, {"y",{0,1000}}, {"zoom",{60,200}},
+                    {"pill_x",{0,1000}}, {"pill_y",{0,1000}}};
+                const auto name = [](const nlohmann::json& text) { return text.is_string() && text.get_ref<const std::string&>().size() <= 64; };
+                if (const auto found = choices.find(key); found != choices.end())
+                { if (!val.is_string() || !found->second.contains(val.get<std::string>())) return false; }
+                else if (const auto range = numbers.find(key); range != numbers.end())
+                { if (!val.is_number_integer() || val < range->second.first || val > range->second.second) return false; }
+                else if (key=="accent_color")
+                { if (!val.is_string() || !std::regex_match(val.get_ref<const std::string&>(),rgb)) return false; }
+                else if (key=="home_order" || key=="home_hidden")
+                { if (!val.is_array() || val.size()>40 || !std::ranges::all_of(val,name)) return false; }
+                else if (key=="home_sizes")
+                {
+                    if (!val.is_object() || val.size()>40) return false;
+                    for (const auto& [part, size] : val.items())
+                        if (part.size()>64 || !(size=="small" || size=="medium" || size=="large")) return false;
+                }
+                else if (key!="magnetic" && key!="lift" && key!="resume" && key!="lock_place" && key!="lock_size") return false;
+                else if (!val.is_boolean()) return false;
             }
             if (category == "match" && !((key == "id" && val.is_number_integer() && val > 0 && val <= INT32_MAX)
                 || (key == "offset" && val.is_number_integer() && val >= -9999 && val <= 9999)

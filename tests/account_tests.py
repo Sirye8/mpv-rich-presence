@@ -1336,6 +1336,28 @@ class TrackingTests(unittest.TestCase):
             with older.transaction():
                 self.assertEqual(import_settings(older.db,str(path),target=target)[1],expected)
 
+    def test_panel_options_wait_for_older_targets(self):
+        options={"density":"compact","home_order":["tiles","Now playing"],"home_sizes":{"tiles":"small"},"width":500,"lock_size":True}
+        self.worker.put("panel-options","global",options)
+        self.worker.put("panel-theme","global",{"preset":"frosted","opacity":70})
+        path=self.worker.directory/"v30.json"
+        export_settings(self.worker.db,str(path))
+        for target in ((2,11),(3,0)):
+            other=Worker(":memory:","other",{})
+            self.addCleanup(other.db.close)
+            other.db.execute("CREATE TABLE records(category TEXT, scope TEXT, value TEXT, PRIMARY KEY(category,scope))")
+            with other.transaction():
+                import_settings(other.db,str(path),target=target)
+            self.assertEqual(other.get("panel-options","global"),options if target==(3,0) else {})
+            self.assertEqual(other.get("panel-theme","global"),{"preset":"frosted","opacity":70} if target==(3,0) else {"opacity":70})
+        self.worker.put("panel-options","global",{"width":5000,"density":"compact"})
+        path=self.worker.directory/"bad.json"
+        export_settings(self.worker.db,str(path))
+        with self.worker.transaction():
+            self.worker.delete("panel-options","global")
+            self.assertEqual(import_settings(self.worker.db,str(path))[1],["panel-options.width"])
+        self.assertEqual(self.worker.get("panel-options","global"),{"density":"compact"})
+
     def test_v27_settings_wait_for_older_targets(self):
         self.worker.put("appearance","global",{"button_slots":[{"site":"anilist"},{"site":"lastfm-profile"}]})
         self.worker.put("anilist-updates","global",{"step":False,"changed":"conflict"})

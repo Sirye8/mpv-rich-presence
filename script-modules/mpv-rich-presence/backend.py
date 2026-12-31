@@ -1343,6 +1343,7 @@ class Worker(ListTools):
                     "sources",
                     "panel",
                     "panel-theme",
+                    "panel-options",
                     "folder-filter",
                     "recognition-options",
                     "tv-rule",

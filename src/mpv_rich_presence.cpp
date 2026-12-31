@@ -384,6 +384,24 @@ static nlohmann::json current_ask_proposal(rich_presence_state& state)
     return proposal;
 }
 
+// The accent colour and light mode chosen in Windows. Empty elsewhere.
+static nlohmann::json system_look()
+{
+    auto look = nlohmann::json::object();
+#ifdef _WIN32
+    const auto read = [](const wchar_t* key, const wchar_t* name) -> std::optional<DWORD>
+    {
+        DWORD value = 0, size = sizeof value;
+        if (RegGetValueW(HKEY_CURRENT_USER, key, name, RRF_RT_REG_DWORD, nullptr, &value, &size) != ERROR_SUCCESS) return std::nullopt;
+        return value;
+    };
+    if (const auto accent = read(L"Software\\Microsoft\\Windows\\DWM", L"AccentColor"))
+        look["accent"] = std::format("{:02X}{:02X}{:02X}", *accent & 255, *accent >> 8 & 255, *accent >> 16 & 255);
+    if (const auto light = read(L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", L"AppsUseLightTheme")) look["light"] = *light != 0;
+#endif
+    return look;
+}
+
 static std::string ask_prompt_id(const rich_presence_state& state, const nlohmann::json& proposal)
 {
     if (proposal.empty()) return {};
@@ -402,7 +420,8 @@ static void publish_ask_offer(rich_presence_state& state, const nlohmann::json& 
             {"timing",timing},
             {"position",timing == "leave" ? state.tracking.value("ask_leave_position",std::string("center")) :
                 state.tracking.value("ask_position",std::string("top-right"))},
-            {"seconds",state.tracking.value("ask_timeout",30)},{"theme",state.store->get("panel-theme","global")}};
+            {"seconds",state.tracking.value("ask_timeout",30)},{"theme",state.store->get("panel-theme","global")},
+            {"options",state.store->get("panel-options","global")}};
     const auto payload = offer.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
     if (payload == state.ask_payload) return;
     const char* args[] = {"script-message-to", "mpv_rich_presence", "ask-review", payload.c_str(), nullptr};
@@ -656,7 +675,7 @@ static void handle_client_message(rich_presence_state& state, mpv_event_client_m
             {
                 const auto category = req.at("category").get<std::string>();
                 if (category == "panel" || category == "recognition-options" || category=="panel-theme" ||
-                    category=="watch-retention" || category=="save-scopes" || category=="anilist-updates")
+                    category=="watch-retention" || category=="save-scopes" || category=="anilist-updates" || category=="panel-options")
                 {
                     if (action == "clear")
                     {
@@ -999,9 +1018,9 @@ auto mpv_open_cplugin_impl(mpv_handle* ctx) -> int
 
     const auto user_agent = "mpv-rich-presence/" MPVRP_VERSION " (https://github.com/Sirye8/mpv-rich-presence)";
     state.images = std::make_shared<image_loader>([=] { return make_transport(user_agent); },
-        [ctx](const image_loader::request& image, bool ready)
+        [ctx](const image_loader::request& image, bool ready, const std::string& colour)
         {
-            const char* command[] = {"script-message-to", image.sender.c_str(), "panel-image", image.url.c_str(), image.file.c_str(), ready ? "yes" : "no", nullptr};
+            const char* command[] = {"script-message-to", image.sender.c_str(), "panel-image", image.url.c_str(), image.file.c_str(), ready ? "yes" : "no", colour.c_str(), nullptr};
             mpv_command_async(ctx, 0, command);
         });
     state.lookup = std::make_shared<lookup_worker>(
@@ -1643,14 +1662,16 @@ auto mpv_open_cplugin_impl(mpv_handle* ctx) -> int
                 {"fingerprint_available",result && result->fingerprint_available},
                 {"panel_position",state.store ? state.store->get("panel","global").value("position",std::string{}) : ""},
                 {"panel_theme",state.store ? state.store->get("panel-theme","global") : nlohmann::json::object()},
+                {"panel_options",state.store ? state.store->get("panel-options","global") : nlohmann::json::object()},
+                {"system",system_look()},
                 {"pending",state.store && (state.panel_page=="AniList" || state.panel_page=="Pending updates" ||
-                    state.panel_page=="Now playing") ?
+                    state.panel_page=="Now playing" || state.panel_page=="Menu") ?
                     state.store->pending() : nlohmann::json::array()},
                 {"sources",state.sources},{"provider",media.anime ? "anilist" :
                     media.provider.value("provider",std::string(media.track_title.empty() ? "local" : "local tags"))},
                 {"hard_block",state.hard_block},
                 {"scrobbling",state.scrobbling},{"scrobble_allowed",state.scrobble_allowed},
-                {"lastfm",state.store && (state.panel_page=="Last.fm" || state.panel_page=="Now playing" || state.panel_page=="Recent scrobbles")
+                {"lastfm",state.store && (state.panel_page=="Last.fm" || state.panel_page=="Now playing" || state.panel_page=="Menu" || state.panel_page=="Recent scrobbles")
                     ? nlohmann::json{{"account",state.store->get("lastfm-account","current")},
                         {"listen",state.store->get("listen",state.instance_id)},
                         {"track",state.store->get("lastfm-track",state.instance_id)},

@@ -13,19 +13,22 @@
 namespace mpvrp
 {
     struct image_kind { int width, height; size_t limit; bool account_sites_only; };
-    // avatar, badge, cover or poster. Null for anything else.
+    // avatar, badge, cover, poster, film or square. Null for anything else.
     const image_kind* find_image_kind(const std::string& mode);
 
     // A PNG, JPEG, GIF or WebP file, filling the frame without stretching, with the kind's shape cut out.
     // Premultiplied BGRA rows from the top, or nothing when it cannot be read.
     std::optional<std::vector<uint8_t>> decode_image(const std::string& data, const std::string& mode);
 
+    // The colour that stands out most in those pixels, as RRGGBB. Empty for a cover without one.
+    std::string cover_colour(const std::vector<uint8_t>& pixels);
+
     class image_loader
     {
     public:
         struct request { std::string url, mode, file, sender; };
         // Called from one of the loader's own threads.
-        using answer = std::function<void(const request&, bool ready)>;
+        using answer = std::function<void(const request&, bool ready, const std::string& colour)>;
 
         image_loader(std::function<transport()> connect, answer done) : connect(std::move(connect)), done(std::move(done)) {}
         ~image_loader();

@@ -8,6 +8,7 @@
 #include <array>
 #include <cmath>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <memory>
 
@@ -36,6 +37,8 @@ namespace mpvrp
             {"badge", {64, 64, 2 * 1024 * 1024, false}},
             {"cover", {128, 128, 4 * 1024 * 1024, false}},
             {"poster", {160, 240, 2 * 1024 * 1024, true}},      // anime covers in My list, as rows and as a grid
+            {"film", {160, 240, 4 * 1024 * 1024, false}},       // the same shape for films and shows
+            {"square", {192, 192, 4 * 1024 * 1024, false}},     // album art without the badge's notch
         };
         constexpr std::array account_sites{"s4.anilist.co"sv, "lastfm-img.freetls.fastly.net"sv, "cdn.myanimelist.net"sv, "api-cdn.myanimelist.net"sv};
 
@@ -125,6 +128,34 @@ namespace mpvrp
         return out;
     }
 
+    std::string cover_colour(const std::vector<uint8_t>& pixels)
+    {
+        // Colourful pixels vote for their hue. Greys, near black and near white say nothing about a cover.
+        struct { double weight = 0, red = 0, green = 0, blue = 0; } hues[24];
+        double all = 0;
+        for (size_t i = 0; i + 3 < pixels.size(); i += 4)
+        {
+            if (pixels[i + 3] < 255) continue;
+            const double blue = pixels[i] / 255., green = pixels[i + 1] / 255., red = pixels[i + 2] / 255.;
+            const double high = std::max({red, green, blue}), low = std::min({red, green, blue}), range = high - low;
+            if (high < .15 || range < .12) continue;
+            const double turn = high == red ? std::fmod((green - blue) / range + 6, 6) : high == green ? (blue - red) / range + 2 : (red - green) / range + 4;
+            const double weight = range / high * range;
+            auto& hue = hues[static_cast<int>(turn * 4) % 24];
+            hue.weight += weight; hue.red += red * weight; hue.green += green * weight; hue.blue += blue * weight;
+            all += weight;
+        }
+        if (all * 4 < pixels.size() * .004) return {};
+        const auto around = [&](int i) { return hues[(i + 23) % 24].weight + hues[i].weight + hues[(i + 1) % 24].weight; };
+        int best = 0;
+        for (int i = 1; i < 24; ++i) if (around(i) > around(best)) best = i;
+        double weight = 0, red = 0, green = 0, blue = 0;
+        for (const int i : {(best + 23) % 24, best, (best + 1) % 24})
+        { weight += hues[i].weight; red += hues[i].red; green += hues[i].green; blue += hues[i].blue; }
+        const auto part = [&](double sum) { return static_cast<int>(std::lround(255 * sum / weight)); };
+        return std::format("{:02X}{:02X}{:02X}", part(red), part(green), part(blue));
+    }
+
     image_loader::~image_loader()
     {
         { std::lock_guard hold(lock); stop = true; }
@@ -200,6 +231,7 @@ namespace mpvrp
             if (stop) return;
             if (current[asked.file] != ticket) continue;
             bool written = false;
+            const auto colour = pixels ? cover_colour(*pixels) : std::string{};
             if (pixels) try
             {
                 std::ofstream file(std::filesystem::path(std::u8string(asked.file.begin(), asked.file.end())), std::ios::binary);
@@ -210,7 +242,7 @@ namespace mpvrp
             catch (const std::exception&) {}
             current.erase(asked.file);
             hold.unlock();
-            done(asked, written);
+            done(asked, written, colour);
             hold.lock();
         }
     }

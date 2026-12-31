@@ -42,6 +42,9 @@ APPEARANCE = {
         and slot["site"] in BUTTON_SITES and slot.get("fallback", "off") in BUTTON_SITES - {"custom"} for slot in value
     ),
 }
+# Values added to a setting that older releases already had.
+NEW_VALUES = {("panel-theme", "preset", "contrast"): (2, 6), ("panel-theme", "preset", "frosted"): (3, 0),
+              ("panel-theme", "preset", "light"): (3, 0), ("panel-theme", "method", "frosted"): (3, 0)}
 # Settings added after v2.0.0, with the first release that reads them.
 INTRODUCED = {**{("scrobbling", key): (2, 4) for key in ("enabled", "now_playing", "while_hidden", "videos", "threshold")},
               ("save-scopes", "Last.fm"): (2, 4)}
@@ -50,6 +53,9 @@ INTRODUCED |= {("recognition-options", "fingerprint"): (2, 6)}
 INTRODUCED |= {("anilist-updates", key): (2, 7) for key in ("step", "already_done", "changed")}
 INTRODUCED |= {("anilist-updates", key): (2, 10) for key in ("dates", "score_prompt")}
 INTRODUCED |= {("anilist-updates", key): (2, 11) for key in ("list", "disagree", "score_format", "view")}
+INTRODUCED |= {("panel-options", key): (3, 0) for key in (
+    "density motion speed accent scheme prompts pill_place sharing_mode tracking_mode width height x y zoom pill_x pill_y accent_color"
+    " home_order home_hidden home_sizes magnetic lift resume lock_place lock_size".split())}
 INTRODUCED |= {("appearance", key): (2, 3) for key in
               "button_slots large_image small_image large_image_url large_text_template small_text_template while_paused pause_timeout".split()}
 
@@ -78,10 +84,23 @@ FIELDS = {
     },
     "panel": {"position": POSITIONS, "yield_idle_pin": bool},
     "panel-theme": {
-        "preset": {"frosted", "glass", "midnight", "graphite", "contrast", "custom"},
+        "preset": {"frosted", "glass", "midnight", "graphite", "light", "contrast", "custom"},
         **dict.fromkeys(("background", "accent"), lambda value: isinstance(value, str) and bool(re.fullmatch("[0-9a-fA-F]{6}", value))),
         "opacity": integer(40, 100), "strength": integer(2, 32), "blur": bool, "contrast": bool,
         "method": {"frosted", "classic", "gaussian", "box"},
+    },
+    "panel-options": {
+        "density": {"comfortable", "compact"}, "motion": {"springy", "calm", "off"}, "speed": {"relaxed", "normal", "fast"},
+        "accent": {"cover", "card", "windows", "theme", "custom"}, "scheme": {"theme", "windows"}, "prompts": {"pill", "corners"},
+        "pill_place": POSITIONS, "sharing_mode": {"full", "generic"}, "tracking_mode": {"manual", "ask", "auto"},
+        "width": integer(280, 1200), "height": integer(200, 2400), "zoom": integer(60, 200),
+        **dict.fromkeys(("x", "y", "pill_x", "pill_y"), integer(0, 1000)),
+        "accent_color": lambda value: isinstance(value, str) and bool(re.fullmatch("[0-9a-fA-F]{6}", value)),
+        **dict.fromkeys(("home_order", "home_hidden"),
+                        lambda value: strings(value) and len(value) <= 40 and all(len(item) <= 64 for item in value)),
+        "home_sizes": lambda value: isinstance(value, dict) and len(value) <= 40 and all(
+            len(part) <= 64 and size in ("small", "medium", "large") for part, size in value.items()),
+        **dict.fromkeys("magnetic lift resume lock_place lock_size".split(), bool),
     },
     "folder-filter": {"mode": {"disabled", "whitelist", "blacklist"}, "folders": strings},
     "recognition-options": {**dict.fromkeys(("tv_rules", "sidecar_metadata", "confirm_fingerprint"), bool),
@@ -96,7 +115,7 @@ FIELDS = {
     "save-scopes": {page: {"global", "folder", "file"} for page in
                     ("Appearance", "Recognition & folders", "Privacy & windows", "AniList", "Last.fm")},
 }
-GLOBAL_ONLY = {"panel", "panel-theme", "folder-filter", "recognition-options", "watch-retention", "save-scopes",
+GLOBAL_ONLY = {"panel", "panel-theme", "panel-options", "folder-filter", "recognition-options", "watch-retention", "save-scopes",
                "anilist-updates"}
 # Image links are fetched by the panel and sent to Discord, so only https is accepted.
 https_image = lambda value: isinstance(value, str) and (not value or re.fullmatch(r"https://[^\s\"'<>\\]+", value) is not None)
@@ -166,7 +185,7 @@ def split_fields(category, value, legacy):
                 unused[key] = item
         elif key in rules and (item is not None or category=="provider") and supports(rules[key], item) and not (
             (legacy and INTRODUCED.get((category, key), (0, 0)) > legacy)
-            or (legacy and legacy < (2, 6) and category == "panel-theme" and key == "preset" and item == "contrast")
+            or (legacy and isinstance(item, str) and NEW_VALUES.get((category, key, item), (0, 0)) > legacy)
             or (legacy and key == "button_slots" and any(
                 PROFILE_SITES.get(slot.get(part), (0, 0)) > legacy for slot in item for part in ("site", "fallback")))
             or (legacy == (2, 0) and (category in ("watch-retention", "save-scopes") or

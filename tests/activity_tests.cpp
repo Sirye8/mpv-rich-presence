@@ -248,6 +248,12 @@ int main(int argc, char** argv)
         {"opacity",100},{"blur",false},{"strength",6},{"contrast",true}})) { std::cerr << "contrast theme refused\n"; return 1; }
     if (valid_settings("panel-theme", {{"contrast","yes"}})) return 1;
     if (!valid_settings("panel-theme", {{"preset","frosted"},{"method","frosted"}})) return 1;
+    const json look{{"density","compact"},{"motion","calm"},{"accent","custom"},{"accent_color","FF8800"},{"width",430},{"x",1000},
+        {"home_order",{"Now playing","tiles"}},{"home_sizes",{{"tiles","small"}}},{"lock_size",true}};
+    if (!valid_settings("panel-options", look)) { std::cerr << "panel options refused\n"; return 1; }
+    for (const json& wrong : {json{{"density","tiny"}}, json{{"density",3}}, json{{"width",20}}, json{{"width","430"}}, json{{"x",1001}},
+        json{{"accent_color","red"}}, json{{"home_order",{1,2}}}, json{{"home_sizes",{{"tiles","huge"}}}}, json{{"lock_size",1}}, json{{"other",true}}})
+        if (valid_settings("panel-options", wrong)) { std::cerr << "accepted " << wrong << "\n"; return 1; }
     auto expected = json::parse(std::ifstream(argv[2]));
     boost::dll::shared_library sdk{std::string(argv[1])};
     auto& take_calls = sdk.get<const char*()>("take_calls");

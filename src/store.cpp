@@ -164,7 +164,7 @@ namespace mpvrp
     }
 
     static constexpr auto saved_records = " FROM records WHERE (category IN "
-        "('appearance','exclude','privacy','match','tracking','sources','provider','panel','panel-theme','folder-filter','cache','tv-rule','recognition-options','save-scopes','watch-retention','anilist-updates','scrobbling','lastfm-queue','lastfm-history','mal-queue') "
+        "('appearance','exclude','privacy','match','tracking','sources','provider','panel','panel-theme','panel-options','folder-filter','cache','tv-rule','recognition-options','save-scopes','watch-retention','anilist-updates','scrobbling','lastfm-queue','lastfm-history','mal-queue') "
         "OR (category IN ('watch','pending','history','skipped','entry') AND substr(scope,1,instr(scope,'/')-1)=?)) ";
 
     json profile_store::tracking_account() const
