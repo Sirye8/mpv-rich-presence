@@ -3,7 +3,7 @@ return function(options, modules, utils)
     -- mpv names a shader's options after its file, without the extension.
     local shaders={blur={file=utils.join_path(modules,"panel-blur.glsl"),prefix="panel-blur/"},
         frost={file=utils.join_path(modules,"panel-frost.glsl"),prefix="panel-frost/"}}
-    local parameters={"rp_left","rp_top","rp_right","rp_bottom","rp_radius","rp_strength","rp_method"}
+    local parameters={"rp_left","rp_top","rp_right","rp_bottom","rp_radius","rp_strength","rp_method","rp_shadow"}
     local methods={classic=0,gaussian=1,box=2}
     local active,geometry=nil,nil
     local function stop_blur()
@@ -16,7 +16,7 @@ return function(options, modules, utils)
     end
     -- Blur needs mpv's gpu-next output. Without it a see-through theme has to be darker to stay readable.
     options.blur_works=function() return mp.get_property("current-vo")=="gpu-next" end
-    options.backdrop=function(bounds,radius,enabled,strength,method)
+    options.backdrop=function(bounds,radius,enabled,strength,method,shadow)
         if not bounds or not enabled or not options.blur_works() then
             stop_blur()
             return
@@ -30,8 +30,8 @@ return function(options, modules, utils)
         end
         local shader=method=="frosted" and shaders.frost or shaders.blur
         if active and active~=shader then stop_blur() end
-        local values={bounds[1]-l,bounds[2]-t,bounds[3]-l,bounds[4]-t,radius,strength or 6,methods[method] or 0}
-        local key=table.concat(values,",")
+        local values={bounds[1]-l,bounds[2]-t,bounds[3]-l,bounds[4]-t,radius,strength or 6,methods[method] or 0,shadow or 1}
+        local key=table.concat(values,",",1,#values)
         if geometry==key then return end
         local args=mp.get_property_native("glsl-shader-opts") or {}
         for i,name in ipairs(parameters) do

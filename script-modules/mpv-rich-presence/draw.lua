@@ -1,0 +1,286 @@
+-- SPDX-License-Identifier: AGPL-3.0-or-later
+local assdraw = require("mp.assdraw")
+-- Shapes, text and icons for everything the plugin draws over the video.
+-- ASS colors are BGR. The video output composites the alpha under the whole sheet.
+local default_theme = {black="050403", rail="050403", row="1B1816", hover="40352B", focus="594636",
+    text="F7F3EF", muted="C2B8AD", accent="FFD9AF", ink="1B1008", rim="ABA096",
+    switch="5F5348", hint="18130F", ok="8FD87B", warn="5AC4F2", error="707AFF"}
+local utf8_char = "[%z\1-\127\194-\244][\128-\191]*"
+local function escape(text)
+    return (text:gsub("\\", "\\\239\187\191"):gsub("{", "\\{"):gsub("}", "\\}"))
+end
+local function codepoint(ch)
+    local b1,b2,b3,b4=ch:byte(1,4)
+    if #ch==2 then return (b1%32)*64+b2%64 end
+    if #ch==3 then return (b1%16)*4096+(b2%64)*64+b3%64 end
+    if #ch==4 then return (b1%8)*262144+(b2%64)*4096+(b3%64)*64+b4%64 end
+    return b1
+end
+-- Ranges are in em widths: marks and joiners take no space, CJK and emoji take a full em.
+local zero_width={{0x0300,0x036F},{0x0483,0x0489},{0x0591,0x05BD},{0x05BF,0x05C7},{0x0610,0x061A},
+    {0x064B,0x065F},{0x0670,0x0670},{0x06D6,0x06ED},{0x0E31,0x0E31},{0x0E34,0x0E3A},{0x0E47,0x0E4E},
+    {0x200B,0x200F},{0x202A,0x202E},{0x2060,0x2064},{0x20D0,0x20FF},{0xFE00,0xFE0F},{0xFE20,0xFE2F},
+    {0x1F3FB,0x1F3FF},{0xE0000,0xE01EF}}
+local wide={{0x1100,0x115F},{0x2E80,0x303E},{0x3041,0x33FF},{0x3400,0x4DBF},{0x4E00,0x9FFF},{0xA000,0xA4CF},
+    {0xAC00,0xD7A3},{0xF900,0xFAFF},{0xFE30,0xFE4F},{0xFF00,0xFF60},{0xFFE0,0xFFE6},{0x1F000,0x1FAFF},
+    {0x20000,0x3FFFD}}
+local function within(ranges,code)
+    for _,range in ipairs(ranges) do
+        if code>=range[1] and code<=range[2] then return true end
+    end
+    return false
+end
+-- Widths of the characters from space to ~ in Segoe UI, in thousandths of the text size.
+local widths={206,214,295,444,405,615,602,173,227,227,314,514,163,301,163,293,405,405,405,405,405,405,405,405,
+    405,405,163,163,514,514,514,337,718,485,431,465,527,380,367,516,534,200,268,436,354,675,562,567,
+    421,567,450,399,394,517,467,702,443,416,429,227,285,227,514,312,202,383,442,347,443,393,235,443,
+    425,182,182,374,182,648,425,441,442,443,261,319,255,425,360,543,345,364,340,227,180,227,514}
+local function advance(ch)
+    if #ch>=2 then
+        if ch=="→" then return 1.18 end
+        if ch=="·" or ch=="’" then return .17 end
+        local code=codepoint(ch)
+        if within(zero_width,code) then return 0 end
+        if within(wide,code) then return 1 end
+        return (#ch>2 or code>=0x0400) and .6 or .47
+    end
+    return (widths[ch:byte()-31] or 420)/1000
+end
+local font_scale=1
+local update_font
+local bold_scale=1.08
+local known,count={},0
+local function measure(text,size,bold)
+    -- The same words are measured for every picture, so their widths are kept.
+    local width=known[text]
+    if width then return math.ceil(width*size*font_scale*(bold and bold_scale or 1)) end
+    width=0
+    for ch in text:gmatch(utf8_char) do width=width+advance(ch) end
+    if count>2000 then known,count={},0 end
+    known[text],count=width,count+1
+    return math.ceil(width*size*font_scale*(bold and bold_scale or 1))
+end
+local function display(text,size,space,bold)
+    text=tostring(text or ""):gsub("[%c]", " ")
+    local overflow=measure(text,size,bold)-space
+    return {full=escape(text),overflow=overflow>0 and overflow+3 or 0}
+end
+local function fit(text,size,space,bold)
+    text=tostring(text or ""):gsub("[%c]", " ")
+    if measure(text,size,bold)<=space then return escape(text) end
+    local scale=size*font_scale*(bold and bold_scale or 1)
+    local chars, remaining={}, math.max(0,space-.7*scale)
+    for ch in text:gmatch(utf8_char) do
+        remaining=remaining-advance(ch)*scale
+        if remaining<0 then break end
+        chars[#chars+1]=ch
+    end
+    return escape(table.concat(chars)).."…"
+end
+
+local function alpha(opacity)
+    return string.format("%02X", math.floor(255*(1-opacity)+.5))
+end
+
+local function box(ass, x,y,r,b, color, opacity, radius, rim, rim_color, tags)
+    if r<=x or b<=y then return end
+    radius=math.min(radius or 8,(r-x)/2,(b-y)/2)
+    ass:new_event(); ass:an(7); ass:pos(0,0)
+    ass:append("{\\shad0\\bord"..(rim and 1 or 0).."\\1c&H"..color.."&\\1a&H"..alpha(opacity).."&"..
+        (rim and "\\3c&H"..(rim_color or default_theme.rim).."&\\3a&H"..alpha(rim).."&" or "")..(tags or "").."}")
+    ass:draw_start(); ass:round_rect_cw(x,y,r,b,radius); ass:draw_stop()
+end
+
+-- Icons are drawn in panel coordinates, so they look the same with every font. ASS only fills paths,
+-- so a line is a thin box with round ends, turned around its middle.
+local function stroke(ass, ax,ay,bx,by, color, opacity)
+    local x,y,half=(ax+bx)/2,(ay+by)/2,.9
+    local length=math.sqrt((bx-ax)^2+(by-ay)^2)/2+half
+    ass:new_event(); ass:an(7); ass:pos(x,y)
+    ass:append(string.format("{\\org(%.2f,%.2f)\\frz%.1f\\shad0\\bord0\\1c&H%s&\\1a&H%s&}",
+        x,y,-math.deg(math.atan2(by-ay,bx-ax)),color,alpha(opacity)))
+    ass:draw_start(); ass:round_rect_cw(-length,-half,length,half,half); ass:draw_stop()
+end
+local function badge(ass,cx,cy,size,color,opacity)
+    box(ass,cx-size,cy-size,cx+size,cy+size,color,opacity,size)
+end
+local icons={}
+-- Arrows sit in a soft circle, tinted with the icon's own color so it shows on every row fill.
+local function arrow(lines)
+    return function(ass,cx,cy,color,opacity)
+        badge(ass,cx,cy,9,color,.17*opacity)
+        for _,l in ipairs(lines) do stroke(ass,cx+l[1],cy+l[2],cx+l[3],cy+l[4],color,opacity) end
+    end
+end
+icons.right=arrow({{-1.5,-3.5,2,0},{2,0,-1.5,3.5}})
+icons.down=arrow({{-3.5,-1.5,0,2},{0,2,3.5,-1.5}})
+icons.up=arrow({{-3.5,2,0,-1.5},{0,-1.5,3.5,2}})
+icons.external=arrow({{-3,3,3,-3},{-1.5,-3,3,-3},{3,-3,3,1.5}})
+-- Signs are filled circles with the mark cut in a contrasting color.
+function icons.check(ass,cx,cy,color,opacity,mark)
+    badge(ass,cx,cy,7.5,color,opacity)
+    stroke(ass,cx-3.4,cy+.2,cx-1,cy+2.6,mark,opacity)
+    stroke(ass,cx-1,cy+2.6,cx+3.4,cy-2.4,mark,opacity)
+end
+function icons.empty(ass,cx,cy,color,opacity)
+    box(ass,cx-6.5,cy-6.5,cx+6.5,cy+6.5,color,0,6.5,.75*opacity,color)
+end
+function icons.current(ass,cx,cy,color,opacity)
+    box(ass,cx-4.5,cy-4.5,cx+4.5,cy+4.5,color,0,4.5,opacity,color)
+    badge(ass,cx,cy,2.5,color,opacity)
+end
+function icons.minus(ass,cx,cy,color,opacity,mark)
+    badge(ass,cx,cy,8.5,color,opacity)
+    stroke(ass,cx-3.6,cy,cx+3.6,cy,mark,opacity)
+end
+function icons.plus(ass,cx,cy,color,opacity,mark)
+    icons.minus(ass,cx,cy,color,opacity,mark)
+    stroke(ass,cx,cy-3.6,cx,cy+3.6,mark,opacity)
+end
+function icons.close(ass,cx,cy,color,opacity,mark)
+    badge(ass,cx,cy,11,color,opacity)
+    stroke(ass,cx-3.4,cy-3.4,cx+3.4,cy+3.4,mark,opacity)
+    stroke(ass,cx+3.4,cy-3.4,cx-3.4,cy+3.4,mark,opacity)
+end
+function icons.dot(ass,cx,cy,color,opacity) badge(ass,cx,cy,3.5,color,opacity) end
+-- Outline icons for sections, tiles and buttons, drawn on a 14 px square.
+local function ring(ass,cx,cy,size,color,opacity) box(ass,cx-size,cy-size,cx+size,cy+size,color,0,size,opacity,color) end
+local function dot(ass,x,y,r,b,color,opacity) box(ass,x,y,r,b,color,opacity,1) end
+local glyphs={}
+function glyphs.search(ass,x,y,c,o) ring(ass,x-1.5,y-1.5,4.6,c,o); stroke(ass,x+2.2,y+2.2,x+5.6,y+5.6,c,o) end
+function glyphs.share(ass,x,y,c,o) badge(ass,x,y,2.2,c,o); ring(ass,x,y,6.2,c,o) end
+function glyphs.track(ass,x,y,c,o) stroke(ass,x-5.4,y+.4,x-1.8,y+4,c,o); stroke(ass,x-1.8,y+4,x+5.8,y-4.6,c,o) end
+function glyphs.music(ass,x,y,c,o) for i,h in ipairs({5,11,7,12}) do dot(ass,x-9+i*3.6,y-h/2,x-7+i*3.6,y+h/2,c,o) end end
+function glyphs.clock(ass,x,y,c,o) ring(ass,x,y,6.2,c,o); stroke(ass,x,y-3,x,y,c,o); stroke(ass,x,y,x+2.4,y+1.4,c,o) end
+function glyphs.hide(ass,x,y,c,o) ring(ass,x,y,6.2,c,o); stroke(ass,x-4,y+4,x+4,y-4,c,o) end
+function glyphs.window(ass,x,y,c,o) box(ass,x-6.6,y-5.2,x+6.6,y+5.2,c,0,2.5,o,c); dot(ass,x-6.2,y-4.6,x+6.2,y-2.4,c,o) end
+function glyphs.list(ass,x,y,c,o) for i=-1,1 do dot(ass,x-6.4,y+i*4.4-1,x-4.4,y+i*4.4+1,c,o); dot(ass,x-2.6,y+i*4.4-.8,x+6.6,y+i*4.4+.8,c,o) end end
+function glyphs.look(ass,x,y,c,o) ring(ass,x,y,6.2,c,o); badge(ass,x-2.3,y-1.6,1.4,c,o); badge(ass,x+2.3,y-1.6,1.4,c,o); badge(ass,x,y+2.5,1.4,c,o) end
+function glyphs.shield(ass,x,y,c,o) box(ass,x-5.4,y-6.2,x+5.4,y+6.2,c,0,4.4,o,c); stroke(ass,x-2.4,y+.2,x-.6,y+2,c,o); stroke(ass,x-.6,y+2,x+2.6,y-2,c,o) end
+function glyphs.data(ass,x,y,c,o) for i=-1,1 do box(ass,x-6,y+i*4.4-1.6,x+6,y+i*4.4+1.6,c,0,1.6,o,c) end end
+function glyphs.pulse(ass,x,y,c,o) stroke(ass,x-6.4,y,x-3,y,c,o); stroke(ass,x-3,y,x-.8,y-5,c,o); stroke(ass,x-.8,y-5,x+1.6,y+4.6,c,o); stroke(ass,x+1.6,y+4.6,x+3.4,y,c,o); stroke(ass,x+3.4,y,x+6.4,y,c,o) end
+function glyphs.person(ass,x,y,c,o) ring(ass,x,y-2.8,2.9,c,o); box(ass,x-5.6,y+2,x+5.6,y+6.4,c,0,2.2,o,c) end
+function glyphs.sliders(ass,x,y,c,o) stroke(ass,x-6,y-3,x+6,y-3,c,o); stroke(ass,x-6,y+3,x+6,y+3,c,o); badge(ass,x+2.4,y-3,2.4,c,o); badge(ass,x-2.4,y+3,2.4,c,o) end
+function glyphs.ask(ass,x,y,c,o) ring(ass,x,y,6.2,c,o); stroke(ass,x-1.8,y-2,x,y-3.2,c,o); stroke(ass,x,y-3.2,x+1.6,y-1.6,c,o); stroke(ass,x+1.6,y-1.6,x,y+.6,c,o); badge(ass,x,y+3,.9,c,o) end
+function glyphs.heart(ass,x,y,c,o) badge(ass,x-2.4,y-1.6,3,c,o); badge(ass,x+2.4,y-1.6,3,c,o); stroke(ass,x-4.2,y+.4,x,y+4.8,c,o); stroke(ass,x+4.2,y+.4,x,y+4.8,c,o); badge(ass,x,y+1,2.6,c,o) end
+function glyphs.back(ass,x,y,c,o) stroke(ass,x+1.6,y-3.8,x-2.2,y,c,o); stroke(ass,x-2.2,y,x+1.6,y+3.8,c,o) end
+function glyphs.close(ass,x,y,c,o) stroke(ass,x-3.4,y-3.4,x+3.4,y+3.4,c,o); stroke(ass,x+3.4,y-3.4,x-3.4,y+3.4,c,o) end
+glyphs.right=function(ass,x,y,c,o) stroke(ass,x-1.7,y-3.6,x+1.9,y,c,o); stroke(ass,x+1.9,y,x-1.7,y+3.6,c,o) end
+glyphs.down=function(ass,x,y,c,o) stroke(ass,x-3.6,y-1.7,x,y+1.9,c,o); stroke(ass,x,y+1.9,x+3.6,y-1.7,c,o) end
+glyphs.up=function(ass,x,y,c,o) stroke(ass,x-3.6,y+1.7,x,y-1.9,c,o); stroke(ass,x,y-1.9,x+3.6,y+1.7,c,o) end
+glyphs.external=function(ass,x,y,c,o) stroke(ass,x-3,y+3,x+3,y-3,c,o); stroke(ass,x-1.2,y-3,x+3,y-3,c,o); stroke(ass,x+3,y-3,x+3,y+1.2,c,o) end
+
+-- An arrow inside text is drawn as part of the line, so it always sits between its words.
+-- The drawing is in quarter pixels and stands on the baseline.
+local function text_arrow(size)
+    local n=size/15*4
+    local function p(...)
+        local out={}
+        for i,v in ipairs({...}) do out[i]=string.format("%d",math.floor(v*n+.5)) end
+        return table.concat(out," ")
+    end
+    return "{\\p3}m "..p(0,3.2).." l "..p(7.4,3.2,4.9,.7,6,-.4,10.4,4,6,8.4,4.9,7.3,7.4,4.8,0,4.8).."{\\p0}"
+end
+
+-- The user's osd-font, so text looks like mpv's own OSD. With mpv's default font, Windows keeps
+-- Segoe UI, whose widths the table above holds; other fonts are measured wider, so text
+-- is cut with an ellipsis rather than drawn past its column. The name goes inside an ASS tag, so
+-- braces and backslashes are dropped from it.
+local font="sans-serif"
+function update_font()
+    local name=mp.get_property("options/osd-font","")
+    name=type(name)=="string" and name:gsub("[{}\\]","") or ""
+    if not name:match("%S") or name=="sans-serif" then
+        name=package.config:sub(1,1)=="\\" and "Segoe UI" or "sans-serif"
+    end
+    font=name
+    font_scale=name=="Segoe UI" and 1 or 1.25
+end
+local function label(ass, x,y, text, size, color, opacity, align, bold, clip)
+    text=text:gsub("→"," "..text_arrow(size).." ")
+    ass:new_event(); ass:an(align or 7); ass:pos(x,y)
+    ass:append("{\\fn"..font.."\\fs"..size.."\\b"..(bold and 1 or 0).."\\bord0\\shad0\\q2\\1c&H"..color..
+        "&\\alpha&H"..alpha(opacity).."&"..(clip or "").."}"..text)
+end
+
+-- Discord's dark activity card, in ASS colours (BBGGRR).
+local discord={card="282423",image="47413F",text="F5F3F2",muted="C1BAB5",button="58504E",bar="FFFFFF"}
+-- Music cards on Discord give the album art more room than video cards.
+local function card_size(card)
+    if card.header=="Listening" then return 344,112 end
+    return 304,84
+end
+
+local function clock(ms)
+    local seconds=math.max(0,math.floor(ms/1000))
+    local h,m,s=math.floor(seconds/3600),math.floor(seconds%3600/60),seconds%60
+    return h>0 and string.format("%d:%02d:%02d",h,m,s) or string.format("%02d:%02d",m,s)
+end
+
+-- Lines beside the artwork: name, details, state, then the timer.
+local function card_lines(card)
+    local lines={}
+    if card.name then lines[#lines+1]={card.name,15,discord.text,true} end
+    if card.details and card.details~=card.name then lines[#lines+1]={card.details,13,discord.text} end
+    if card.state and card.state~=card.name then lines[#lines+1]={card.state,13,discord.muted} end
+    return lines
+end
+
+local function card_height(card)
+    local text=#card_lines(card)*19+((card.start or card["end"]) and 24 or 0)
+    local _,art=card_size(card)
+    return 40+math.max(art,text)+14+#(card.buttons or {})*38
+end
+
+local function draw_card(ass,place,opacity)
+    local card,x,y,w=place.card,place.x,place.y,place.w
+    local card_image=place.art
+    box(ass,x+1,y+4,x+w+1,y+place.h+5,"000000",.35*opacity,12)
+    box(ass,x,y,x+w,y+place.h,discord.card,.98*opacity,12)
+    label(ass,x+14,y+12,escape(card.header),12,discord.muted,opacity,nil,true)
+    local image_x,image_y=x+14,y+38
+    if not place.large_loaded then box(ass,image_x,image_y,image_x+card_image,image_y+card_image,discord.image,opacity,8) end
+    if card.small_image then
+        -- The badge sits on a ring cut into the artwork corner, as on Discord.
+        box(ass,place.badge_x-3,place.badge_y-3,place.badge_x+place.badge+3,place.badge_y+place.badge+3,discord.card,opacity,(place.badge+6)/2)
+        if not place.small_loaded then
+            box(ass,place.badge_x,place.badge_y,place.badge_x+place.badge,place.badge_y+place.badge,discord.image,opacity,place.badge/2)
+        end
+    end
+    local text_x=image_x+card_image+12
+    local space=x+w-14-text_x
+    local line_y=image_y
+    for _,line in ipairs(card_lines(card)) do
+        label(ass,text_x,line_y,fit(line[1],line[2],space,line[4]),line[2],line[3],opacity,nil,line[4])
+        line_y=line_y+19
+    end
+    local now=os.time()*1000
+    if card.start and card["end"] and card["end"]>card.start then
+        local done=math.max(0,math.min(1,(now-card.start)/(card["end"]-card.start)))
+        local bar_y=line_y+12
+        label(ass,text_x,bar_y-6,clock(now-card.start),11,discord.muted,opacity,7)
+        label(ass,x+w-14,bar_y-6,clock(card["end"]-card.start),11,discord.muted,opacity,9)
+        local bar_left,bar_right=text_x+40,x+w-54
+        box(ass,bar_left,bar_y,bar_right,bar_y+4,discord.button,opacity,2)
+        box(ass,bar_left,bar_y,bar_left+math.max(4,(bar_right-bar_left)*done),bar_y+4,discord.bar,opacity,2)
+    elseif card.start then
+        label(ass,text_x,line_y+2,clock(now-card.start).." elapsed",13,discord.muted,opacity)
+    elseif card["end"] then
+        label(ass,text_x,line_y+2,clock(card["end"]-now).." left",13,discord.muted,opacity)
+    end
+    local button_y=y+40+math.max(card_image,place.text_height)+14
+    for _,button in ipairs(card.buttons or {}) do
+        box(ass,x+14,button_y,x+w-14,button_y+32,discord.button,opacity,6)
+        label(ass,x+w/2,button_y+16,fit(button.label,14,w-40,true),14,discord.text,opacity,5,true)
+        button_y=button_y+38
+    end
+end
+
+
+-- Text sits by its small letters, which are a little below the middle of the line.
+local function middle(y,size) return y-.61*size end
+
+return {theme=default_theme,char=utf8_char,escape=escape,advance=advance,measure=measure,display=display,fit=fit,
+    alpha=alpha,box=box,stroke=stroke,badge=badge,icons=icons,glyphs=glyphs,label=label,middle=middle,
+    update_font=function() update_font() end,font_scale=function() return font_scale end,bold_scale=bold_scale,
+    card_size=card_size,card_lines=card_lines,card_height=card_height,draw_card=draw_card}

@@ -477,6 +477,8 @@ return function(make_sheet, send, options, help)
             local item=row(label.."   "..(display or (names or {})[current] or tostring(current)),
                 function() ui.choose(label,entries,fn) end)
             item.dropdown,item.tip=true,tip
+            -- The panel shows a few short choices side by side, unless the current one has a name of its own.
+            if not display or display==(names or {})[current] then item.options,item.pick=entries,fn end
             return item
         end
         local function switch(label,v,fn)
@@ -2100,7 +2102,7 @@ return function(make_sheet, send, options, help)
         return list
     end
     ui=make_sheet({sections=sections,rows=rows,refresh=refresh,notice=notice,scale=options.menu_scale,
-        avatar=options.avatar,backdrop=options.backdrop,theme=panel_theme,card_images=options.card_images,covers=options.covers,
+        avatar=options.avatar,backdrop=options.backdrop,blur_works=options.blur_works,theme=panel_theme,card_images=options.card_images,covers=options.covers,
         -- Now playing and the card editing pages show the outgoing card, including unapplied edits.
         card_preview=function(page)
             local card=snap.card or {}

@@ -17,6 +17,10 @@
 //!TYPE float
 24.0
 
+//!PARAM rp_shadow
+//!TYPE float
+1.0
+
 //!HOOK OUTPUT
 //!BIND HOOKED
 //!SAVE RP_SMALL
@@ -68,7 +72,13 @@ vec4 hook() {
     vec2 q = abs(p - center) - extent + rp_radius;
     float edge = length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - rp_radius;
     vec4 original = HOOKED_tex(HOOKED_pos);
-    if (rp_radius <= 0.0 || edge >= 0.0)
+    if (rp_radius <= 0.0 || edge > 4.0 * rp_radius)
+        return original;
+    // The shadow falls a little downwards and fades with the distance to the panel.
+    q = abs(p - center - vec2(0.0, 0.35 * rp_radius)) - extent + rp_radius;
+    float away = max(length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - rp_radius, 0.0) / rp_radius;
+    original.rgb *= 1.0 - 0.42 * rp_shadow * exp(-1.6 * away * away) * smoothstep(4.0, 3.0, away);
+    if (edge >= 0.0)
         return original;
     vec4 sum = vec4(0.0);
     float total = 0.0;

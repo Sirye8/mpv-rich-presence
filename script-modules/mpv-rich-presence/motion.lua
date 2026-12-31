@@ -27,6 +27,7 @@ return function(settings)
         if value==nil then return default or 0 end
         return value
     end
+    function M.has(key) return values[key]~=nil end
     function M.set(key,value)
         springs[key]=nil
         values[key]=value

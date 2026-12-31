@@ -9,6 +9,7 @@ local width,height=1280,720
 local x,y=0,0
 local bounds,mouse_enabled,mouse_bindings,paint,paint_height
 local margins={}
+local overlays={}
 local input
 package.loaded["mp.input"]={get=function(value) input=value end}
 mp={
@@ -29,8 +30,23 @@ mp={
     disable_key_bindings=function() mouse_enabled=false end,
     set_mouse_area=function(...) bounds={...} end,
     get_mouse_pos=function() return x,y end,
-    create_osd_overlay=function() return {update=function(self) updates=updates+1; paint=self.data; paint_height=self.res_y end,
-        remove=function() removes=removes+1 end} end,
+    -- The panel is several pictures on top of each other. The checks read all of them together.
+    create_osd_overlay=function()
+        local overlay={}
+        overlays[#overlays+1]=overlay
+        local function join()
+            local parts={}
+            for _,o in ipairs(overlays) do parts[#parts+1]=o.data end
+            paint=table.concat(parts,"\n").."\n"
+        end
+        function overlay:update() updates=updates+1; paint_height=self.res_y; join() end
+        function overlay:remove()
+            removes=removes+1
+            for i,o in ipairs(overlays) do if o==self then table.remove(overlays,i) break end end
+            join()
+        end
+        return overlay
+    end,
     add_periodic_timer=function(seconds,fn)
         local timer={killed=false,fn=fn,seconds=seconds}; timer.kill=function(self) self.killed=true end
         timers[#timers+1]=timer; return timer
@@ -80,9 +96,9 @@ local function verify()
     ui.draw()
     assert(ui.memory.Test.focus==2 and ui.memory.Test.top<=2,"Rows removed above hid the focused row")
     local _,top,right,bottom=unpack(bounds)
-    x,y=right-4*height/paint_height,top+60*height/paint_height
+    x,y=right-4*height/paint_height,top+90*height/paint_height
     mouse_bindings[3][3]()
-    y=bottom-46*height/paint_height
+    y=bottom-16*height/paint_height
     ui.mouse_moved(nil,{hover=true})
     mouse_bindings[3][4]()
     assert(ui.memory.Test.top>20 and ui.memory.Test.focus==2,"Dragging the scrollbar did not move the viewport")
@@ -196,6 +212,38 @@ local function verify()
     assert(applied==1)
     docked.close()
 
+    -- Tab goes from one group to the next and around.
+    local grouped=sheet({sections={},animate=false,rows=function()
+        local function run() end
+        return {{id="a",label="A",run=run},{id="b",label="B",run=run},{heading=true,label="More"},{id="c",label="C",run=run},{id="go",label="Go",run=run,primary=true}}
+    end,refresh=function() end,closed=function() end})
+    grouped.show("Groups")
+    for _,focus in ipairs({4,5,1}) do
+        bindings.TAB()
+        assert(grouped.memory.Groups.focus==focus,"Tab did not move to the next group")
+    end
+    grouped.close()
+
+    -- A few short choices sit side by side: a click or an arrow key picks one at once.
+    local mode="b"
+    local side=sheet({sections={},animate=false,rows=function()
+        local options={}
+        for i,name in ipairs({"a","b","c"}) do options[i]={label="Mode "..name,value=name,selected=name==mode} end
+        return {{id="mode",label="Mode   "..mode,run=function() end,dropdown=true,options=options,pick=function(value) mode=value end}}
+    end,refresh=function() end,closed=function() end})
+    side.show("Side")
+    bindings.RIGHT(); assert(mode=="c")
+    bindings.RIGHT(); assert(mode=="c","The last choice went somewhere")
+    bindings.LEFT(); assert(mode=="b")
+    for _,hit in ipairs(side.hits) do
+        if hit.key=="row:mode=1" then
+            x,y=(hit.x+4)*height/paint_height,(hit.y+4)*height/paint_height
+            mouse_bindings[3][3](); mouse_bindings[3][4]()
+        end
+    end
+    assert(mode=="a","Clicking a choice did not pick it")
+    side.close()
+
     local count=3
     local function adjust(delta) count=count+delta end
     local stepper=sheet({sections={},animate=false,rows=function()
@@ -225,7 +273,6 @@ local function verify()
         end,
         refresh=function() end,closed=function() end})
     animated.show("Test")
-    assert(paint:find("Recognition & folders",1,true),"Sidebar label was truncated")
     local function animation()
         local active
         for _,timer in ipairs(timers) do
@@ -236,16 +283,24 @@ local function verify()
         end
         return active
     end
+    -- Lets every spring arrive.
+    local function settle()
+        for _=1,240 do
+            local active=animation()
+            if not active then return end
+            clock=clock+1/60
+            active.fn()
+        end
+        error("The animation never ended")
+    end
     local opening=assert(animation())
     local initial=paint
     clock=clock+.09
     opening.fn()
     assert(builds==1 and paint~=initial,"An animation frame rebuilt the layout or failed to paint")
-    clock=clock+.15
-    opening.fn()
-    assert(not animation(),"Animation remained active after opening")
+    settle()
     assert(paint:find("\\1a&H21&",1,true),"Panel fill is not translucent")
-    local hit=animated.hits[2]
+    local hit=animated.hits[1]
     x,y=(hit.x+4)*height/paint_height,(hit.y+4)*height/paint_height
     animated.mouse_moved(nil,{hover=true})
     local wait=timers[#timers]
@@ -253,12 +308,11 @@ local function verify()
     wait.fn()
     assert(paint:find("Options",1,true) and paint:find("Generic",1,true) and not paint:find("•",1,true) and paint:find("Hidden",1,true),
         "Choice help did not show distinct options and the current selection")
-    clock=clock+.2
-    animation().fn()
-    assert(not animation(),"Hover animation remained active")
+    settle()
     for _,anchor in ipairs({"top-left","top-center","top-right","bottom-left","bottom-center","bottom-right"}) do
         position=anchor
         animated.draw()
+        settle()
         local left,top,right,bottom=bounds[1],bounds[2],bounds[3],bounds[4]
         assert(left>=0 and right<=width and bottom<height*.88,"Panel leaves the playback area")
         if anchor:find("bottom",1,true) then assert(top>height*.4) else assert(top>=42 and top<65) end
@@ -280,13 +334,11 @@ local function verify()
     clock=clock+.05
     animation().fn()
     animated.show("Test")
-    clock=clock+.2
-    animation().fn()
-    assert(animated.open and not animation(),"Rapid reopen failed to settle")
+    settle()
+    assert(animated.open,"Rapid reopen failed to settle")
     animated.close()
-    clock=clock+.2
-    animation().fn()
-    assert(not animation() and next(observed)==nil,"Closing left an animation or observer active")
+    settle()
+    assert(next(observed)==nil and #overlays==0,"Closing left an observer or a picture behind")
 
     local full_value = "[SubsPlease] Youjo Senki S2 - 07 (1080p).mkv"
     local long_url = "https://example.com/"..string.rep("longsegment",300).."/end-of-link"
@@ -295,8 +347,7 @@ local function verify()
         {id="link",label="Link   "..long_url,tip="Open in your default browser. TooltipEndMarker.",run=function() end,link=true},
     } end,refresh=function() end,closed=function() end})
     text_panel.show("Text")
-    clock=clock+.21
-    animation().fn()
+    settle()
     assert(paint:find(full_value,1,true),"Text was shortened despite having room")
     hit=text_panel.hits[2]
     x,y=(hit.x+4)*height/paint_height,(hit.y+4)*height/paint_height
@@ -312,8 +363,7 @@ local function verify()
     for _=1,25 do mouse_bindings[2][2]() end
     assert(paint:find("TooltipEndMarker.",1,true),"The end of the tooltip could not be reached")
     text_panel.close()
-    clock=clock+.2
-    animation().fn()
+    settle()
 
     -- Character widths: marks and joiners add nothing, CJK and emoji take a full em.
     local m=ui.measure
@@ -377,8 +427,15 @@ local function verify()
     sections_ui.push("Beta details")
     sections_ui.close()
     sections_ui.show()
-    assert(sections_ui.page=="Beta","Reopening did not return to the last section")
+    assert(sections_ui.page=="Menu","Reopening did not start on the first page")
     sections_ui.close()
+    local resumed=sheet({sections={"Alpha","Beta"},animate=false,resume=function() return true end,rows=function() return rows end,refresh=function() end,closed=function() end})
+    resumed.show("Beta")
+    resumed.push("Beta details")
+    resumed.close()
+    resumed.show()
+    assert(resumed.page=="Beta","Reopening did not return to the last section")
+    resumed.close()
     -- Search results can share a title. Each refresh builds new rows; focus must stay on the one picked.
     local chosen
     local function same_titles()
@@ -1110,7 +1167,7 @@ local function verify()
     mouse_bindings[3][3]()
     mouse_bindings[3][4]()
     assert(closed_popup and not compact.open and not mouse_enabled)
-    -- Keyboard: read-only rows and labels are skipped, help follows focus, and the sidebar is reachable.
+    -- Keyboard: read-only rows and labels are skipped, and help follows focus.
     width,height=1280,720
     local kinds={{heading=true,label="Status",disabled=true},{id="state",label="Discord   Connected",status="ok",disabled=true},
         {id="go",label="Open a page",run=function() end,opens=true,tip="Opens another page."},
@@ -1131,16 +1188,9 @@ local function verify()
     timers[#timers].fn()
     assert(paint:find("Runs at once.",1,true),"Keyboard focus did not show the row's help")
     bindings.LEFT()
-    assert(nav.sidebar==1,"Left did not move focus to the sidebar")
-    bindings.DOWN()
-    bindings.ENTER()
-    assert(nav.page=="Beta" and not nav.sidebar,"Enter in the sidebar did not open the section")
-    bindings.TAB()
-    assert(nav.sidebar==2,"Tab did not move focus to the sidebar")
-    bindings.TAB()
-    assert(not nav.sidebar,"Tab did not return focus to the rows")
+    assert(nav.page=="Menu" and nav.open,"Left did not go back to the first page")
     bindings.ESC()
-    assert(not nav.open and keyboard_closed==1,"Esc beside the sidebar opened the section list instead of closing")
+    assert(not nav.open and keyboard_closed==1,"Esc on the first page did not close the panel")
     -- Below the last usable row, Down scrolls so long read-only lists can still be read.
     for i=6,60 do kinds[i]={id="ro"..i,label="Value "..i.."   "..i,disabled=true} end
     nav.show("Alpha")
