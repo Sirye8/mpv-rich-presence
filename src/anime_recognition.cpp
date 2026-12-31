@@ -475,6 +475,23 @@ static bool is_anilist_tracking_series(const anilist_media& media)
     return media.format == "TV" || media.format == "ONA";
 }
 
+static bool is_single_film(const anilist_media& media)
+{
+    return media.format == "MOVIE" && media.episodes == 1;
+}
+
+// Compares titles by their letters and digits, so punctuation and spacing do not matter.
+static bool same_letters(const std::string& first, const std::string& second)
+{
+    const auto letters = [](const std::string& text) {
+        auto result = to_lower(text);
+        std::erase_if(result, [](unsigned char ch) { return ch < 0x80 && !std::isalnum(ch); });
+        return result;
+    };
+    const auto wanted = letters(first);
+    return !wanted.empty() && wanted == letters(second);
+}
+
 static std::optional<int> walk_to_season(anilist_media& media, int episode,
     const anime_catalog& catalog, const std::function<bool()>& cancelled, bool& unambiguous,
     bool try_absolute)
@@ -799,6 +816,7 @@ std::optional<anime_match> recognize_anime(const std::string& filename_str,
         return exact.empty() ? std::nullopt : std::optional<anilist_media>(*exact.front());
     };
     std::unordered_set<std::string> searched;
+    std::vector<anilist_media> last_page;
     for (const auto& q_str : search_queries)
     {
         if (cancelled())
@@ -808,6 +826,7 @@ std::optional<anime_match> recognize_anime(const std::string& filename_str,
         auto page = catalog.search(q_str, confirmed);
         if (page.empty())
             continue;
+        last_page = page;
 
         if (!arc_query.empty() && q_str == arc_search_title)
         {
@@ -939,6 +958,7 @@ std::optional<anime_match> recognize_anime(const std::string& filename_str,
             return std::nullopt;
 
         auto base_page = catalog.search(a_title, confirmed);
+        last_page = base_page;
         for (const auto& m : base_page)
         {
             if (valid_film(m) && (title_from_folder
@@ -962,6 +982,8 @@ std::optional<anime_match> recognize_anime(const std::string& filename_str,
 
     if (explicit_film && candidate->format == "MOVIE")
         parsed_ep = 0;
+    const bool pinned_film = correction.contains("id") && is_single_film(*candidate);
+    if (pinned_film) parsed_ep = 0;
     anilist_media current_resolved_media = *candidate;
     if (correction.contains("id") && correction.contains("episode"))
     {
@@ -972,7 +994,7 @@ std::optional<anime_match> recognize_anime(const std::string& filename_str,
         match.episode = episode;
         match.release_group = std::move(a_group);
         match.watch_episode = episode>0 && (candidate->episodes<=0 || episode<=candidate->episodes)
-            && is_anilist_tracking_series(*candidate);
+            && (is_anilist_tracking_series(*candidate) || pinned_film);
         if (!match.watch_episode) match.episode_review = "Corrected episode is outside the trackable range";
         return match;
     }
@@ -1046,7 +1068,22 @@ std::optional<anime_match> recognize_anime(const std::string& filename_str,
     const bool eligible_episode = integer_episode && parsed_ep > 0 && current_resolved_ep > 0
         && (current_resolved_media.episodes <= 0 || current_resolved_ep <= current_resolved_media.episodes)
         && is_anilist_tracking_series(current_resolved_media);
-    match.watch_episode = eligible_episode && unambiguous_numbering && match.episode_review.empty();
+    // A film found by name counts only when the title names that one film. A picked film always does.
+    const auto named_film = [&](const anilist_media& media) {
+        return media.format == "MOVIE" &&
+            (film_year.size() != 4 || media.release_year <= 0 || film_year == std::to_string(media.release_year)) &&
+            std::any_of(media.matching_titles.begin(), media.matching_titles.end(), [&](const auto& alias) {
+                return same_letters(a_title, alias) || (explicit_film && std::any_of(search_queries.begin(),
+                    search_queries.end(), [&](const auto& query) { return same_letters(query, alias); }));
+            });
+    };
+    match.film = match.episode_review.empty() && parsed_ep == 0 && is_single_film(current_resolved_media) &&
+        (pinned_film || (named_film(current_resolved_media) &&
+            std::none_of(last_page.begin(), last_page.end(), [&](const auto& other) {
+                return other.id != current_resolved_media.id && named_film(other);
+            })));
+    match.watch_episode = match.film ||
+        (eligible_episode && unambiguous_numbering && match.episode_review.empty());
     match.conflicting_anime_minutes = conflicting_anime_minutes;
     match.fuzzy_episode = fuzzy_episode;
     match.episode = current_resolved_ep;

@@ -101,7 +101,8 @@ def plan_update(entry, episode, total, rewatch, phase, kept_status):
     elif start_rewatch or resume_rewatch:
         status = "REPEATING"
     elif not active_status:
-        status = "CURRENT"
+        # A film is finished once it is watched.
+        status = "COMPLETED" if episode == total == 1 else "CURRENT"
     return dict(
         status=status,
         repeat_count=min(entry["repeat"] + 1, 1000) if finish_rewatch else None,

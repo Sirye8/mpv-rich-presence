@@ -422,6 +422,7 @@ static void process_anime_lookup(rich_presence_state& state, const std::string& 
     state.episode_label = std::move(match->episode_label);
     state.episode_review = std::move(match->episode_review);
     state.watch_episode = match->watch_episode;
+    state.film = match->film;
     state.is_anime = media.id>0;
     state.conflicting_anime_minutes = match->conflicting_anime_minutes;
     state.fuzzy_episode_match = match->fuzzy_episode;
@@ -598,7 +599,7 @@ static nlohmann::json current_ask_proposal(rich_presence_state& state)
         return {};
     {
         std::lock_guard lock(state.anime_mutex);
-        if (!state.is_anime || state.anime_anilist_id != media || state.anime_episode != episode)
+        if (!state.is_anime || state.anime_anilist_id != media || (state.film ? "1" : state.anime_episode) != episode)
             return {};
         if (mode == "auto" && !state.episode_review.empty())
             return {{"key","episode-review"},{"media",media},{"title",state.anime_title},
@@ -1556,7 +1557,7 @@ auto mpv_open_cplugin_impl(mpv_handle* ctx) -> int
         int conflicting_anime_minutes = 0;
         bool fuzzy_episode_match = false;
         int anime_duration_minutes = 0;
-        bool watch_episode = false;
+        bool watch_episode = false, film = false;
         std::string episode_review;
         {
             std::lock_guard lock(state.anime_mutex);
@@ -1566,6 +1567,7 @@ auto mpv_open_cplugin_impl(mpv_handle* ctx) -> int
             if (media.anime)
             {
                 watch_episode = state.watch_episode;
+                film = state.film;
                 conflicting_anime_minutes = state.conflicting_anime_minutes;
                 fuzzy_episode_match = state.fuzzy_episode_match;
                 anime_duration_minutes = state.anime_duration_minutes;
@@ -1783,7 +1785,7 @@ auto mpv_open_cplugin_impl(mpv_handle* ctx) -> int
         }
         if (candidate != automatic) { state.force_update = true; automatic = candidate; }
         const int tracked_media = media.anilist_id;
-        const auto tracked_episode = media.episode;
+        const auto tracked_episode = film && watch_episode ? std::string("1") : media.episode;
         // Last.fm counts real listening for eligible files. Private sessions, exclusions and
         // folder filters block it, and hidden sharing blocks it unless the user allows it.
         const bool scrobble = local_permission(state) && state.scrobbling.value("enabled", false)
@@ -1930,7 +1932,7 @@ auto mpv_open_cplugin_impl(mpv_handle* ctx) -> int
             const auto viewer = profile_store::viewer_key(account);
             if (state.store && state.panel_page=="AniList" && allowed && !viewer.empty() && watch_episode)
             {
-                const auto record = state.store->episode_watch(viewer,media.anilist_id,media.episode);
+                const auto record = state.store->episode_watch(viewer,media.anilist_id,tracked_episode);
                 // The window that counts watch time can differ from the one publishing to Discord.
                 const auto owner = record.value("owner",std::string{});
                 const bool recent = media.now - record.value("last_watched",0.0) < 10000;
@@ -1950,7 +1952,7 @@ auto mpv_open_cplugin_impl(mpv_handle* ctx) -> int
                 {"configured", state.config_received}, {"owner", eligible && currently_active},{"pinned",state.pinned_here},{"pinned_elsewhere",state.pinned_elsewhere}, {"sdk", state.last_sdk},
                 {"last_published",state.last_published_ms},
                 {"yield_idle_pin",state.yield_idle_pin},
-                {"match", media.anilist_id}, {"episode", media.episode}, {"total", media.total}, {"title", media.anime_title},
+                {"match", media.anilist_id}, {"episode", tracked_episode}, {"film", film}, {"total", media.total}, {"title", media.anime_title},
                 {"appearance", state.appearance}, {"privacy", state.privacy}, {"tracking", state.tracking},
                 {"save_scopes",state.store ? state.store->get("save-scopes","global") : nlohmann::json::object()},
                 {"watch_retention",state.store ? state.store->get("watch-retention","global") : nlohmann::json::object()},

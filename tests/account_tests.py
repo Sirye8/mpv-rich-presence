@@ -1742,6 +1742,20 @@ class TrackingTests(unittest.TestCase):
         self.assertFalse(self.propose())
         self.assertEqual(len(self.mutations), 1)
 
+    def test_watched_film_is_offered_and_saved_as_completed(self):
+        self.player.update(media=153658, episode="1", total=1)
+        self.player["tracking"]["mode"] = "ask"
+        for status, entry in (("PLANNING", 9), (None, None)):
+            with self.subTest(status=status):
+                self.row.update(id=entry, mediaId=153658, progress=0, status=status)
+                for category in ("pending", "history", "watch", "entry"):
+                    self.worker.delete(category, "1/153658/1/0" if category != "entry" else "1/153658")
+                self.worker.tracking_probe = None
+                proposal = self.propose()
+                self.assertEqual((proposal["episode"], proposal["status"], proposal["total"]), (1, "COMPLETED", 1))
+                self.accept(proposal)
+                self.assertEqual((self.row["progress"], self.row["status"]), (1, "COMPLETED"))
+
     def test_auto_rechecks_resolution_after_remote_read(self):
         def invalidate():
             self.player["watch_episode"] = False

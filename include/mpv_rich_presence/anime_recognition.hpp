@@ -27,6 +27,8 @@ namespace mpvrp
         int conflicting_anime_minutes = 0;
         bool fuzzy_episode = false;
         bool watch_episode = false;
+        // A one-part film has no episode number to show, but AniList counts it as episode 1.
+        bool film = false;
     };
 
     struct anime_catalog

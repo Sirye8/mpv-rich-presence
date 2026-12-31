@@ -94,6 +94,7 @@ namespace mpvrp
         std::atomic<int> failed_anime_lookup = -1;
 
         bool watch_episode = false;
+        bool film = false;
         nlohmann::json recognition_options = nlohmann::json::object();
         std::string episode_review;
         int conflicting_anime_minutes = 0;
