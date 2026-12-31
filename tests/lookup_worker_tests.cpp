@@ -11,6 +11,13 @@ using namespace std::chrono_literals;
 using nlohmann::json;
 namespace fs = std::filesystem;
 
+// A drive of its own on each system, outside the user's home folder.
+#ifdef _WIN32
+#define DRIVE "Z:"
+#else
+#define DRIVE "/mnt/z"
+#endif
+
 static int failed = 0;
 #define CHECK(condition) do { if (!(condition)) { ++failed; std::cerr << __FILE__ << ':' << __LINE__ << ": " #condition "\n"; } } while (false)
 
@@ -40,7 +47,7 @@ int main()
             return cancelled() ? web_reply{} : direct(r, cancelled);
         }, {}, 300ms);
         worker.setup({dir / "a.sqlite3", dir / "none.sqlite3", 24, "", ""});
-        const auto file = [](const std::string& name) { lookup_job job; job.path = "Z:/x/" + name; job.name = name; job.video = true; job.seconds = 1440; return job; };
+        const auto file = [](const std::string& name) { lookup_job job; job.path = DRIVE "/x/" + name; job.name = name; job.video = true; job.seconds = 1440; return job; };
 
         CHECK(!worker.found() && worker.searching() && worker.resting());
         worker.look_up(file("[Group] First Fixture - 03 [1080p].mkv"));
@@ -97,9 +104,9 @@ int main()
         CHECK(saved("1", row, "tv-rule").message.starts_with("Enable TV folder rules"));
         worker.search(job, {{"id", "2"}, {"provider", "anilist"}, {"query", "first"}});
         CHECK(soon([&] { return worker.searched()["state"] == "ready"; }));
-        store.put("match", "folder:Z:/x", {{"id", 5}, {"episode", 4}, {"offset", 1}});
+        store.put("match", "folder:" DRIVE "/x", {{"id", 5}, {"episode", 4}, {"offset", 1}});
         CHECK(saved("2", worker.searched()["results"][0], "folder").message == "Match saved.");
-        const auto match = store.get("match", "folder:Z:/x");
+        const auto match = store.get("match", "folder:" DRIVE "/x");
         CHECK(match["id"] == 1 && !match.contains("episode") && match["offset"] == 1);
 
         // A choice from the prompt, and taking it back.

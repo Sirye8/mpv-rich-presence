@@ -13,6 +13,13 @@ using namespace mpvrp;
 using nlohmann::json;
 namespace fs = std::filesystem;
 
+// A drive of its own on each system, outside the user's home folder.
+#ifdef _WIN32
+#define DRIVE "Z:"
+#else
+#define DRIVE "/mnt/z"
+#endif
+
 static int failed = 0;
 #define CHECK(condition) do { if (!(condition)) { ++failed; std::cerr << __FILE__ << ':' << __LINE__ << ": " #condition "\n"; } } while (false)
 
@@ -72,7 +79,7 @@ namespace
     }
     lookup_job track(const std::string& title, const std::string& artist, const std::string& album)
     {
-        auto job = video("Z:/songs/" + title + ".flac", 191);
+        auto job = video(DRIVE "/songs/" + title + ".flac", 191);
         job.video = false;
         job.track_title = title;
         job.artist = artist;
@@ -117,9 +124,9 @@ static void broken_names()
     for (const auto& name : {std::string("\xff\xfe\x80 - 03.mkv"), std::string("Fixture Show\xe3\x81 - 03.mkv"), std::string("\xed\xa0\x80.mkv"), std::string(), std::string(".mkv"),
         std::string("[][](((.mkv"), std::string(20000, 'a') + ".mkv", std::string("S99E99999999999999999999.mkv"), std::string("%s%n - 05.mkv")})
     {
-        auto job = video("Z:/x/clip.mkv");
+        auto job = video(DRIVE "/x/clip.mkv");
         job.name = job.title = name;
-        job.path = "Z:/x/" + name;
+        job.path = DRIVE "/x/" + name;
         const auto start = std::chrono::steady_clock::now();
         try { b.run(job); }
         catch (const std::exception& e) { ++failed; std::cerr << "a broken name threw: " << e.what() << "\n"; }
@@ -132,24 +139,24 @@ static void by_hand()
     bench b;
     b.net.anime = json::array({entry(1, "Fixture Show")});
     b.net.hidden_anime = json::array({entry(2, "Something Else", 24), entry(3, "A Film", 1, "MOVIE", 100)});
-    auto job = video("Z:/x/[Group] Fixture Show - 03 [1080p].mkv");
+    auto job = video(DRIVE "/x/[Group] Fixture Show - 03 [1080p].mkv");
     auto r = b.run(job);
     CHECK(r.anime && r.anime->id == 1 && r.episode == "3" && r.progress == 3 && r.watch && r.group == "Group" && r.review.empty());
     CHECK(!r.candidates.empty() && r.candidates[0].value("id", 0) == 1 && r.candidates[0].value("rating", 0) == 80);
     // An extra that has no entry of its own never counts as an episode of the series.
     for (const auto* extra : {"Fixture Show - 03 (Recap).mkv", "Fixture Show Recap - 01.mkv", "Fixture Show - Special 2.mkv", "Fixture_Show_OVA_01.mkv"})
     {
-        r = b.run(video(std::string("Z:/x/[Group] ") + extra));
+        r = b.run(video(std::string(DRIVE "/x/[Group] ") + extra));
         CHECK(!r.watch && (!r.anime || r.anime->format != "TV" || !r.review.empty()));
     }
     // The entry named after the extras is meant when a file has no subtitle.
     b.net.anime = json::array({entry(1, "Fixture Show"), entry(5, "Fixture Show: Lost Days", 2, "OVA", 24), entry(6, "Fixture Show OVA", 3, "OVA", 25)});
-    r = b.run(video("Z:/x/[Group] Fixture Show OVA - 01.mkv"));
+    r = b.run(video(DRIVE "/x/[Group] Fixture Show OVA - 01.mkv"));
     CHECK(r.anime && r.anime->id == 6 && r.episode == "1" && r.watch);
-    r = b.run(video("Z:/x/[Group] Fixture Show OVA - 01 - Lost Days.mkv"));
+    r = b.run(video(DRIVE "/x/[Group] Fixture Show OVA - 01 - Lost Days.mkv"));
     CHECK(r.anime && r.anime->id == 5);
     b.net.anime = json::array({entry(4, "Special Agent")});
-    CHECK(b.run(video("Z:/x/[Group] Special Agent - 03.mkv")).watch);
+    CHECK(b.run(video(DRIVE "/x/[Group] Special Agent - 03.mkv")).watch);
     b.net.anime = json::array({entry(1, "Fixture Show")});
 
     job.correction = {{"id", 2}};
@@ -168,7 +175,7 @@ static void by_hand()
 
     // "Not an anime" and a chosen kind leave AniList alone.
     b.net.shows = json::array({{{"id", 9}, {"name", "Fixture Show"}, {"year", "2020"}, {"numbering", "S01E03"}, {"episode_title", "Third"}, {"still_path", "/s.jpg"}, {"runtime", 24}}});
-    job = video("Z:/x/Fixture Show S01E03.mkv");
+    job = video(DRIVE "/x/Fixture Show S01E03.mkv");
     job.correction = {{"not_anime", true}};
     b.net.asked.clear();
     r = b.run(job);
@@ -213,16 +220,16 @@ static void shows()
 {
     bench b;
     b.net.tvmaze = json::array({{{"id", 5}, {"name", "Nightly Talk"}, {"year", "2015"}, {"numbering", "2026-05-14"}, {"episode_title", "A Guest"}}});
-    auto r = b.run(video("Z:/x/Nightly.Talk.2026.05.14.1080p.mkv", 2400));
+    auto r = b.run(video(DRIVE "/x/Nightly.Talk.2026.05.14.1080p.mkv", 2400));
     CHECK(r.hit.value("provider", "") == "tvmaze" && r.hit.value("numbering", "") == "2026-05-14" && r.hit.value("episode_title", "") == "A Guest");
-    CHECK(b.run(video("Z:/x/2026-05-14.mkv", 2400)).hit.empty());
+    CHECK(b.run(video(DRIVE "/x/2026-05-14.mkv", 2400)).hit.empty());
 
     // The film service is down, or does not know the show: TVmaze is asked.
     b.net.tvmaze = json::array({{{"id", 6}, {"name", "Quiet Harbour"}, {"year", "2021"}, {"numbering", "S01E02"}, {"episode_title", "Tides"}, {"runtime", 45}}});
-    r = b.run(video("Z:/x/Quiet.Harbour.S01E02.1080p.WEB.mkv", 2700));
+    r = b.run(video(DRIVE "/x/Quiet.Harbour.S01E02.1080p.WEB.mkv", 2700));
     CHECK(r.hit.value("provider", "") == "tvmaze" && r.hit.value("episode_title", "") == "Tides");
     b.net.down = {"/metadata/"};
-    CHECK(b.run(video("Z:/x/Quiet.Harbour.S01E02.1080p.WEB.mkv", 2700)).hit.value("provider", "") == "tvmaze");
+    CHECK(b.run(video(DRIVE "/x/Quiet.Harbour.S01E02.1080p.WEB.mkv", 2700)).hit.value("provider", "") == "tvmaze");
 }
 
 static void folder_rules(profile_store& store)
@@ -230,18 +237,18 @@ static void folder_rules(profile_store& store)
     bench b;
     b.store = &store;
     b.net.shows = json::array({{{"id", 77}, {"name", "Marked Show"}, {"year", "2018"}, {"numbering", "S01E04"}, {"episode_title", "Four"}}});
-    store.put("tv-rule", "folder:Z:/shows/odd", {{"tmdb-tv:77", {{"provider", "tmdb-tv"}, {"year", "2018"}, {"dedicated", false}, {"titles", {"mshow"}}, {"hit", {{"id", 77}, {"kind", "tv"}, {"name", "Marked Show"}}}}}});
-    auto job = video("Z:/shows/odd/mshow S01E04.mkv", 2700);
+    store.put("tv-rule", "folder:" DRIVE "/shows/odd", {{"tmdb-tv:77", {{"provider", "tmdb-tv"}, {"year", "2018"}, {"dedicated", false}, {"titles", {"mshow"}}, {"hit", {{"id", 77}, {"kind", "tv"}, {"name", "Marked Show"}}}}}});
+    auto job = video(DRIVE "/shows/odd/mshow S01E04.mkv", 2700);
     job.options = {{"tv_rules", true}};
     auto r = b.run(job);
     CHECK(r.hit.value("id", 0) == 77 && r.hit.value("episode_title", "") == "Four" && r.chosen_by == "tv-rule");
     CHECK(b.net.count("/search/") == 0);
     job.options = json::object();
     CHECK(b.run(job).chosen_by.empty());
-    job = video("Z:/shows/odd/another name S01E04.mkv", 2700);
+    job = video(DRIVE "/shows/odd/another name S01E04.mkv", 2700);
     job.options = {{"tv_rules", true}};
     CHECK(b.run(job).chosen_by.empty());
-    job = video("Z:/shows/odd/mshow (1990) S01E04.mkv", 2700);
+    job = video(DRIVE "/shows/odd/mshow (1990) S01E04.mkv", 2700);
     job.options = {{"tv_rules", true}};
     CHECK(b.run(job).chosen_by.empty());
 }
@@ -253,22 +260,22 @@ static void choices(profile_store& store)
     b.net.anime = json::array({entry(1, "Fixture Show")});
     b.net.hidden_anime = json::array({entry(2, "Other Show", 24)});
     b.net.movies = json::array({{{"id", 8}, {"name", "Picked Film"}, {"year", "2001"}}});
-    const auto first = video("Z:/lib/Fixture Show/Season 2/Fixture Show S02E03.mkv"), next = video("Z:/lib/Fixture Show/Season 2/Fixture Show S02E04.mkv");
+    const auto first = video(DRIVE "/lib/Fixture Show/Season 2/Fixture Show S02E03.mkv"), next = video(DRIVE "/lib/Fixture Show/Season 2/Fixture Show S02E04.mkv");
     const auto scopes = scopes_of(first);
     CHECK(scopes.episodes && scopes.season == scopes.series + "|2" && scopes.series == scopes_of(next).series);
-    CHECK(scopes.series == scopes_of(video("Z:/lib/Fixture Show/Season 1/Fixture Show S01E01.mkv")).series);
+    CHECK(scopes.series == scopes_of(video(DRIVE "/lib/Fixture Show/Season 1/Fixture Show S01E01.mkv")).series);
 
     // One season of an anime: the next episode follows, another season and other files do not.
     save_choice(store, first, {{"provider", "anilist"}, {"id", 2}, {"title", "Other Show"}}, "series");
     auto r = b.run(next);
     CHECK(r.anime && r.anime->id == 2 && r.episode == "4" && r.watch && r.chosen_by == scopes.season);
-    CHECK(b.run(video("Z:/lib/Fixture Show/Season 1/Fixture Show S01E01.mkv")).chosen_by.empty());
-    CHECK(b.run(video("Z:/lib/Fixture Show/Season 2/Unrelated Thing S02E04.mkv")).chosen_by.empty());
-    CHECK(b.run(video("Z:/elsewhere/Fixture Show S02E04.mkv")).chosen_by.empty());
+    CHECK(b.run(video(DRIVE "/lib/Fixture Show/Season 1/Fixture Show S01E01.mkv")).chosen_by.empty());
+    CHECK(b.run(video(DRIVE "/lib/Fixture Show/Season 2/Unrelated Thing S02E04.mkv")).chosen_by.empty());
+    CHECK(b.run(video(DRIVE "/elsewhere/Fixture Show S02E04.mkv")).chosen_by.empty());
 
     // Never recognize this series, whatever the season. One file can still be given its own choice.
     save_choice(store, first, {{"provider", "none"}}, "series");
-    for (const auto* path : {"Z:/lib/Fixture Show/Season 2/Fixture Show S02E09.mkv", "Z:/lib/Fixture Show/Season 1/Fixture Show S01E01.mkv"})
+    for (const auto* path : {DRIVE "/lib/Fixture Show/Season 2/Fixture Show S02E09.mkv", DRIVE "/lib/Fixture Show/Season 1/Fixture Show S01E01.mkv"})
     {
         b.net.asked.clear();
         r = b.run(video(path));
@@ -281,10 +288,10 @@ static void choices(profile_store& store)
     CHECK(!b.run(first).skipped);
 
     // A film is known by its name and year, in any folder.
-    const auto film = video("Z:/a/Some Film (2001) 1080p.mkv", 6000);
+    const auto film = video(DRIVE "/a/Some Film (2001) 1080p.mkv", 6000);
     save_choice(store, film, {{"provider", "tmdb-movie"}, {"id", 8}, {"title", "Picked Film"}}, "series");
-    CHECK(b.run(video("Z:/b/Some.Film.2001.720p.mkv", 6000)).hit.value("id", 0) == 8);
-    CHECK(b.run(video("Z:/b/Some.Film.1950.720p.mkv", 6000)).chosen_by.empty());
+    CHECK(b.run(video(DRIVE "/b/Some.Film.2001.720p.mkv", 6000)).hit.value("id", 0) == 8);
+    CHECK(b.run(video(DRIVE "/b/Some.Film.1950.720p.mkv", 6000)).chosen_by.empty());
 
     // A song by its title and artist.
     auto tune = track("A Song", "Someone", "Record");
@@ -294,10 +301,14 @@ static void choices(profile_store& store)
     CHECK(!b.run(tune).skipped);
 
     // A file whose name says nothing keeps its choice to itself.
-    const auto nameless = video("Z:/Downloads/video.mp4");
+    const auto nameless = video(DRIVE "/Downloads/video.mp4");
     save_choice(store, nameless, {{"provider", "none"}}, "series");
     CHECK(b.run(nameless).skipped);
-    CHECK(!b.run(video("Z:/Downloads/movie.mp4")).skipped);
+    CHECK(!b.run(video(DRIVE "/Downloads/movie.mp4")).skipped);
+    // The name of the user's home folder is no title either.
+    const char* home = std::getenv("USERPROFILE");
+    if (!home) home = std::getenv("HOME");
+    CHECK(home && scopes_of(video(std::string(home) + "/Downloads/video.mp4")).series == scopes_of(nameless).series);
 }
 
 static void music()
@@ -322,7 +333,7 @@ static void music()
     b.net.recordings = json::array();
     b.net.acoustid = json::array({{{"score", .98}, {"recordings", json::array({{{"id", recording}, {"title", "Heard"}, {"artists", json::array({{{"name", "Artist"}}})}}})}}});
     job = track("", "", "");
-    job.path = "Z:/songs/x.flac";
+    job.path = DRIVE "/songs/x.flac";
     job.name = "x.flac";
     CHECK(b.run(job).hit.value("provider", "") == "acoustid" && b.prints == 1);
     job.options = {{"fingerprint", "ask"}};
@@ -369,9 +380,9 @@ static void personal()
 {
     bench b;
     b.net.movies = json::array({{{"id", 4}, {"name", "Holiday"}, {"year", "2006"}, {"runtime", 100}}});
-    auto job = video("Z:/family/Holiday 2006.mp4", 6000);
+    auto job = video(DRIVE "/family/Holiday 2006.mp4", 6000);
     CHECK(b.run(job).hit.value("id", 0) == 4);
-    job.options = {{"personal_folders", {"Z:/family"}}};
+    job.options = {{"personal_folders", {DRIVE "/family"}}};
     b.net.asked.clear();
     auto r = b.run(job);
     CHECK(r.personal && r.hit.empty() && b.net.asked.empty());
@@ -379,7 +390,7 @@ static void personal()
     r = b.run(job);
     CHECK(r.personal && r.hit.empty() && r.doubt == 1 && !r.candidates.empty());
     // A camera folder makes it personal, unless every video should be treated the same.
-    auto camera = video("Z:/DCIM/Holiday 2006.mp4", 6000);
+    auto camera = video(DRIVE "/DCIM/Holiday 2006.mp4", 6000);
     CHECK(b.run(camera).personal);
     camera.options["personal"] = "media";
     CHECK(b.run(camera).hit.value("id", 0) == 4);
