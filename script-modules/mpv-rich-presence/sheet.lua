@@ -66,7 +66,7 @@ return function(model)
         local min_top = math.max(model.compact and model.name and 14 or 48,12+h*(margins.t or 0))
         local max_bottom = math.min(h*.86,h-12-h*(margins.b or 0))
         local place=frame.place()
-        local width = math.min(max_right-min_left,model.width and model.width() or model.sizable and place.width or model.compact and 360 or 430)
+        local width = math.min(max_right-min_left,model.width and model.width() or model.sizable and frame.width(place,h) or model.compact and 360 or 430)
         local position = model.position and model.position() or "top-left"
         local left = min_left
         if place.x or place.y then
@@ -1135,8 +1135,7 @@ return function(model)
     function ui.back(force)
         if dropdown then ui.dismiss_choices(); return end
         -- The model can hold the page, for example to ask about unapplied edits.
-        if not force and model.before_leave and model.before_leave(ui.page,function() ui.back(true) end)==false then return end
-        if model.leaving then model.leaving(ui.page) end
+        if not force and model.before_leave and model.before_leave(ui.page)==false then return end
         local page = table.remove(ui.stack)
         if page then show_page(page,-1) else ui.close() end
     end
@@ -1303,26 +1302,22 @@ return function(model)
             m=metrics(); m.top,m.shell=0,21
         end
         local inner=right-left-2*m.edge
-        local docked
-        for _,row in ipairs(rows) do if row.docked then docked=row end end
         local foot_text=not small and model.compact and model.footer and model.footer()
         local arrange=not small and not editing and model.arrange and model.arrange.active(ui.page) and model.arrange
-        local buttons=not small and (editing and not editing.live or foot_text or docked or save_row or arrange)
+        local buttons=not small and (editing and not editing.live or foot_text or save_row or arrange)
         local hints=not buttons and ui.keyed and model.hints and model.hints(ui.page)
         local foot=small and 0 or buttons and 44 or hints and 34 or m.edge
-        local fixed=model.sizable and place_now.height and math.max(200,math.min(place_now.height,room.bottom-min_top))
+        local fixed=model.sizable and place_now.height and math.min(frame.height(place_now,h),room.bottom-min_top)
         local available=math.max(m.step*2,(fixed or math.min(h*(model.compact and .76 or .82)-min_top,max_bottom-min_top))-m.top-foot)
 
         -- Every row has its own height, and a gap above it where a new card starts.
         local tall,gaps,places,parts={},{},{},{}
         local function in_card(row)
-            return row.inside or not (row.grab or row.heading or row.cells or row.primary or row.button or row.plain or row.docked or row.search)
+            return row.inside or not (row.grab or row.heading or row.cells or row.primary or row.button or row.plain or row.search)
         end
         for i,row in ipairs(rows) do
             local before=rows[i-1]
-            -- A docked row is the last one. It is drawn only as the footer button, where the keyboard reaches it too.
-            if row.docked then tall[i],gaps[i]=0,0
-            elseif row.heading then tall[i],gaps[i]=m.head,before and 2 or 0
+            if row.heading then tall[i],gaps[i]=m.head,before and 2 or 0
             else
                 if row.cells then
                     -- Buttons of the row above share its card, with a margin around them.
@@ -1417,7 +1412,6 @@ return function(model)
         local edge=right-m.edge
         local y=top+m.top
         local last=last_row(mem.top)
-        if rows[last] and rows[last].docked then last=last-1 end
         -- A label whose rows start further down would only be a loose word at the edge.
         while last>mem.top and rows[last].heading and rows[last+1] do last=last-1 end
         local card
@@ -1636,10 +1630,6 @@ return function(model)
         elseif foot_text then
             foot_button(pane,edge,"later",model.footer_run or ui.close,foot_text..((ui.keyboard or model.quiet) and "" or " · Tab for keys"),
                 model.footer_tip or "Keep this update for later and let mpv continue.")
-        elseif docked then
-            foot_button(pane,half-4,"cancel",function() ui.back(true) end,"Cancel","Discard the unsaved preview.")
-            local apply=foot_button(half+4,edge,"apply",docked.run,docked.label,docked.tip)
-            apply.primary,apply.focused=true,rows[mem.focus]==docked
         elseif save_row then
             -- Save stays in view while a long entry scrolls.
             foot_button(pane,half-4,"leave",ui.escape,"Back","Return to the previous page. Your edits stay here until the panel closes.")
@@ -1830,14 +1820,14 @@ return function(model)
     ui.leave=ui.escape
     -- Closes from any page. The model can hold it, for example to ask about unapplied edits.
     function ui.shut()
-        if not model.before_close or model.before_close(ui.close)~=false then ui.close() end
+        ui.close()
     end
 
     -- Tab jumps to the next group: past a heading, or from one card or block of buttons to the next.
     function ui.next_group()
         if dropdown or not ui.open then return end
         local rows,mem=model.rows(ui.page),ui.memory[ui.page]
-        local function block(row) return row.cells or row.button or row.primary or row.docked end
+        local function block(row) return row.cells or row.button or row.primary end
         local apart=false
         for n=1,#rows do
             local i=(mem.focus+n-1)%#rows+1
@@ -2006,7 +1996,7 @@ return function(model)
         if event=="hover" and model.entered and motion.target("near")>0 then model.entered() end
         if frame.held() then
             if event=="hover" then
-                if frame.drag(x,y,layout.room) then
+                if frame.drag(x,y,layout.room,layout.h) then
                     if pressed then touch("press:"..pressed,0,"press"); pressed=nil end
                     clear_hover(true)
                     ui.draw()
@@ -2152,7 +2142,7 @@ return function(model)
             cancel_dropdown_timer()
             pressed=target and target.fn and key or nil
             if pressed then touch("press:"..key,1,"press") end
-            if pressed and target.grab then
+            if pressed and target.grab and target.grab.over then
                 carry={key=key,page=ui.page,grab=target.grab,over=target.grab.name,from_x=x,from_y=y,off_x=x-target.x,off_y=y-target.y}
             end
             if pressed and not in_popup and type(target.id)=="number" then
@@ -2270,6 +2260,7 @@ return function(model)
                 for key,delta in pairs({UP=-1,LEFT=-1,DOWN=1,RIGHT=1}) do
                     bind("Shift+"..key,function() if model.arrange.active(ui.page) then model.arrange.move(delta) end end,{repeatable=true})
                 end
+                if model.undo then bind("Ctrl+z",model.undo) end
                 bind("DEL",function() if model.arrange.active(ui.page) then model.arrange.hide() end end)
             end
             bind("ENTER",function() activate() end)
@@ -2441,6 +2432,7 @@ return function(model)
         ui.open,ui.hidden,ui.from=true,nil,from
         page=page or back and ui.page or model.resume and model.resume() and ui.resume or nil
         ui.page=page or "Menu"
+        if not back then frame.forget() end
         if not back then ui.stack=page and not model.quiet and {"Menu"} or {} end
         ui.keyed=not model.quiet or nil
         motion.set("page",1); motion.set("hint",0)

@@ -156,7 +156,7 @@ namespace mpvrp
                     for (const auto& [part, size] : val.items())
                         if (part.size()>64 || !(size=="small" || size=="medium" || size=="large")) return false;
                 }
-                else if (key!="magnetic" && key!="lift" && key!="resume" && key!="lock_place" && key!="lock_size") return false;
+                else if (key!="magnetic" && key!="lift" && key!="resume" && key!="lock_place" && key!="lock_size" && key!="lock_layout" && key!="lock_all" && key!="remember") return false;
                 else if (!val.is_boolean()) return false;
             }
             if (category == "match" && !((key == "id" && val.is_number_integer() && val > 0 && val <= INT32_MAX)

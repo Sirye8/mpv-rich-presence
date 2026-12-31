@@ -99,7 +99,7 @@ FIELDS = {
                         lambda value: strings(value) and len(value) <= 40 and all(len(item) <= 64 for item in value)),
         "home_sizes": lambda value: isinstance(value, dict) and len(value) <= 40 and all(
             len(part) <= 64 and size in ("small", "medium", "large") for part, size in value.items()),
-        **dict.fromkeys("magnetic lift resume lock_place lock_size".split(), bool),
+        **dict.fromkeys("magnetic lift resume remember lock_place lock_size lock_layout lock_all".split(), bool),
     },
     "folder-filter": {"mode": {"disabled", "whitelist", "blacklist"}, "folders": strings},
     "recognition-options": {**dict.fromkeys(("tv_rules", "sidecar_metadata", "confirm_fingerprint"), bool),

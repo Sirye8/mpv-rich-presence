@@ -592,14 +592,41 @@ static void publish_ask_offer(rich_presence_state& state, const nlohmann::json& 
     state.ask_offer = std::move(id);
 }
 
-// Opens the saved data on first use, then reads the rules. When another window holds the database
-// at startup this throws; the main loop calls it again until it succeeds.
+// Remembers what a settings record held before a change from the panel, so it can be undone.
+static void remember_change(rich_presence_state& state, const std::string& category, const std::string& scope, nlohmann::json before)
+{
+    // Where new settings are saved is not a setting someone wants back.
+    if (category == "save-scopes" || state.store->get(category, scope) == before) return;
+    if (state.undo.size() == 40) state.undo.erase(state.undo.begin());
+    state.undo.push_back({category, scope, std::move(before), chrono::steady_clock::now()});
+    tell_panel(state, "saved", {{"category", category}});
+}
+
+// Takes back the last change. One click can write more than one record, and turning the wheel writes many,
+// so whatever was saved in one go is taken back in one go.
+static bool undo_change(rich_presence_state& state)
+{
+    if (state.undo.empty()) return false;
+    auto time = state.undo.back().time;
+    while (!state.undo.empty() && time - state.undo.back().time < chrono::milliseconds(300))
+    {
+        auto change = std::move(state.undo.back());
+        state.undo.pop_back();
+        time = change.time;
+        if (change.before.empty()) state.store->clear(change.category, change.scope);
+        else state.store->put(change.category, change.scope, change.before);
+    }
+    return true;
+}
+
 // Prompts look like the panel, which may not have been opened yet.
 static void tell_look(const rich_presence_state& state)
 {
     if (state.store) tell_panel(state, "look", {{"theme", state.store->get("panel-theme", "global")}, {"look", state.store->get("panel-options", "global")}});
 }
 
+// Opens the saved data on first use, then reads the rules. When another window holds the database
+// at startup this throws; the main loop calls it again until it succeeds.
 static void connect_store(rich_presence_state& state)
 {
     if (!state.store)
@@ -650,8 +677,6 @@ static void handle_client_message(rich_presence_state& state, mpv_event_client_m
                 state.snapshot_request = req.value("nonce", std::string("menu"));
                 state.panel_page = req.value("page",std::string("Menu"));
                 state.panel_records = req.value("records", std::string{});
-                state.replace_draft = req.value("replace",false);
-                state.preview = req.value("draft", nlohmann::json::object());
                 return;
             }
             if (action == "setup")
@@ -845,6 +870,13 @@ static void handle_client_message(rich_presence_state& state, mpv_event_client_m
                 }
                 state.look_again = state.ask_services = true;
             }
+            else if (action == "undo" && state.store)
+            {
+                if (!undo_change(state)) return;
+                read_profiles(state);
+                tell_look(state);
+                tell_panel(state, "saved", {{"undone", true}});
+            }
             else if ((action == "apply" || action == "clear") && state.store)
             {
                 const auto category = req.at("category").get<std::string>();
@@ -852,6 +884,7 @@ static void handle_client_message(rich_presence_state& state, mpv_event_client_m
                     category=="watch-retention" || category=="save-scopes" || category=="anilist-updates" || category=="panel-options" ||
                     category=="recognition-prompt" || category=="personal-videos")
                 {
+                    auto before = state.store->get(category,"global");
                     if (action == "clear")
                     {
                         auto saved = state.store->get(category,"global");
@@ -875,6 +908,7 @@ static void handle_client_message(rich_presence_state& state, mpv_event_client_m
                         else state.store->save(category,"global",values);
                     }
                     if (category=="recognition-options" || category=="recognition-prompt" || category=="personal-videos") read_profiles(state);
+                    remember_change(state,category,"global",std::move(before));
                     return;
                 }
                 if (category != "appearance" && category != "match" && category != "privacy" && category != "exclude" && category != "sources" && category != "tracking" && category != "scrobbling") return;
@@ -887,6 +921,7 @@ static void handle_client_message(rich_presence_state& state, mpv_event_client_m
                     scope = "folder:" + folder;
                 }
                 else if (scope != "global") return;
+                auto before = state.store->get(category,scope);
                 if (action == "clear")
                 {
                     if (category == "privacy") state.hidden_file = true;
@@ -919,9 +954,17 @@ static void handle_client_message(rich_presence_state& state, mpv_event_client_m
                         for (auto& [key, level] : patch.items()) if (key.ends_with("_layout")) migrate(level);
                     }
                     if (category == "appearance" && req.value("replace",false)) state.store->put(category,scope,patch);
-                    else state.store->save(category, scope, patch);
+                    else
+                    {
+                        // A preset chosen for one media layout replaces what that layout had.
+                        for (const auto& [key, level] : patch.items())
+                            if (category == "appearance" && key.ends_with("_layout") && level.is_object() && level.contains("preset"))
+                                state.store->save(category, scope, {{key, nullptr}});
+                        state.store->save(category, scope, patch);
+                    }
                 }
                 read_profiles(state);
+                remember_change(state,category,scope,std::move(before));
             }
             else return;
 
@@ -1779,13 +1822,6 @@ auto mpv_open_cplugin_impl(mpv_handle* ctx) -> int
         if (state.privacy.value("mode", std::string("full")) == "generic") options = {{"preset", "private"}};
         if (!state.snapshot_request.empty())
         {
-            auto draft = state.replace_draft && state.privacy.value("mode",std::string("full")) != "generic" ? nlohmann::json::object() : options;
-            if (valid_settings("appearance",state.preview) && state.privacy.value("mode", std::string("full")) != "generic")
-            {
-                for (const auto& [key,value] : state.preview.items())
-                    if (key.ends_with("_layout") && value.is_object() && value.contains("preset")) draft.erase(key);
-                draft.merge_patch(state.preview);
-            }
             auto account = state.store ? state.store->tracking_account() : nlohmann::json::object();
             auto episode_watch = nlohmann::json::object();
             const auto viewer = profile_store::viewer_key(account);
@@ -1871,7 +1907,7 @@ auto mpv_open_cplugin_impl(mpv_handle* ctx) -> int
                     state.store->record_counts() : nlohmann::json::object()},
                 {"records",state.store && !state.panel_records.empty() ? state.store->records(state.panel_records) : nlohmann::json::array()},
                 {"reason", discord_status(state, currently_active, is_ready)},
-                {"card", format_activity(media, draft)}, {"nonce", state.snapshot_request}
+                {"card", format_activity(media, options)}, {"nonce", state.snapshot_request}
             }.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
             const char* args[] = {"script-message-to", "mpv_rich_presence", "snapshot", snapshot.c_str(), nullptr};
             mpv_command(state.mpv, args);

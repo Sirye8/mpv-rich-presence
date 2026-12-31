@@ -295,7 +295,9 @@ return function(menu)
 
     -- The page where the home page is arranged. Everything on it can be dragged.
     home.arrange={}
+    local function locked() return look().lock_layout or look().lock_all end
     local function grab(group,name)
+        if locked() then return {name=name,group=group} end
         return {name=name,group=group,
             over=function(other) reorder(group,name,place_of(group,other)) end,
             drop=save_order}
@@ -349,7 +351,7 @@ return function(menu)
     -- Moves the selected thing one place, for the keyboard.
     function home.arrange.move(delta)
         local grab,mem=selected()
-        if not grab then return end
+        if not grab or locked() then return end
         local to=place_of(grab.group,grab.name)+delta
         if to<1 or to>#groups[grab.group] then return end
         reorder(grab.group,grab.name,to)
@@ -365,7 +367,7 @@ return function(menu)
     end
     function home.arrange.hide()
         local grab=selected()
-        if not grab then return end
+        if not grab or locked() then return end
         local list={}
         for _,name in ipairs(look().home_hidden or {}) do if name~=grab.name then list[#list+1]=name end end
         if not hidden(grab.name) then list[#list+1]=grab.name end
@@ -376,7 +378,7 @@ return function(menu)
     local function sized(grab) return grab.group=="section" and "Sections" or grab.name end
     function home.arrange.size()
         local grab=selected()
-        if not grab then return end
+        if not grab or locked() then return end
         local sizes={}
         for name,size in pairs(look().home_sizes or {}) do sizes[name]=size end
         sizes[sized(grab)]=next_size[size_of(sized(grab))]
@@ -386,11 +388,22 @@ return function(menu)
     -- The buttons at the bottom work on what is selected.
     function home.arrange.foot()
         local grab=selected()
+        if locked() then
+            return {
+                {label="Unlock",run=function()
+                    menu.keep_look({lock_layout=false})
+                    if look().lock_all then menu.keep_look({lock_all=false}) end
+                    menu.ui().draw()
+                end,tip=look().lock_all and "Turn off Lock everything, so the panel and this page can be changed again." or "Allow changes to this page again."},
+                {label="Done",run=function() menu.ui().back() end,primary=true,tip="Return to the previous page."},
+            }
+        end
         local changed=look().home_order or look().home_hidden or look().home_sizes
         return {
             {label=grab and hidden(grab.name) and "Show" or "Hide",run=grab and home.arrange.hide,tip="Hide the selected item from the home page, or bring it back. Search still finds everything. Key: Delete."},
             {label=grab and "Size: "..size_names[size_of(sized(grab))] or "Size",run=grab and home.arrange.size,tip="Change the size of the selected item: small, medium or large. Key: plus."},
             {label="Reset",run=changed and function() menu.reset_look("home_order","home_hidden","home_sizes"); menu.ui().draw() end or nil,tip="Bring back the original home page."},
+            {label="Lock",run=function() menu.keep_look({lock_layout=true}); menu.ui().draw() end,tip="Keep this page as it is, so nothing is dragged by accident."},
             {label="Done",run=function() menu.ui().back() end,primary=true,tip="Return to the previous page. Changes are already saved."},
         }
     end

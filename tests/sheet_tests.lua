@@ -197,21 +197,6 @@ local function verify()
     assert(not paint:find("→",1,true) and paint:find("\\p3}m ",1,true),"An arrow was drawn as text")
     changes.close()
 
-    -- A docked row shows only as the footer button, and the keyboard still reaches and runs it.
-    local applied=0
-    local docked=sheet({sections={},animate=false,rows=function()
-        return {{id="first",label="First",run=function() end},{id="apply",label="Apply",run=function() applied=applied+1 end,docked=true}}
-    end,refresh=function() end,closed=function() end})
-    docked.show("Appearance")
-    local shown=0
-    for _,item in ipairs(docked.hits) do if item.title=="Apply" then shown=shown+1; assert(item.key=="apply" and not item.focused) end end
-    assert(shown==1,"Apply was drawn twice")
-    bindings.END()
-    for _,item in ipairs(docked.hits) do if item.key=="apply" then assert(item.focused,"The keyboard did not reach Apply") end end
-    bindings.ENTER()
-    assert(applied==1)
-    docked.close()
-
     -- Tab goes from one group to the next and around.
     local grouped=sheet({sections={},animate=false,rows=function()
         local function run() end
@@ -451,16 +436,6 @@ local function verify()
     bindings.ENTER()
     assert(chosen==3,"Rows with the same title moved focus to another result")
     same_ui.close()
-    -- The menu key on an open panel closes it only when the model allows.
-    local may_close=false
-    local guarded=sheet({sections={},animate=false,rows=same_titles,refresh=function() end,closed=function() end,
-        before_close=function(close) return may_close end})
-    guarded.show("Results")
-    guarded.show()
-    assert(guarded.open,"The menu key closed the panel without asking")
-    may_close=true
-    guarded.show()
-    assert(not guarded.open,"The menu key did not close the panel")
     -- Footer text from the model is escaped, so braces in it cannot start ASS tags.
     local braced=sheet({sections={},animate=false,compact=true,rows=same_titles,refresh=function() end,
         closed=function() end,footer=function() return "Later {\\b1}" end,position=function() return "top-right" end})
@@ -545,25 +520,29 @@ local function verify()
     find("Panel look","Blur method").run()
     select_choice("gaussian")
     assert(applied.values.preset=="custom" and applied.values.method=="gaussian")
-    -- Leaving Appearance with unapplied edits asks first; Discard continues to the next page.
-    assert(model.before_leave("Appearance",function() end)==true,"An empty draft should leave without asking")
+    -- Card edits are saved as they are made, and shown at once without waiting for the plugin.
     find("Card text","Release group").run()
-    local left=false
-    assert(model.before_leave("Appearance",function() left=true end)==false,"Unapplied edits left without asking")
-    assert(find("Unapplied changes","Apply and leave") and find("Unapplied changes","Keep editing"))
-    find("Unapplied changes","Discard changes").run()
-    assert(left and model.before_leave("Appearance",function() end)==true,"Discard did not clear the draft")
-    find("Card text","Episode").run()
-    model.before_leave("Appearance",function() left="applied" end)
-    find("Unapplied changes","Apply and leave").run()
-    assert(left=="applied" and applied.category=="appearance" and applied.values.episode==false,"Apply and leave did not save the draft")
-    -- Closing with the menu key asks about edits made on any card page, not only Appearance itself.
-    assert(model.before_close and model.before_close(function() end)==true,"Closing with no edits should not ask")
-    find("Card text","Release group").run()
-    local closed_panel=false
-    assert(model.before_close(function() closed_panel=true end)==false,"The menu key discarded unapplied edits")
-    find("Unapplied changes","Discard changes").run()
-    assert(closed_panel and model.before_close(function() end)==true,"Discard did not close the panel")
+    assert(applied.category=="appearance" and applied.scope=="global" and applied.values.group==false and not applied.replace)
+    assert(find("Card text","Release group").toggle==false,"The saved edit was not shown")
+    find("Appearance","Media layout").run()
+    select_choice("anime")
+    find("Appearance","Preset").run()
+    select_choice("clean")
+    assert(applied.values.anime_layout.preset=="clean" and not applied.replace,"A layout preset replaced the whole card")
+    find("Appearance","Media layout").run()
+    select_choice("all")
+    find("Appearance","Preset").run()
+    select_choice("clean")
+    assert(applied.values.preset=="clean" and applied.replace)
+    menu.update(initial)
+    -- Locks: one for everything hides the single ones.
+    find("Panel look","Lock everything").run()
+    assert(applied.values.lock_all==true and not find("Panel look","Lock size") and model.place().lock_size)
+    find("Panel look","Lock everything").run()
+    assert(applied.values.lock_all==false and find("Panel look","Lock home page") and not model.place().lock_size)
+    find("Panel look","Remember position").run()
+    assert(applied.values.remember==false)
+    menu.update(initial)
     -- Last.fm: account, current scrobble, love, queue and scoped scrobbling settings.
     menu.update({session=8,scrobble_allowed=true,scrobbling={enabled=true},lastfm={
         account={name="listener",url="https://www.last.fm/user/listener",persistent=true},
@@ -1255,11 +1234,20 @@ local function verify()
         assert(values.home_sizes.Sharing=="large" and item("row:Sharing").r-item("row:Sharing").x>width*1.4)
         bindings.DEL()
         assert(values.home_hidden[1]=="Sharing" and item("row:Sharing"),"A hidden tile has to stay on this page")
-        item("arrange:4").fn()
+        item("arrange:5").fn()
         assert(panel.page=="Menu" and not item("row:Sharing") and item("row:Scrobbling"),"The hidden tile is still on the home page")
         item("header").fn()
         item("arrange:3").fn()
         assert(cleared.category=="panel-options" and #cleared.fields==3)
+        -- A locked page stays as it is until it is unlocked.
+        item("arrange:4").fn()
+        assert(values.lock_layout==true and item("arrange:1").title=="Unlock")
+        local locked=item("row:Tracking").x
+        values.home_order=nil
+        drag("row:Tracking","row:This window"); bindings.DEL(); bindings["+"]()
+        assert(math.abs(item("row:Tracking").x-locked)<1 and not values.home_order,"A locked home page changed")
+        item("arrange:1").fn()
+        assert(values.lock_layout==false)
         -- Letting go outside of anything puts it back.
         local before=item("row:Tracking").x
         to(item("row:Tracking")); mouse("mbtn_left")[3]()
@@ -1338,6 +1326,33 @@ local function verify()
         for _=1,2 do mouse("mbtn_left")[3](); mouse("mbtn_left")[4](); clock=clock+.1 end
         assert(resets[1]=="size","A double click on an edge did not reset the size")
         framed.close()
+        -- A place that is not remembered lasts until the panel closes. The size is kept.
+        place={remember=false,x=1000,y=1000}
+        framed.show("Test"); clock=clock+2; framed.draw()
+        local home=framed.bounds()
+        assert(same(home.left,12),"A saved place was used although it should not be remembered")
+        local away=drag(home.left+60,home.top+12,home.left+360,home.top+92)
+        assert(same(away.left,home.left+300) and place.x==1000,"The panel did not stay where it was dragged")
+        clock=clock+5; framed.draw()
+        assert(same(framed.bounds().left,home.left+300))
+        framed.close(); clock=clock+2; framed.show("Test"); clock=clock+2; framed.draw()
+        assert(same(framed.bounds().left,home.left),"The panel did not open in its usual place")
+        framed.close()
+        -- A hand-made place and size keep their share of the window, whatever its size.
+        place={x=700,y=300,width=500,height=400}
+        local old_width,old_height=width,height
+        local shares={}
+        for i,window in ipairs({{1280,720},{2560,1440},{3840,2160},{960,540}}) do
+            width,height=window[1],window[2]
+            framed.show("Test"); clock=clock+2; framed.draw()
+            local at=framed.bounds()
+            local unit=height/paint_height/height
+            shares[i]={at.left*unit,at.top*unit,at.right*unit,at.bottom*unit}
+            assert(at.right*unit*height<=width and at.bottom*unit<=1)
+            for n=1,4 do assert(math.abs(shares[i][n]-shares[1][n])<.03,"The panel changed its share of a "..width.." window: "..shares[i][n].." instead of "..shares[1][n]) end
+            framed.close(); clock=clock+2
+        end
+        width,height=old_width,old_height
     end
 
     -- The not-sure prompt and the shared pill, with the real sheet.

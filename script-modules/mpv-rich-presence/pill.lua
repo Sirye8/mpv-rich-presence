@@ -26,7 +26,7 @@ return function(make_sheet, options)
             theme=function() return options.panel_theme and options.panel_theme(theme) end,
             motion=function() return options.motion_of and options.motion_of(look) end,
             avoid=function() return options.panel_bounds and options.panel_bounds() end,
-            place=function() return M.shared() and {x=look.pill_x,y=look.pill_y,lock_place=look.lock_place} or {lock_place=true} end,
+            place=function() return M.shared() and {x=look.pill_x,y=look.pill_y,remember=look.remember,lock_place=look.lock_place or look.lock_all} or {lock_place=true} end,
             save_place=function(values)
                 look.pill_x,look.pill_y=values.x,values.y
                 if options.save_look then options.save_look({pill_x=values.x,pill_y=values.y}) end
@@ -87,27 +87,28 @@ return function(make_sheet, options)
     local said={}
     local function stay()
         if timer then timer:kill() end
-        timer=mp.add_timeout(said.action and 8 or 4,function() timer=nil; M.close(message) end)
+        timer=mp.add_timeout(said.actions and 8 or 4,function() timer=nil; M.close(message) end)
     end
     message=M.sheet({name="message",quiet=true,
         rows=function() return {} end,
         small=function()
-            return {text=said.text or "",glyph=said.glyph or "share",run=function() M.close(message) end,tip="Dismiss",
-                actions=said.action and {{label=said.action.label,primary=true,tip=said.action.tip,run=function()
-                    local run=said.action.run
-                    M.close(message)
-                    run()
-                end}} or nil}
+            return {text=said.text or "",glyph=said.glyph or "share",run=function() M.close(message) end,
+                actions=said.actions}
         end,
         entered=function() if timer then stay() end end,
         closed=function() if timer then timer:kill(); timer=nil end end},1,function() return "top-right" end)
+    -- With an action, or a few of them in a list. The first is the main one.
     function M.message(text,action,glyph)
         local w,h=mp.get_osd_size()
         if not w or w<=0 or h<=0 then return false end
         local list=places[M.shared() and "pill" or "top-right"] or {}
         local top=list[#list]
         if top and top~=message and not (top.small and top.small()) then return false end
-        said={text=text,action=action,glyph=glyph}
+        local actions={}
+        for i,one in ipairs(action and (action[1] and action or {action}) or {}) do
+            actions[i]={label=one.label,tip=one.tip,primary=i==1,run=function() M.close(message); one.run() end}
+        end
+        said={text=text,actions=actions[1] and actions or nil,glyph=glyph}
         if top==message and message.ui.open then message.ui.draw()
         else
             message.level=top and top.level or 1

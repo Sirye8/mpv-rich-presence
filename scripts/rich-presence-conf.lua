@@ -168,13 +168,16 @@ ok, menu = pcall(function()
     dofile(utils.join_path(modules,"panel_media.lua"))(options,modules,utils)
     local sheet = dofile(utils.join_path(modules,"sheet.lua"))
     local help = dofile(utils.join_path(modules,"menu_help.lua"))
-    options.save_look=function(values) panel({action="apply",category="panel-options",scope="global",values=values}) end
+    options.save_look=function(values)
+        if menu then menu.moved="Pill position" end
+        panel({action="apply",category="panel-options",scope="global",values=values})
+    end
     stage = dofile(utils.join_path(modules,"pill.lua"))(sheet,options)
     pick = dofile(utils.join_path(modules,"pick.lua"))(stage,panel)
     ask = dofile(utils.join_path(modules,"ask.lua"))(stage,panel,function(id)
         options.open_url("https://anilist.co/anime/"..id)
     end)
-    options.prompt_bounds=stage.bounds
+    options.prompt_bounds,options.message=stage.bounds,stage.message
     options.pick_title=pick.open
     local panel_sheet=dofile(utils.join_path(modules,"menu.lua"))(sheet,panel,options,help)
     options.panel_bounds=panel_sheet.bounds
@@ -195,6 +198,10 @@ if ok then
     mp.register_script_message("look",function(raw)
         local data=utils.parse_json(raw)
         if data then stage.update(data.theme,data.look) end
+    end)
+    mp.register_script_message("saved",function(raw)
+        local data=utils.parse_json(raw)
+        if data then menu.saved(data.undone) end
     end)
     mp.register_script_message("menu",function(page) menu.show(page) end)
     mp.register_script_message("notice",function(message,page)

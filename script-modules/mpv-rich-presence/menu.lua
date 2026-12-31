@@ -11,9 +11,10 @@ return function(make_sheet, send, options, help)
         {"original","Original"},{"local","Local only"},{"tmdb-movie","TMDB movies"},{"tmdb-tv","TMDB TV"},{"tvmaze","TVmaze"},
         {"wikidata","Wikidata"},{"musicbrainz","MusicBrainz"},{"acoustid","AcoustID"},{"stream","Stream metadata"},
     }
-    local snap, draft, pending = {}, {}, nil
+    local snap, pending = {}, nil
+    local fresh={} -- card edits that were just saved, until the next snapshot has them
     local scopes={}
-    local layout, replace = "all", false
+    local layout = "all"
     local ui
     local themes={
         frosted={background="0C0D13",accent="9CCBFF",opacity=68,blur=true,strength=24,method="frosted"},
@@ -36,10 +37,7 @@ return function(make_sheet, send, options, help)
         audio="Override the card for local audio without a recording match.",video="Override the card for local or unmatched video.",
         movie="Override the card for recognized movies.",tv="Override the card for recognized TV episodes.",
         recording="Override the card for matched music recordings.",stream="Override the card for supported streams."}
-    local function appearance_edit(key,value)
-        draft[key]=value
-        draft.custom=true
-    end
+    local appearance_edit
     local button_sites={off="Off",provider="Matched provider",custom="Custom link",anilist="AniList",
         myanimelist="MyAnimeList",tmdb="TMDB",imdb="IMDb",tvmaze="TVmaze",wikidata="Wikidata",musicbrainz="MusicBrainz",
         lastfm="Last.fm",stream="Stream page",["search-youtube"]="Search on YouTube",["search-google"]="Search on Google",
@@ -82,11 +80,12 @@ return function(make_sheet, send, options, help)
     end
     local function appearance_opts()
         local opts={}
-        if not replace then for k,v in pairs(snap.appearance or {}) do opts[k]=v end end
+        for k,v in pairs(snap.appearance or {}) do opts[k]=v end
         local saved=opts[layout.."_layout"] or {}
         if saved.preset then opts={} end
         for k,v in pairs(saved) do opts[k]=v end
-        for k,v in pairs(draft) do opts[k]=v end
+        if fresh.preset then opts={} end
+        for k,v in pairs(fresh) do opts[k]=v end
         return opts
     end
     -- Placeholders that the card can fill for each media layout (see format_activity in activity.cpp).
@@ -99,11 +98,11 @@ return function(make_sheet, send, options, help)
         channel="Stream channel.",year="Release year.",details="The card's first text line before templates.",
         state="The card's second text line before templates.",status="Playback status, such as Playing or Paused (01:23).",
         plays="Your Last.fm play count for this track. Needs a connected Last.fm account.",loved="Shows Loved when you loved this track on Last.fm.",site="Name of the site the button links to."}
-    -- Pages that edit or show the Appearance draft, so the preview includes unapplied changes.
-    local draft_pages={Appearance=true,["Card preview"]=true,["Card buttons"]=true,["Button 1"]=true,["Button 2"]=true,
+    -- Pages that edit the card or show how it looks.
+    local card_pages={Appearance=true,["Card preview"]=true,["Card buttons"]=true,["Button 1"]=true,["Button 2"]=true,
         ["Edit text"]=true,["Card text"]=true,["Artwork & badge"]=true,["Timer & pause"]=true,["Card links"]=true}
     local timer_names={progress="Progress",remaining="Remaining",session="Session",off="Off"}
-    local text_target, unapplied, search_provider
+    local text_target, search_provider
     local search_names={anilist="AniList",["tmdb-movie"]="TMDB movies",["tmdb-tv"]="TMDB TV",tvmaze="TVmaze",musicbrainz="MusicBrainz",
         myanimelist="MyAnimeList"}
     local search_help={anilist="Anime titles. Choosing a result pins its AniList ID.",
@@ -337,13 +336,15 @@ return function(make_sheet, send, options, help)
     end
     local reset_look,keep_look
     local function save_options(values) request("apply",{category="panel-options",values=values}) end
-    local function edits()
-        return layout=="all" and draft or {[layout.."_layout"]=draft}
+    -- What was changed, in the words of the row that changed it.
+    local function changed_name(page)
+        if page=="Edit home" then return "Home page" end
+        local mem=ui.memory and ui.memory[ui.page]
+        local id=mem and tostring(mem.id or "") or ""
+        return id~="" and page~="Confirm" and not id:match("^Confirmation") and id:gsub(" #%d+$","") or page_name(page)
     end
     local function refresh()
-        local preview=draft_pages[ui.page]
-        request("snapshot",{nonce="menu",page=ui.page,records=category_for(ui.page),
-            replace=preview and replace and layout=="all",draft=preview and edits() or nil})
+        request("snapshot",{nonce="menu",page=ui.page,records=category_for(ui.page)})
     end
     local function service(op,args)
         args=args or {}; args.op=op
@@ -441,14 +442,24 @@ return function(make_sheet, send, options, help)
         if reason:match("^Saved data") or reason:match("application ID") then return "error" end
         if reason:match("^Waiting") then return "warn" end
     end
-    local function pick(page) if page=="Appearance" then draft={}; replace=false end; ui.push(page) end
+    -- Card edits are saved as they are made, like every other setting.
+    local function save_card(values,replace)
+        local target=get_scope("Appearance")
+        if not require_scope(target) then return false end
+        for key,value in pairs(values) do fresh[key]=value end
+        request("apply",{category="appearance",scope=target,replace=replace and layout=="all",
+            values=layout=="all" and values or {[layout.."_layout"]=values}})
+        return true
+    end
+    appearance_edit=function(key,value) return save_card({[key]=value,custom=true}) end
+    local function pick(page) ui.push(page) end
     local function rows(page)
         local list={}
         local scope=get_scope(page)
         local function apply(cat,values,target)
             target=target or scope
             if not require_scope(target) then return false end
-            request("apply",{category=cat,values=values,scope=target,replace=cat=="appearance" and replace and layout=="all"})
+            request("apply",{category=cat,values=values,scope=target})
             refresh()
             return true
         end
@@ -497,6 +508,7 @@ return function(make_sheet, send, options, help)
             local item=row(label.."   "..value,fn)
             item.toggle=v
             item.tip=help(label,page,true,{"On","Off"},value)
+            return item
         end
         -- Shown while progress is sent one episode at a time, with a way to stop after the current one.
         local function step_rows()
@@ -511,12 +523,11 @@ return function(make_sheet, send, options, help)
             choice("Save for",{"global","folder","file"},scope,function(v)
                 scopes[page]=v
                 request("apply",{category="save-scopes",values={[page]=v},scope="global"})
-                if v~=scope and page=="Appearance" then draft={}; replace=false end
                 refresh()
             end, nil, {global="Global",folder="Folder",file="File"},scope_available)
         end
         local function toggle(label,key,default)
-            local v=draft[key]
+            local v=fresh[key]
             local opts=snap.appearance or {}
             if v==nil and layout~="all" then v=(opts[layout.."_layout"] or {})[key] end
             if v==nil then v=opts[key] end
@@ -687,7 +698,7 @@ return function(make_sheet, send, options, help)
             if snap.fingerprint_available then
                 row("Fingerprint this file",function() start_search("acoustid") end)
             end
-            opens(row("View outgoing card",function() draft={}; replace=false; ui.push("Card preview") end))
+            opens(row("View outgoing card",function() ui.push("Card preview") end))
             row("Pick the title",snap.has_file and options.pick_title or nil)
             opens(row("Correct match",function() pick("Recognition & folders") end))
             if snap.allowed and (snap.match or 0)>0 then
@@ -822,10 +833,10 @@ return function(make_sheet, send, options, help)
             opens(row("Preview   "..(card.name or "mpv").." · "..(card.state or card.details or ""),function() ui.push("Card preview") end))
             scope_row()
             choice("Media layout",{"all","anime","audio","video","movie","tv","recording","stream"},layout,function(v)
-                layout=v; draft={}; replace=false; refresh()
+                layout,fresh=v,{}; refresh()
             end,nil,layout_names,nil,layout_help)
             choice("Preset",{"original","clean","detailed","private"},opts.preset or "original",function(v)
-                replace=true; draft={preset=v}
+                fresh={}; save_card({preset=v},true)
                 refresh()
             end,opts.custom and "Custom" or nil)
             local private=opts.preset=="private"
@@ -843,28 +854,10 @@ return function(make_sheet, send, options, help)
             row("Reset saved appearance",function()
                 if not require_scope(scope) then return end
                 confirm("Clear appearance overrides for "..scope.." and show the inherited card",function()
-                    request("clear",{category="appearance",scope=scope}); draft={}; replace=false; refresh()
+                    request("clear",{category="appearance",scope=scope}); refresh()
                 end)
             end)
             opens(row("Panel look",function() ui.push("Panel look") end))
-            row("Apply",function()
-                if apply("appearance",edits()) then draft={}; replace=false; ui.back() end
-            end,true).docked=true
-        elseif page=="Unapplied changes" then
-            local leave=unapplied
-            row("Your card edits for "..layout_names[layout].." are not saved.",nil,false,nil,"Unapplied summary")
-            row("Apply and leave",function()
-                local target=get_scope("Appearance")
-                if not require_scope(target) then return end
-                request("apply",{category="appearance",values=edits(),scope=target,replace=replace and layout=="all"})
-                draft={}; replace=false; unapplied=nil
-                ui.back(true); if leave then leave() end
-            end,true)
-            row("Discard changes",function()
-                draft={}; replace=false; unapplied=nil
-                ui.back(true); if leave then leave() end; refresh()
-            end)
-            row("Keep editing",function() unapplied=nil; ui.back(true) end)
         elseif page=="Last.fm" then
             local lastfm_state=snap.lastfm or {}
             local profile=lastfm_state.account or {}
@@ -1020,7 +1013,7 @@ return function(make_sheet, send, options, help)
                 reset_look("x","y")
                 if v=="config" then request("clear",{category="panel",scope="global",field="position"}); refresh()
                 else apply("panel",{position=v},"global") end
-            end,(snap.panel_options or {}).x and "Moved by hand" or position=="config" and "Config · "..config_position or nil)
+            end,(snap.panel_options or {}).x and (snap.panel_options or {}).remember~=false and "Moved by hand" or position=="config" and "Config · "..config_position or nil)
             local config=theme_settings()
             local function save(values,reset)
                 request("apply",{category="panel-theme",values=values,replace=reset})
@@ -1086,8 +1079,19 @@ return function(make_sheet, send, options, help)
             measure("Zoom","zoom",60,200,"%","100%")
             measure("Panel width","width",280,1200,"","Automatic")
             measure("Panel height","height",200,2400,"","Automatic")
-            switch("Lock position",placed.lock_place==true,function() keep_look({lock_place=placed.lock_place~=true}); refresh() end)
-            switch("Lock size",placed.lock_size==true,function() keep_look({lock_size=placed.lock_size~=true}); refresh() end)
+            local function option(name,key,standard)
+                local on=placed[key]
+                if on==nil then on=standard end
+                return switch(name,on,function() keep_look({[key]=not on}); refresh() end)
+            end
+            option("Remember position","remember",true)
+            option("Lock everything","lock_all",false)
+            -- With everything locked, the single locks have nothing to add.
+            if not placed.lock_all then
+                option("Lock position","lock_place",false)
+                option("Lock size","lock_size",false)
+                option("Lock home page","lock_layout",false)
+            end
             local changed=placed.x or placed.width or placed.height or placed.zoom or placed.pill_x
             row("Reset size and place",changed and function() reset_look("x","y","width","height","zoom","pill_x","pill_y"); refresh() end or nil)
             heading("Prompts")
@@ -1096,7 +1100,7 @@ return function(make_sheet, send, options, help)
                 {pill="In one pill",corners="In own corners"})
             if look.prompts~="corners" then
                 choice("Pill place",{"top-left","top-center","top-right","bottom-left","bottom-center","bottom-right"},look.pill_place or "top-center",
-                    function(v) reset_look("pill_x","pill_y"); save_options({pill_place=v}); refresh() end,look.pill_x and "Moved by hand" or nil)
+                    function(v) reset_look("pill_x","pill_y"); save_options({pill_place=v}); refresh() end,look.pill_x and look.remember~=false and "Moved by hand" or nil)
             end
             heading("Defaults")
             row("Restore panel theme defaults",function()
@@ -2194,7 +2198,16 @@ return function(make_sheet, send, options, help)
         for _,key in ipairs({...}) do if snap.panel_options then snap.panel_options[key]=nil end end
         request("clear",{category="panel-options",fields={...}})
     end
-    ui=make_sheet({sections=sections,sizable=true,place=function() return snap.panel_options or {} end,save_place=keep_look,
+    ui=make_sheet({sections=sections,sizable=true,place=function()
+            local look=snap.panel_options or {}
+            if not look.lock_all then return look end
+            local place=copy(look)
+            place.lock_place,place.lock_size=true,true
+            return place
+        end,save_place=function(values)
+            ui.moved=values.zoom and "Zoom" or (values.width or values.height) and "Panel size" or "Panel position"
+            keep_look(values)
+        end,
         reset_place=function(what) if what=="size" then reset_look("width","height") else reset_look("x","y") end end,
         search=function() if ui.page=="Menu" then home.search() end end,arrange=home.arrange,
         header_button=function(page)
@@ -2203,10 +2216,10 @@ return function(make_sheet, send, options, help)
         density=function() return (snap.panel_options or {}).density end,motion=function() return options.motion_of(snap.panel_options or {}) end,above=options.prompt_bounds,
         resume=function() return (snap.panel_options or {}).resume==true end,rows=rows,refresh=refresh,notice=notice,scale=options.menu_scale,
         avatar=options.avatar,backdrop=options.backdrop,blur_works=options.blur_works,theme=panel_theme,card_images=options.card_images,covers=options.covers,
-        -- Now playing and the card editing pages show the outgoing card, including unapplied edits.
+        -- Now playing and the card editing pages show the outgoing card.
         card_preview=function(page)
             local card=snap.card or {}
-            if not card.name or not (page=="Now playing" or draft_pages[page]) then return nil end
+            if not card.name or not (page=="Now playing" or card_pages[page]) then return nil end
             return {header=card.type or "Playing",name=card.name,details=card.details,state=card.state,
                 start=tonumber(card.start),["end"]=tonumber(card["end"]),buttons=card.buttons,
                 large_image=type(card.large_image)=="string" and card.large_image:match("^https://") and card.large_image or nil,
@@ -2216,25 +2229,14 @@ return function(make_sheet, send, options, help)
         animate=options.menu_animations,help=help,changed=clear_notice,position=function()
             return snap.panel_position and snap.panel_position~="" and snap.panel_position or config_position
         end,
-        leaving=function(page) if page=="Appearance" then draft={}; replace=false end end,
-        before_leave=function(page,leave)
+        before_leave=function(page)
             if page=="Menu" then
                 if home.clear() then ui.draw(); return false end
-                return true
             end
-            if page~="Appearance" or (next(draft)==nil and not replace) then return true end
-            unapplied=leave
-            ui.push("Unapplied changes")
-            return false
+            return true
         end,
-        -- Card edits can be pending from any card page. A second press on the question closes anyway.
-        before_close=function(close)
-            if (next(draft)==nil and not replace) or ui.page=="Unapplied changes" then return true end
-            unapplied=close
-            ui.push("Unapplied changes")
-            return false
-        end,
-        closed=function() home.clear(); draft={}; drafts={}; pending=nil; clear_notice(); if ui.terminal then mp.set_property("term-status-msg",ui.old_term or "") end end})
+        undo=function() request("undo"); refresh() end,
+        closed=function() home.clear(); drafts={}; pending=nil; clear_notice(); if ui.terminal then mp.set_property("term-status-msg",ui.old_term or "") end end})
     -- The panel opens on the current file, with search one step above it.
     if ui.memory then ui.memory.Menu={focus=1,top=1,id="Now playing"} end
     ui.update=function(value)
@@ -2246,13 +2248,13 @@ return function(make_sheet, send, options, help)
             local kept=same and picked and picked_media
             drafts={[kept or 0]=kept and drafts[kept] or nil}
             if not same then picked=nil; library.page=1 end
-            pending=nil; draft={}; edit_key=key
+            pending=nil; edit_key=key
         end
         if (snap.session~=value.session or (snap.account or {}).generation~=(value.account or {}).generation)
             and ui.dismiss_choices then ui.dismiss_choices(false) end
         -- The rows differ by tracked list, so a page opened before the first snapshot starts at its top.
         if mal_alone()~=((value.account or {}).site=="myanimelist") and ui.memory then ui.memory[ui.page]=nil end
-        snap=value
+        snap,fresh=value,{}
         home.update(value)
         for page,scope in pairs(scopes) do
             if (snap.save_scopes or {})[page]==scope then scopes[page]=nil end
@@ -2273,6 +2275,29 @@ return function(make_sheet, send, options, help)
             last_read=key; service("read",{quiet=true})
         end
         ui.draw()
+    end
+    -- The plugin says when a setting was saved. The pill repeats it and offers to take it back.
+    ui.saved=function(undone)
+        if undone then
+            ui.moved=nil
+            if options.message then options.message("Change undone",nil,"back") end
+            return
+        end
+        local dragged=ui.moved or not ui.open or ui.page=="Edit home"
+        local name=ui.moved or ui.open and changed_name(ui.page) or "Pill position"
+        ui.moved=nil
+        if options.message then
+            -- What was just dragged can be locked right there.
+            local lock=({["Panel position"]="lock_place",["Pill position"]="lock_place",["Panel size"]="lock_size",Zoom="lock_size",["Home page"]="lock_layout"})[name]
+            if (snap.panel_options or {})[lock or ""] or not dragged then lock=nil end
+            options.message(ui.locked and "Locked" or name.." saved",{{label="Undo",tip="Put it back the way it was. In the panel, Ctrl+Z does the same.",run=function()
+                request("undo"); if ui.open then refresh() end
+            end},lock and {label="Lock",tip="Keep it like this, so it cannot be dragged by accident. Panel look has the switch.",run=function()
+                ui.locked=true
+                if ui.open then keep_look({[lock]=true}); refresh() else save_options({[lock]=true}) end
+            end} or nil},"track")
+            ui.locked=nil
+        end
     end
     return ui
 end

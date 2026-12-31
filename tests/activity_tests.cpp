@@ -249,7 +249,7 @@ int main(int argc, char** argv)
     if (valid_settings("panel-theme", {{"contrast","yes"}})) return 1;
     if (!valid_settings("panel-theme", {{"preset","frosted"},{"method","frosted"}})) return 1;
     const json look{{"density","compact"},{"motion","calm"},{"accent","custom"},{"accent_color","FF8800"},{"width",430},{"x",1000},
-        {"home_order",{"Now playing","tiles"}},{"home_sizes",{{"tiles","small"}}},{"lock_size",true}};
+        {"home_order",{"Now playing","tiles"}},{"home_sizes",{{"tiles","small"}}},{"lock_size",true},{"lock_layout",true},{"lock_all",false},{"remember",false}};
     if (!valid_settings("recognition-prompt", json{{"enabled",true},{"level","often"},{"about","videos"},{"start","small"},{"view","grid"},{"titles",5},{"seconds",0},{"hold",false},{"position","bottom-right"}})
         || !valid_settings("personal-videos", json{{"mode","ask"},{"folders",{"D:/Camera"}}})
         || valid_settings("recognition-prompt", json{{"level","always"}}) || valid_settings("recognition-prompt", json{{"seconds",601}})

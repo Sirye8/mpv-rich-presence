@@ -1364,7 +1364,7 @@ class TrackingTests(unittest.TestCase):
         self.worker.propose({"id":1,"generation":"g"},player)
 
     def test_panel_options_wait_for_older_targets(self):
-        options={"density":"compact","home_order":["tiles","Now playing"],"home_sizes":{"tiles":"small"},"width":500,"lock_size":True}
+        options={"density":"compact","home_order":["tiles","Now playing"],"home_sizes":{"tiles":"small"},"width":500,"lock_size":True,"lock_all":False,"remember":False}
         self.worker.put("panel-options","global",options)
         self.worker.put("panel-theme","global",{"preset":"frosted","opacity":70})
         path=self.worker.directory/"v30.json"

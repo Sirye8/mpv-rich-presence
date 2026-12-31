@@ -77,10 +77,11 @@ namespace mpvrp
         nlohmann::json provider = nlohmann::json::object();
         std::string provider_scope;
         nlohmann::json correction = nlohmann::json::object(), tracking = nlohmann::json::object();
-        nlohmann::json preview = nlohmann::json::object();
         std::string snapshot_request, panel_page, panel_records, last_notice;
         std::string ask_offer, ask_payload, dismissed_ask;
-        bool replace_draft = false;
+        // Settings changed from the panel, newest last, as they were before.
+        struct settings_change { std::string category, scope; nlohmann::json before; std::chrono::steady_clock::time_point time; };
+        std::vector<settings_change> undo;
         bool config_received = false;
 
         bool media_has_audio = false;
