@@ -41,6 +41,9 @@ namespace mpvrp::recognition
 
     anime_result match_anime(std::string file, const std::vector<std::string>& folders, double minutes, web& net, title_list& list, const anime_options& options = {});
 
+    // The user picked this entry: no search, only which episode of it the file is. Later entries are followed when the number goes past its end.
+    anime_result place_anime(const anime_ref& entry, std::string file, const std::vector<std::string>& folders, double minutes, int offset, web& net, title_list& list, const anime_options& options = {});
+
     double popularity(const anime& entry);
     bool related(const anime& a, const anime& b);
     bool is_series(const std::string& format);

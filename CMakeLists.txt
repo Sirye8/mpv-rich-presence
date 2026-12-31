@@ -282,13 +282,14 @@ if(mpv-rich-presence_BUILD_TESTS)
     endif()
 
     add_executable(recognition-replay tests/recognition_replay.cpp
-        src/anime_recognition.cpp src/anilist_parser.cpp src/string_utils.cpp)
+        src/live_web.cpp src/media_lookup.cpp src/sidecars.cpp src/store.cpp src/string_utils.cpp)
     target_compile_features(recognition-replay PRIVATE cxx_std_20)
-    target_include_directories(recognition-replay PRIVATE include)
-    target_link_libraries(recognition-replay PRIVATE anitomy nlohmann_json::nlohmann_json)
+    target_link_libraries(recognition-replay PRIVATE mpv-rich-presence_recognition cpr::cpr unofficial::sqlite3::sqlite3)
+    add_dependencies(recognition-replay titles)
     if(Python3_Interpreter_FOUND)
         add_test(NAME automatic-recognition COMMAND "${Python3_EXECUTABLE}" -B
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/recognition_suite.py" "$<TARGET_FILE:recognition-replay>")
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/recognition_suite.py" "$<TARGET_FILE:recognition-replay>"
+            "${CMAKE_CURRENT_BINARY_DIR}/titles.sqlite3")
     endif()
 
     add_executable(recognition-compare tests/recognition_compare.cpp)
@@ -299,6 +300,11 @@ if(mpv-rich-presence_BUILD_TESTS)
     target_compile_features(lookup-tests PRIVATE cxx_std_20)
     target_link_libraries(lookup-tests PRIVATE mpv-rich-presence_recognition cpr::cpr unofficial::sqlite3::sqlite3)
     add_test(NAME internet-lookups COMMAND lookup-tests)
+    add_executable(media-lookup-tests tests/media_lookup_tests.cpp
+        src/live_web.cpp src/media_lookup.cpp src/sidecars.cpp src/store.cpp src/string_utils.cpp)
+    target_compile_features(media-lookup-tests PRIVATE cxx_std_20)
+    target_link_libraries(media-lookup-tests PRIVATE mpv-rich-presence_recognition cpr::cpr unofficial::sqlite3::sqlite3)
+    add_test(NAME media-lookup COMMAND media-lookup-tests)
 
     add_library(recording-sdk SHARED tests/recording_sdk.cpp)
     set_target_properties(recording-sdk PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)

@@ -8,6 +8,19 @@
 
 namespace mpvrp::recognition
 {
+    // Search answers list genres by number, details by name.
+    bool japanese_animation(const nlohmann::json& hit)
+    {
+        const auto listed = [&](const char* name, auto test)
+        {
+            const auto at = hit.is_object() ? hit.find(name) : hit.end();
+            return at != hit.end() && at->is_array() && std::any_of(at->begin(), at->end(), test);
+        };
+        if (!listed("genre_ids", [](const auto& g) { return g == 16; }) && !listed("genres", [](const auto& g) { return g.is_object() && g.contains("name") && g["name"] == "Animation"; })) return false;
+        const auto language = hit.find("original_language");
+        return (language != hit.end() && *language == "ja") || listed("origin_country", [](const auto& c) { return c == "JP"; });
+    }
+
     namespace
     {
         bool cartoon(const nlohmann::json& hit)
@@ -16,14 +29,6 @@ namespace mpvrp::recognition
                 if (const auto at = hit.find(name); at != hit.end() && at->is_array() && !at->empty())
                     return std::any_of(at->begin(), at->end(), [](const auto& g) { return g == 16 || (g.is_object() && g.value("id", 0) == 16); });
             return false;
-        }
-
-        bool japanese_animation(const nlohmann::json& hit)
-        {
-            const auto ids = hit.find("genre_ids");
-            if (ids == hit.end() || !ids->is_array() || std::find(ids->begin(), ids->end(), 16) == ids->end()) return false;
-            const auto language = hit.find("original_language"), country = hit.find("origin_country");
-            return (language != hit.end() && *language == "ja") || (country != hit.end() && country->is_array() && std::find(country->begin(), country->end(), "JP") != country->end());
         }
 
         // The file's title is one of the anime's extra names, not one of its real titles.
@@ -49,7 +54,23 @@ namespace mpvrp::recognition
             router(const media_file& input, web& net, title_list& list) : input(input), net(net), list(list) {}
             answer run();
         private:
-            film_result& ask() { if (!western) western = match_film(file, minutes, net, list); return *western; }
+            film_result& ask() { if (!western) western = match_film(file, minutes, net, list, kind()); return *western; }
+            film_kind kind() const { return input.kinds == only::movie ? film_kind::movie : input.kinds == only::show ? film_kind::show : film_kind::by_name; }
+
+            // A file with no name of its own is searched under its folder's name.
+            film_result* ask_folder(const file_name& n)
+            {
+                if (ask().matched || folders.empty() || !(n.title.empty() || generic_name(n.title))) return &ask();
+                auto named = folders[0];
+                for (const auto& d : folders)
+                    if (const auto t = read_name(d, false).title; !t.empty() && (!generic_name(t) || (all_digits(t) && length(t) > 1))) { named = d; break; }
+                auto text = named;
+                if (n.episode.value_or(0)) text += " S" + padded(n.season.value_or(0) ? *n.season : 1) + "E" + padded(*n.episode) + " " + n.subtitle;
+                auto up = match_film(RX(R"(\s+$)").replace(text, "") + ".mkv", minutes, net, list, kind());
+                out.film_requests += up.requests;
+                if (up.matched) western = std::move(up);
+                return &*western;
+            }
 
             // The film database is certain, so the slower AniList searches are not needed.
             bool film_is_certain()
@@ -71,7 +92,7 @@ namespace mpvrp::recognition
                 {
                     options.siblings = input.siblings;
                     options.usual = input.usual;
-                    if (!last) options.known = [this](bool) { return film_is_certain(); };
+                    if (!last && input.kinds == only::everything) options.known = [this](bool) { return film_is_certain(); };
                 }
                 return match_anime(name, in, minutes, net, list, options);
             }
@@ -101,12 +122,30 @@ namespace mpvrp::recognition
             std::tie(file, folders) = outside_disc(safe_text(input.name), input.folders);
             for (auto& folder : folders) folder = safe_text(folder);
             minutes = input.seconds / 60;
-            if (is_audio(file))
+            if (input.kinds == only::song || (input.kinds == only::everything && is_audio(file)))
             {
                 out.song = match_song(file, input.tags, input.seconds, net, list);
                 return finish(out.song->matched ? media_kind::song : media_kind::none, out.song->why, nullptr);
             }
-            const auto check = judge_personal(input.facts, folders, minutes, file);
+            if (input.kinds == only::anime)
+            {
+                auto x = search_anime(file, folders, false);
+                out.anime_requests = x.requests;
+                const bool found = bool(x.entry);
+                return finish(found ? media_kind::anime : media_kind::none, found ? "matched" : std::string(x.why), &x);
+            }
+            const auto check = input.check_personal ? judge_personal(input.facts, folders, minutes, file) : personal_check{};
+            if (input.kinds != only::everything)
+            {
+                if (check.is == personal_check::home)
+                {
+                    out.personal = true;
+                    return finish(media_kind::none, "a personal video: " + join(check.reasons, ", "), nullptr);
+                }
+                out.film_requests = ask().requests;
+                const auto& f = *ask_folder(read_names(file, folders, minutes).first);
+                return finish(!f.matched ? media_kind::none : f.show ? media_kind::show : media_kind::movie, f.why, nullptr);
+            }
             const auto read = read_name(file);
             if (check.is == personal_check::home && !(read.fansub || read.scene || (read.season && read.episode)))
             {
@@ -153,18 +192,7 @@ namespace mpvrp::recognition
                 if (!a.points.has("length") && !f->show) size = length_fit(minutes, film_length(more("/movie/" + std::to_string(f->hit.id))));
                 if ((a.title_score < .85 && !(title_words >= 4 && a.title_score >= .78 && size > 0 && known >= 3.6)) || size < -1.2 || (known < 1.8 && !f->show && size <= 0)) { f->matched = false; f->why = "only a few words, and they do not fit"; }
             }
-            if (!f->matched && !folders.empty() && (n.title.empty() || generic_name(n.title)))
-            {
-                auto named = folders[0];
-                for (const auto& d : folders)
-                    if (const auto t = read_name(d, false).title; !t.empty() && (!generic_name(t) || (all_digits(t) && length(t) > 1))) { named = d; break; }
-                auto text = named;
-                if (n.episode.value_or(0)) text += " S" + padded(n.season.value_or(0) ? *n.season : 1) + "E" + padded(*n.episode) + " " + n.subtitle;
-                auto up = match_film(RX(R"(\s+$)").replace(text, "") + ".mkv", minutes, net, list);
-                out.film_requests += up.requests;
-                if (up.matched) western = std::move(up);
-                f = &*western;
-            }
+            f = ask_folder(n);
             const bool off = !n.fansub && (x.entry ? !strict : top && top->title >= .9 && top->points.get("length") < 0);      // much longer than an episode of the anime
             if (f->matched && off && f->show)
             {
@@ -223,7 +251,7 @@ namespace mpvrp::recognition
                 out.anime_requests = std::max(out.anime_requests, again.requests);
                 if (again.entry && again.rows[0].title >= .95 && again.rows[0].points.get("length") >= 0) { x = std::move(again); top = &x.rows[0]; }
             }
-            if (input.facts && check.points < 0 && plain && !x.entry && f->matched && !(f->top[0].title_score >= .97 && f->top[0].points.get("length") > 0))
+            if (input.check_personal && input.facts && check.points < 0 && plain && !x.entry && f->matched && !(f->top[0].title_score >= .97 && f->top[0].points.get("length") > 0))
             {
                 out.personal = true;
                 return finish(media_kind::none, "a few words, and the file looks like a personal video", &x);

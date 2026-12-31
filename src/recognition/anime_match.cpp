@@ -329,6 +329,7 @@ namespace mpvrp::recognition
         public:
             matcher(web& net, title_list& list, const anime_options& options) : src(net, list), list(list), cut(list), options(options) {}
             anime_result run(std::string file, const std::vector<std::string>& folders, double minutes);
+            anime_result place(const anime_ref& entry, std::string file, const std::vector<std::string>& folders, double minutes, int offset);
             int requests() const { return src.requests; }
 
         private:
@@ -370,6 +371,7 @@ namespace mpvrp::recognition
 
             void search(const std::vector<std::string>& ask, const queries& wanted, const std::string& file);
             void look_around(const queries& wanted, const std::string& file);
+            void read(std::string& file, const std::vector<std::string>& folders, double minutes);
             anime_result& settle();
             anime_result& seasons(const anime_ref& start);
             anime_result& special();
@@ -389,7 +391,7 @@ namespace mpvrp::recognition
             bool stopped = false;
         };
 
-        anime_result matcher::run(std::string file, const std::vector<std::string>& folders, double minutes)
+        void matcher::read(std::string& file, const std::vector<std::string>& folders, double minutes)
         {
             std::tie(n, fs) = read_names(file, folders, minutes);
             if (!n.title.empty() && file.find(n.title) != std::string::npos)
@@ -426,6 +428,39 @@ namespace mpvrp::recognition
                     if (numbers.size() > 1) n.low = *numbers.begin();
                 }
             }
+        }
+
+        anime_result matcher::place(const anime_ref& m, std::string file, const std::vector<std::string>& folders, double minutes, int offset)
+        {
+            read(file, folders, minutes);
+            if (!n.episode && n.soft && m->episodes != 1) n.episode = n.soft;
+            result.rows.push_back({100, 1, m, {1, 1, 1, 1}, {}, m->romaji});
+            top = rows()[0];
+            if (m->format == "MOVIE" && m->episodes.value_or(1) == 1) return ok(m, 1);
+            if (n.extra) return ok(m, {}, "extra, not an episode, shown but not counted", false);
+            const bool odd = n.half || n.episode == 0 || n.kind == "ova" || n.kind == "special";
+            if (odd && !offset && is_series(m->format))
+            {
+                auto& found = special();
+                if (!found.entry) ok(m, {}, found.why + ", shown but not counted", false);
+                return found;
+            }
+            if (!n.episode) return m->episodes == 1 ? ok(m, 1) : ok(m, {}, "the file has no episode number, shown but not counted", false);
+            const auto ep = *n.episode + offset;
+            const auto plain_count = [](const anime& x) { return released(x); };
+            if (ep <= released(*m)) return ep < 0 ? ok(m, {}, "number is before the first episode, shown but not counted", false) : finish(m, ep);
+            const auto line = chain_of(m).first;
+            const auto here = place_in(line, m->id).value_or(0);
+            // A number counted through every season can point inside the picked entry. Otherwise the file goes on after its end.
+            if (!offset) if (const auto found = walk(line, ep, plain_count); found && found->first->id == m->id) return finish(m, found->second);
+            if (const auto found = walk(tail(line, here), ep, plain_count)) return finish(found->first, found->second);
+            return ok(m, ep, "number is past the end, shown but not counted", false);
+        }
+
+        anime_result matcher::run(std::string file, const std::vector<std::string>& folders, double minutes)
+        {
+            read(file, folders, minutes);
+            const auto& number_end = RX(R"(\s*\d+$)");
             if (n.extra) return done("extra, not an episode");
             if (private_name(file, n, !fs.empty())) return done("a recording or download, not a title");
 
@@ -1095,6 +1130,14 @@ namespace mpvrp::recognition
     {
         matcher work(net, list, options);
         auto result = work.run(std::move(file), folders, minutes);
+        result.requests = work.requests();
+        return result;
+    }
+
+    anime_result place_anime(const anime_ref& entry, std::string file, const std::vector<std::string>& folders, double minutes, int offset, web& net, title_list& list, const anime_options& options)
+    {
+        matcher work(net, list, options);
+        auto result = work.place(entry, std::move(file), folders, minutes, offset);
         result.requests = work.requests();
         return result;
     }

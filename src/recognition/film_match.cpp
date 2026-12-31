@@ -122,19 +122,19 @@ namespace mpvrp::recognition
         return value ? std::optional(value) : std::nullopt;
     }
 
-    film_result match_film(const std::string& file, double minutes, web& net, title_list& list)
+    film_result match_film(const std::string& file, double minutes, web& net, title_list& list, film_kind chosen)
     {
         film_result r;
         auto& n = r.name;
         n = read_names(file, {}, minutes).first;
         auto stem = without_extension(file);
         std::replace(stem.begin(), stem.end(), '_', ' ');
-        r.show = n.season && n.episode;
+        r.show = chosen == film_kind::by_name ? n.season && n.episode : chosen == film_kind::show;
         const auto refuse = [&](const char* why) { r.why = why; return r; };
         const auto& junk = RX(R"(^(?:img|vid|dsc|dji|pxl|mov|mvi|gopr?|g[hxp]\d{2})[ _.-]*\d|screen (?:recording|capture)|^(?:new project|output|untitled|test|sample|trailer|meeting|lecture|clip)\b|^\d{4}-\d\d-\d\d)", true);
         if (n.extra || junk.test(stem) || private_name(file, n) || n.title.empty() || (generic_name(n.title) && !(all_digits(n.title) && (minutes > 60 || (r.show && length(n.title) > 1))))) return refuse("not a title");
         if (!r.show && !n.year.value_or(0) && !n.scene && minutes && minutes < 40) return refuse("too short for a film");
-        if (!r.show && n.episode) return refuse("numbered, but no season");
+        if (chosen == film_kind::by_name && !r.show && n.episode) return refuse("numbered, but no season");
         auto name = !r.show && (n.part.value_or(0) || n.season.value_or(0)) && !n.whole.empty() ? n.whole : n.title;      // "Part II" belongs to a film's name
         if (n.episode && n.last.value_or(0) > *n.episode) minutes /= *n.last - *n.episode + 1;      // two episodes in one file
         auto q0 = norm(name);
@@ -294,7 +294,7 @@ namespace mpvrp::recognition
             sort(top);
         }
         // two close shows: ask each for this very episode. Its title and length are in the file too.
-        if (r.show && near > 1)
+        if (r.show && near > 1 && n.season && n.episode)
         {
             const auto said = words(norm(stem));
             const auto all = " " + join(said) + " ";

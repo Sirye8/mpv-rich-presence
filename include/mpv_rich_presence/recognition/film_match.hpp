@@ -28,7 +28,9 @@ namespace mpvrp::recognition
         int requests = 0;
     };
 
-    film_result match_film(const std::string& file, double minutes, web& net, title_list& list);
+    // The name decides between film and show unless the user already did.
+    enum class film_kind { by_name, movie, show };
+    film_result match_film(const std::string& file, double minutes, web& net, title_list& list, film_kind kind = film_kind::by_name);
     std::string split_capitals(const std::string& text);        // "LostInTranslation" is "Lost In Translation"
     std::optional<double> film_length(const nlohmann::json& details);
 }

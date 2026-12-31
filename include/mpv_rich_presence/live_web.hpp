@@ -28,7 +28,13 @@ namespace mpvrp
         ~live_web() override;
 
         // Set before each file. A fresh lookup asks everything again instead of using saved answers.
-        struct options { int cache_hours = 24; bool fresh = false; std::string tmdb_key; };
+        struct options
+        {
+            int cache_hours = 24;
+            bool fresh = false;
+            std::string tmdb_key;
+            bool pauses = true;     // tests with made-up answers have no service to spare
+        };
         void begin(profile_store* store, options wanted, std::function<bool()> cancelled);
 
         std::vector<std::vector<recognition::anime_ref>> search_anime(const std::vector<std::string>& queries) override;
@@ -39,6 +45,8 @@ namespace mpvrp
         nlohmann::json film(const std::string& path) override;
         nlohmann::json music(const std::string& what, const std::string& query, int limit) override;
 
+        recognition::anime_ref anime_by_mal(int id);
+        static std::string encoded(const std::string& text);        // for an address
         // MusicBrainz by id: "recording/<id>?inc=releases". Empty when there is no such thing.
         nlohmann::json music_entry(const std::string& path);
         nlohmann::json tvmaze(const std::string& path);

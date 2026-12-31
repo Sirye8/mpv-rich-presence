@@ -22,6 +22,9 @@ namespace mpvrp::recognition
     struct personal_check { enum verdict { home, release, unsure } is = unsure; double points = 0; std::vector<std::string> reasons; };
     personal_check judge_personal(const std::optional<file_facts>& facts, const std::vector<std::string>& folders, double minutes, const std::string& file);
 
+    // What the user allows a file to be. Automatic is everything.
+    enum class only { everything, anime, films, movie, show, song };
+
     struct media_file
     {
         std::string name;
@@ -31,6 +34,8 @@ namespace mpvrp::recognition
         song_tags tags;
         std::optional<file_facts> facts;
         double usual = 0;                           // minutes the other episodes of the folder have, 0 when unknown
+        only kinds = only::everything;
+        bool check_personal = true;
     };
 
     enum class media_kind { none, anime, movie, show, song };
@@ -47,6 +52,7 @@ namespace mpvrp::recognition
         int anime_requests = 0, film_requests = 0;
     };
 
+    bool japanese_animation(const nlohmann::json& details);
     answer recognize(const media_file& file, web& net, title_list& list);
     // How much doubt there is: 0 none, 1 real doubt, 2 some, 3 a little. "Only real doubt" asks at 1, "Balanced" up to 2, "Ask often" up to 3.
     int doubt(const answer& result);

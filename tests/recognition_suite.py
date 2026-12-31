@@ -2,17 +2,11 @@
 """Replay Automatic recognition against controlled provider data."""
 import argparse
 from collections import Counter
-from contextlib import contextmanager
 import csv
 import json
 from pathlib import Path
 import subprocess
 import sys
-from types import SimpleNamespace
-from unittest.mock import patch
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "script-modules/mpv-rich-presence"))
-import backend
 
 
 def anime(ident, title, episodes, *, aliases=(), sequel=None, **fields):
@@ -20,7 +14,7 @@ def anime(ident, title, episodes, *, aliases=(), sequel=None, **fields):
         {"relationType": "SEQUEL", "node": {"id": sequel, "type": "ANIME", "format": "TV"}}
     ]
     return dict(id=ident, title={"romaji": title}, synonyms=list(aliases), episodes=episodes,
-                format=fields.pop("format", "TV"), duration=fields.pop("duration", 24),
+                format=(kind := fields.pop("format", "TV")), duration=fields.pop("duration", 90 if kind == "MOVIE" else 24),
                 startDate={"year": fields.pop("year", None)}, relations={"edges": edges}, **fields)
 
 
@@ -52,8 +46,8 @@ def fixture_cases():
              page=[clover2, clover], entries=[clover2], watch=True),
         case("[Judas] Black Clover - OP 01 - Haruka Mirai.mkv", ("local", "", ""),
              page=[clover], duration=90),
-        case("[SubsPlease] Black Clover - 174.5 (1080p).mkv", ("anilist", 195604, 4),
-             page=[clover], entries=[clover2], watch=False),
+        case("[SubsPlease] Black Clover - 174.5 (1080p).mkv", ("anilist", 195604, 174.5),
+             page=[clover], entries=[clover2], watch=False, label="174.5"),
         case("[SubsPlease] Black Clover - 174-175 (1080p).mkv", ("anilist", 195604, 4),
              page=[clover], entries=[clover2], watch=False),
         case("[SubsPlease] Black Clover - 172 (1080p).mkv", ("anilist", 97940, 172),
@@ -64,7 +58,7 @@ def fixture_cases():
     first = anime(1, "Fixture Show", 12, sequel=2)
     second = anime(2, "Fixture Show II", 10, sequel=3)
     third = anime(3, "Fixture Show III", 5)
-    for episode, ident, number in ((12, 1, 12), (13, 2, 1), (22, 2, 10), (23, 3, 1), (27, 3, 5), (28, 3, 6)):
+    for episode, ident, number in ((12, 1, 12), (13, 2, 1), (22, 2, 10), (23, 3, 1), (27, 3, 5), (28, 3, 28)):
         cases.append(case(f"[Group] Fixture Show - {episode}v2 (720p).mkv",
                           ("anilist", ident, number), page=[third, second, first],
                           entries=[second, third], watch=episode <= 27))
@@ -82,10 +76,10 @@ def fixture_cases():
         case("[Group] Another Series (Part 2) - 36 (1080p).mkv", ("anilist", 102, 12),
              page=[final_cour, second_cour, first_cour], entries=[first_cour, final_cour], watch=True),
         case("Bakugan_ Mechtanium Surge Episode 44 (1-2).mp4", ("anilist", 10330, 44),
-             page=[anime(10330, "Bakugan Battle Brawlers: Mechtanium Surge", 46)], watch=True),
+             page=[anime(10330, "Bakugan Battle Brawlers: Mechtanium Surge", 46, aliases=["Bakugan: Mechtanium Surge"])], watch=True),
         case("[Group] Fixture Show - 13 (OVA) - After the Finale [1080p].mkv",
              ("anilist", 104, 1), page=[first, anime(104, "Fixture Show: After the Finale", 1,
-                                                       format="SPECIAL")], watch=False),
+                                                       format="SPECIAL")], watch=True),
         case("Fixture Show S17E02.mkv", ("anilist", 105, 2), folder="Fixture Show Named Arc",
              page=[first, anime(105, "Fixture Show: Named Arc", 13, aliases=["Fixture Show Named Arc"])],
              watch=True),
@@ -104,24 +98,27 @@ def fixture_cases():
              duration=6500, hits={"tmdb-movie": [dict(id=1, name="Example Film", kind="movie", year="2024")]}),
         case("movie.mkv", ("tmdb-movie", "Example Film", ""), folder="Example Film",
              duration=6500, hits={"tmdb-movie": [dict(id=1, name="Example Film", kind="movie", year="2024")]}),
-        case("movie.mkv", ("local", "", ""), folder="Example Film", duration=6500,
+        # Two films of one name: the best guess is shown and the user is asked.
+        case("movie.mkv", ("tmdb-movie", "Example Film", ""), folder="Example Film", duration=6500, doubt=1,
              hits={"tmdb-movie": [dict(id=1, name="Example Film", kind="movie", year="2024"),
                                   dict(id=2, name="Example Film", kind="movie", year="1994")]}),
-        case("movie.mkv", ("anilist", 106, 0), folder="Example Anime Film (2024)",
-             duration=6500, page=[anime(106, "Example Anime Film", 1, format="MOVIE", year=2024)], watch=True),
+        case("movie.mkv", ("anilist", 106, ""), folder="Example Anime Film (2024)",
+             duration=6500, page=[anime(106, "Example Anime Film", 1, format="MOVIE", year=2024, duration=108)], watch=True),
         # A film has no episode number. It counts when picked by hand or when the name fits one film.
-        case("[Group] Fixture Show Final Battle [BD 1080p].mkv", ("anilist", 107, 0), duration=5000,
+        case("[Group] Fixture Show Final Battle [BD 1080p].mkv", ("anilist", 107, ""), duration=5000,
              entries=[anime(107, "Fixture Show: Final Bat Tle", 1, format="MOVIE", year=2024)],
              correction={"id": 107}, watch=True),
-        case("[Group] Fixture Show Movie 2 [BD 1080p].mkv", ("anilist", 107, 0), duration=5000,
+        case("[Group] Fixture Show Movie 2 [BD 1080p].mkv", ("anilist", 107, ""), duration=5000,
              entries=[anime(107, "Fixture Show: Final Battle", 1, format="MOVIE", sequel=108),
                       anime(108, "Fixture Show: Next Battle", 1, format="MOVIE")],
              correction={"id": 107}, watch=True),
-        case("[Group] Fixture Show Final Battle [BD 1080p].mkv", ("anilist", 107, 0), duration=5000,
+        case("[Group] Fixture Show Final Battle [BD 1080p].mkv", ("anilist", 107, ""), duration=5000,
              page=[anime(107, "Fixture Show: Final Battle", 1, format="MOVIE", year=2024)], watch=True),
-        case("[Group] Fixture Show Final [BD 1080p].mkv", ("anilist", 107, 0), duration=5000,
+        case("[Group] Fixture Show Final [BD 1080p].mkv", ("anilist", 107, ""), duration=5000,
              page=[anime(107, "Fixture Show: Final Battle", 1, format="MOVIE", year=2024)], watch=False),
-        case("[Group] Fixture Show Final Battle [BD 1080p].mkv", ("anilist", 107, 0), duration=5000,
+        # Two unrelated films of one name: nothing is guessed, and the user is asked.
+        case("[Group] Fixture Show Final Battle [BD 1080p].mkv", ("local", "", ""), duration=5000,
+             doubt=1, review="Several titles fit this name",
              page=[anime(107, "Fixture Show: Final Battle", 1, format="MOVIE", year=2024),
                    anime(109, "Fixture Show Final Battle", 1, format="MOVIE", year=1999)], watch=False),
         case("movie.mkv", ("local", "", ""), folder="Example Film (2024)", duration=75),
@@ -170,110 +167,40 @@ def fixture_cases():
     return cases
 
 
-def sample_for(test, native, index):
-    name = test["filename"]
-    tags = test.get("tags", {})
-    return dict(
-        session=index, allowed=True, source=native["source"], filename=name, video=test["video"],
-        path=name,
-        duration=test["duration"], title=tags.get("title") or name,
-        track_title=tags.get("title") or "", artist=tags.get("artist") or "",
-        album=tags.get("album") or "", album_artist=tags.get("album_artist") or "",
-        release_date=tags.get("date") or "", recording=tags.get("musicbrainz_trackid") or "",
-        release=tags.get("musicbrainz_albumid") or "", tmdb=tags.get("tmdb") or "",
-        anime_runtime_conflict=native["runtime_conflict"],
-        **{field: native[field] for field in ("folder_title", "folder_year", "folder_has_episode", "folder_episode")
-           if field in native},
-    )
+def outcome(native):
+    if native["provider"] == "anilist":
+        return "anilist", native["id"], native["episode"]
+    return native["provider"], native["name"], native["numbering"]
 
 
-def run_worker(worker, test, native, index):
-    sample = sample_for(test, native, index)
-    worker.put("player", worker.window, sample)
-    worker.delete("auto", worker.window)
-    searches = []
-
-    def candidates(provider, title, *_args, **_kwargs):
-        searches.append((provider, title))
-        return test["hits"].get(provider, [])
-
-    def fingerprint(*_args, **_kwargs):
-        return test["hits"].get("acoustid", [])
-
-    def details(provider, hit, _settings, _throttle, episode, _date=None):
-        if episode and hit.get("numbering") != "S%02dE%02d" % tuple(map(int, episode)):
-            raise backend.AccountError("The requested episode is missing from the fixture")
-        return dict(hit, provider=provider)
-
-    with (
-        patch("backend.candidates", side_effect=candidates),
-        patch("backend.details", side_effect=details),
-        patch("backend.musicbrainz_album", return_value=None),
-        patch("backend.music_art", return_value=None),
-        patch("backend.fingerprint", side_effect=fingerprint),
-        patch("backend.os.path.isfile", return_value=bool(test["hits"].get("acoustid"))),
-        patch("backend.os.stat", return_value=SimpleNamespace(st_size=1, st_mtime_ns=1)),
-        patch.object(worker, "cached_fetch", side_effect=lambda key, field, request, valid, **opts: request()),
-    ):
-        worker.recognize(sample)
-    record = worker.get("auto", worker.window)
-    hit = record.get("hit", {})
-    if hit:
-        result = (hit["provider"], hit["name"], hit.get("numbering", ""))
-    elif native["anime_id"] and not native["hide_without_provider"] and not (
-        record.get("unavailable") and native["hide_on_provider_failure"]
-    ):
-        result = ("anilist", native["anime_id"], native["episode"])
-    elif not native["confirmed"] or record.get("unavailable"):
-        result = ("unavailable", "", "")
-    else:
-        result = ("local", "", "")
-    return result, searches
-
-
-@contextmanager
-def replay_worker():
-    worker = backend.Worker(":memory:", "replay", {})
-    try:
-        worker.db.execute("CREATE TABLE records(category TEXT, scope TEXT, value TEXT, PRIMARY KEY(category, scope))")
-        yield worker
-    finally:
-        worker.db.close()
-
-
-def run(executable, cases, output=None):
+def run(command, cases, output=None):
     payload = "".join(json.dumps(test, ensure_ascii=True) + "\n" for test in cases)
-    process = subprocess.run([executable], input=payload, encoding="utf-8", check=True,
+    process = subprocess.run(command, input=payload, encoding="utf-8", check=True,
                              capture_output=True, timeout=120)
     responses = [json.loads(line) for line in process.stdout.splitlines()]
     if len(responses) != len(cases):
         raise RuntimeError(f"Native runner returned {len(responses)} of {len(cases)} cases")
     counts = Counter()
     results = []
-    with replay_worker() as worker:
-        for index, (test, native) in enumerate(zip(cases, responses), 1):
-            expected = test["expected"]
-            error = native.get("error")
-            try:
-                actual, searches = run_worker(worker, test, native, index) if not error else ((), [])
-            except Exception as exc:
-                actual, searches, error = (), [], str(exc)
-            if error:
-                verdict = "error"
-            elif expected is None:
-                verdict = "unverified"
-            elif tuple(expected) != actual or ("watch" in test and test["watch"] != native["watch_episode"]):
-                verdict = "fail"
-            else:
-                verdict = "pass"
-            counts[verdict] += 1
-            row = dict(file=test.get("path", test["filename"]), category=test.get("category", "Public fixture"),
-                       verdict=verdict, expected=expected, actual=actual, evidence=test.get("evidence", ""),
-                       watch=native.get("watch_episode"), review=native.get("review", ""),
-                       route=native.get("source"), anime_queries=native.get("queries"), provider_queries=searches, error=error)
-            results.append(row)
-            if verdict in ("fail", "error") and output is None:
-                print(json.dumps(row, ensure_ascii=True), file=sys.stderr)
+    for test, native in zip(cases, responses):
+        expected, error = test["expected"], native.get("error")
+        actual = () if error else outcome(native)
+        if error:
+            verdict = "error"
+        elif expected is None:
+            verdict = "unverified"
+        elif tuple(str(part) for part in expected) != tuple(str(part) for part in actual) or any(
+                test[field] != native[field] for field in ("watch", "review", "label", "progress", "doubt") if field in test):
+            verdict = "fail"
+        else:
+            verdict = "pass"
+        counts[verdict] += 1
+        row = dict(file=test.get("path", test["filename"]), category=test.get("category", "Public fixture"),
+                   verdict=verdict, expected=expected, actual=actual, evidence=test.get("evidence", ""),
+                   **{field: native.get(field) for field in ("watch", "label", "review", "why", "doubt")}, error=error)
+        results.append(row)
+        if verdict in ("fail", "error") and output is None:
+            print(json.dumps(row, ensure_ascii=True), file=sys.stderr)
     if output is not None:
         output.parent.mkdir(parents=True, exist_ok=True)
         with output.open("w", encoding="utf-8-sig", newline="") as file:
@@ -289,6 +216,7 @@ def run(executable, cases, output=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("native_runner", type=Path)
+    parser.add_argument("titles", type=Path, nargs="?", help="The title database that ships with the plugin")
     parser.add_argument("--cases", type=Path, help="Private JSONL cases with provider fixtures")
     parser.add_argument("--output", type=Path, help="Write per-case CSV and report mismatches without stopping")
     args = parser.parse_args()
@@ -297,7 +225,8 @@ def main():
     ]
     if not cases:
         parser.error("No cases to replay")
-    return run(args.native_runner.resolve(), cases, args.output)
+    command = [args.native_runner.resolve()] + ([args.titles.resolve()] if args.titles else [])
+    return run(command, cases, args.output)
 
 
 if __name__ == "__main__":

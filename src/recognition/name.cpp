@@ -225,7 +225,7 @@ namespace mpvrp::recognition
         if (y)
         {
             n.year = number(y[1]);
-            s = before(s, y) + std::string(" \0 ", 3) + RX(R"(\b(?:(?:extended|theatrical|unrated|remastered|imax|criterion|director'?s'?|final)(?: (?:cut|edition|version))?|(?:cd|dis[ck]) ?\d)\b)", true).replace(after(s, y), " ");
+            s = before(s, y) + std::string(" \0 ", 3) + RX(R"(\b(?:(?:extended|theatrical|unrated|remastered|imax|criterion|director['’ ]?s'?|final)(?: (?:cut|edition|version))?|(?:cd|dis[ck]) ?\d)\b)", true).replace(after(s, y), " ");
         }
         if (is_file)
             if (const auto m = RX(R"(\s-\s*0*(\d{1,4})(?:v\d)?\s*\(\s*(S\d{1,2}E\d{1,4})\s*\))", true).search(s))      // "- 13 (S01E13)"

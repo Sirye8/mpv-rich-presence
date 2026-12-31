@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #define NOMINMAX
 #include "mpv_rich_presence/live_web.hpp"
+#include "mpv_rich_presence/json_fields.hpp"
 #include "mpv_rich_presence/string_utils.hpp"
 
 #include <cpr/cpr.h>
@@ -27,23 +28,6 @@ namespace mpvrp
             "title{romaji english native} synonyms coverImage{large} "
             "relations{edges{relationType(version:2) node{id type format}}}";
         constexpr size_t largest_answer = 4'000'000;
-
-        const json& child(const json& object, const char* name)
-        {
-            static const json none;
-            const auto at = object.is_object() ? object.find(name) : object.end();
-            return at == object.end() ? none : *at;
-        }
-        std::string text(const json& object, const char* name)
-        {
-            const auto& value = child(object, name);
-            return value.is_string() ? value.get<std::string>() : std::string{};
-        }
-        double number(const json& object, const char* name)
-        {
-            const auto& value = child(object, name);
-            return value.is_number() ? value.get<double>() : 0;
-        }
 
         std::string encode(std::string_view value)
         {
@@ -202,6 +186,7 @@ namespace mpvrp
     void live_web::turn(const std::string& service, double spacing, int per_minute, int cost)
     {
         check();
+        if (!wanted.pauses) return;
         double seconds = spacing;
         if (store) try { seconds = store->take_turn(service, spacing, per_minute, cost); } catch (...) {}
         wait(seconds);
@@ -369,6 +354,16 @@ namespace mpvrp
         std::vector<anime_ref> out;
         for (const auto id : ids) if (const auto at = found.find(id); at != found.end() && at->second) out.push_back(at->second);
         return out;
+    }
+
+    std::string live_web::encoded(const std::string& text) { return encode(text); }
+
+    // AniList's entry for a MyAnimeList page.
+    anime_ref live_web::anime_by_mal(int id)
+    {
+        const auto data = anilist(std::format("query($id:Int){{Page(perPage:1){{media(idMal:$id,type:ANIME){{{}}}}}}}", media_fields), {{"id", id}}, 1);
+        const auto& media = child(child(data, "Page"), "media");
+        return media.is_array() && !media.empty() ? recognition::read_anime(media[0]) : nullptr;
     }
 
     std::map<int, std::vector<std::string>> live_web::anime_episodes(const std::vector<int>& ids)
