@@ -3,14 +3,22 @@
 -- something to ask. With corners chosen, only prompts set to the same corner take turns.
 return function(make_sheet, options)
     local M={}
-    local theme,look={},{}
+    local theme,look,around={},{},{}
     local places={}
     local layer=0
 
     -- The saved look of the panel. It comes with each offer and snapshot, since the panel may never have been open.
-    function M.update(new_theme,new_look)
+    function M.update(new_theme,new_look,new_around)
         if type(new_theme)=="table" then theme=new_theme end
         if type(new_look)=="table" then look=new_look end
+        if type(new_around)=="table" then around=new_around end
+    end
+    -- For a colour that changes while something is on screen.
+    function M.redraw()
+        for _,list in pairs(places) do
+            local top=list[#list]
+            if top and top.ui.open then top.ui.draw() end
+        end
     end
     function M.look() return look end
     function M.shared() return look.prompts~="corners" end
@@ -23,7 +31,7 @@ return function(make_sheet, options)
         for key,value in pairs({compact=true,sections={},layer=layer,scale=options.menu_scale,
             animate=options.menu_animations,covers=options.covers and {show=function(list) options.covers.show(list,model.name) end},
             blur_works=options.blur_works,
-            theme=function() return options.panel_theme and options.panel_theme(theme) end,
+            theme=function() return options.panel_theme and options.panel_theme(theme,look,around) end,
             motion=function() return options.motion_of and options.motion_of(look) end,
             avoid=function() return options.panel_bounds and options.panel_bounds() end,
             place=function() return M.shared() and {x=look.pill_x,y=look.pill_y,remember=look.remember,lock_place=look.lock_place or look.lock_all} or {lock_place=true} end,

@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later
-local make_home=dofile((debug.getinfo(1,"S").source:match("^@(.*[/\\])") or "").."home.lua")
+local here=debug.getinfo(1,"S").source:match("^@(.*[/\\])") or ""
+local make_home,make_theme=dofile(here.."home.lua"),dofile(here.."theme.lua")
 
 return function(make_sheet, send, options, help)
     local sections={"AniList","Last.fm","Appearance","Recognition & folders","Privacy & windows","Panel look","Saved data","Diagnostics"}
@@ -16,14 +17,11 @@ return function(make_sheet, send, options, help)
     local scopes={}
     local layout = "all"
     local ui
-    local themes={
-        frosted={background="0C0D13",accent="9CCBFF",opacity=68,blur=true,strength=24,method="frosted"},
-        glass={background="030405",accent="AFD9FF",opacity=87,blur=true,strength=6},
-        midnight={background="0B1323",accent="A7D0FF",opacity=82,blur=true,strength=8},
-        graphite={background="101113",accent="C9DEDA",opacity=100,blur=false,strength=6},
-        contrast={background="000000",accent="FFE14D",opacity=100,blur=false,strength=6,contrast=true},
-    }
-    local theme_names={frosted="Frosted glass",glass="Dark glass",midnight="Midnight",graphite="Graphite",contrast="High contrast",custom="Custom"}
+    local themes=make_theme(options)
+    local theme_names=themes.names
+    local accent_names={cover="Cover, whole panel",card="Cover, now playing only",windows="Windows",theme="Theme",custom="Own color"}
+    local motion_names={springy="Springy",calm="Calm",off="Off"}
+    local speed_names={relaxed="Relaxed",normal="Normal",fast="Fast"}
     local blur_names={frosted="Frosted",classic="Classic",gaussian="Gaussian",box="Box"}
     local layout_names={all="All media",anime="Anime",audio="Audio",video="Video",movie="Movies",
         tv="TV",recording="Music recordings",stream="Streams"}
@@ -278,55 +276,13 @@ return function(make_sheet, send, options, help)
     local ask_positions={"top-right","top-center","top-left","bottom-right","bottom-center","bottom-left"}
     local leave_positions={"center","top-right","top-center","top-left","bottom-right","bottom-center","bottom-left"}
     local function copy(t) local r={}; for k,v in pairs(t or {}) do r[k]=v end; return r end
-    local function theme_settings(saved)
-        saved=saved or snap.panel_theme or {}
-        -- Frosted glass is for panels nobody has restyled. A look saved before it existed keeps its base.
-        local preset=themes[saved.preset] and saved.preset or next(saved) and "glass" or "frosted"
-        local config=copy(themes[preset])
-        if options.panel_blur==false and not saved.preset then config.blur=false end
-        for key,value in pairs(saved) do config[key]=value end
-        config.preset=saved.preset or preset
-        return config
+    -- Where colours outside the saved theme come from: Windows, and the artwork on the card.
+    local function around()
+        local image=(snap.card or {}).large_image
+        return {system=snap.system,cover=type(image)=="string" and image or nil}
     end
-    local cached_theme, theme_key
-    local function panel_theme(saved)
-        local config=theme_settings(saved)
-        if config.preset=="frosted" and not (config.blur and (not options.blur_works or options.blur_works())) then
-            config.opacity=88
-        end
-        local key=table.concat({config.background,config.accent,config.opacity,tostring(config.blur),config.strength,config.method or "classic",tostring(config.contrast)},":")
-        if key==theme_key then return cached_theme end
-        local function bgr(rgb) return rgb:sub(5,6)..rgb:sub(3,4)..rgb:sub(1,2) end
-        local function tint(first,second,fraction)
-            local out={}
-            for i=1,5,2 do
-                local a=tonumber(first:sub(i,i+1),16)
-                local b=tonumber(second:sub(i,i+1),16)
-                out[#out+1]=string.format("%02X",math.floor(a+(b-a)*fraction+.5))
-            end
-            return bgr(table.concat(out))
-        end
-        local background,accent=config.background,config.accent
-        local function light(rgb)
-            return .2126*tonumber(rgb:sub(1,2),16)+.7152*tonumber(rgb:sub(3,4),16)+.0722*tonumber(rgb:sub(5,6),16)>145
-        end
-        local readable=light(background) and "100D09" or "F7F3EF"
-        theme_key=key
-        cached_theme={black=bgr(background),rail=bgr(background),row=tint(background,"FFFFFF",.08),
-            focus=tint(background,accent,.31),hover=tint(background,accent,.18),
-            text=readable,muted=light(background) and "35302C" or "C2B8AD",
-            accent=bgr(accent),ink=light(accent) and "1B1008" or "F7F3EF",rim=tint(background,readable,.68),
-            switch=tint(background,accent,.42),hint=tint(background,"202835",.65),
-            opacity=config.opacity/100,blur=config.blur,strength=config.strength,method=config.method}
-        if config.contrast then
-            -- Pure white text, light secondary text and a strong focus fill for low vision.
-            cached_theme.text,cached_theme.muted,cached_theme.rim="FFFFFF","EBEBEB","FFFFFF"
-            cached_theme.row,cached_theme.hover,cached_theme.focus=bgr("1C1C1C"),tint(background,accent,.30),tint(background,accent,.48)
-            cached_theme.ink="000000"
-        end
-        return cached_theme
-    end
-    options.panel_theme=panel_theme
+    local function panel_theme() return themes.colors(snap.panel_theme,snap.panel_options,around()) end
+    options.panel_theme=function(saved,look,beside) return themes.colors(saved,look,beside,"prompts") end
     -- How the panel and the prompts move, from the saved options.
     options.motion_of=function(saved)
         return {style=saved.motion,speed=saved.speed,magnetic=saved.magnetic,lift=saved.lift}
@@ -1014,8 +970,11 @@ return function(make_sheet, send, options, help)
                 if v=="config" then request("clear",{category="panel",scope="global",field="position"}); refresh()
                 else apply("panel",{position=v},"global") end
             end,(snap.panel_options or {}).x and (snap.panel_options or {}).remember~=false and "Moved by hand" or position=="config" and "Config · "..config_position or nil)
-            local config=theme_settings()
+            local look=snap.panel_options or {}
+            local config=themes.settings(snap.panel_theme)
             local function save(values,reset)
+                -- Without a saved theme the accent comes from the cover. Changing something else keeps it that way.
+                if not look.accent and not next(snap.panel_theme or {}) then save_options({accent="cover"}) end
                 request("apply",{category="panel-theme",values=values,replace=reset})
                 refresh()
             end
@@ -1025,20 +984,32 @@ return function(make_sheet, send, options, help)
                 save(config,true)
             end
             local preset=config.preset
-            choice("Panel theme preset",{"frosted","glass","midnight","graphite","contrast","custom"},preset,function(v)
+            choice("Panel theme preset",{"frosted","light","glass","midnight","graphite","contrast","custom"},preset,function(v)
                 if v=="custom" then config.preset=v; save(config,true)
                 else save({preset=v},true) end
             end,theme_names[preset],theme_names)
-            for _,field in ipairs({{"Background color","background"},{"Accent color","accent"}}) do
-                local name,key=field[1],field[2]
-                row(name.."   #"..config[key],function()
-                    ui.text(name.." (hex RGB)","#"..config[key],function(value)
-                        local rgb=value:match("^#?(%x%x%x%x%x%x)$")
+            local windows=(snap.system or {}).light~=nil
+            if windows then
+                switch("Follow Windows light and dark",look.scheme=="windows",function()
+                    save_options({scheme=look.scheme=="windows" and "theme" or "windows"}); refresh()
+                end)
+            end
+            local function color(name,value,done)
+                row(name.."   #"..value,function()
+                    ui.text(name.." (hex RGB)","#"..value,function(text)
+                        local rgb=text:match("^#?(%x%x%x%x%x%x)$")
                         if not rgb then return notice("Enter six hex digits, for example #030405.") end
-                        customize(key,rgb:upper())
+                        done(rgb:upper())
                     end)
                 end)
             end
+            color("Background color",config.background,function(rgb) customize("background",rgb) end)
+            local source=themes.source(snap.panel_theme,look)
+            choice("Accent from",(snap.system or {}).accent and {"cover","card","windows","theme","custom"} or {"cover","card","theme","custom"},source,function(v)
+                save_options({accent=v,accent_color=v=="custom" and not look.accent_color and config.accent or nil}); refresh()
+            end,nil,accent_names)
+            if source=="custom" then color("Accent color",look.accent_color or config.accent,function(rgb) save_options({accent_color=rgb}); refresh() end)
+            elseif source=="theme" then color("Accent color",config.accent,function(rgb) customize("accent",rgb) end) end
             local function amount(name,key,low,high,suffix)
                 row(name.."   "..config[key]..suffix,function()
                     ui.text(name.." ("..low.." to "..high..")",config[key],function(value)
@@ -1057,6 +1028,18 @@ return function(make_sheet, send, options, help)
                     function(v) customize("method",v) end,nil,blur_names)
                 amount("Blur strength","strength",2,32," px")
             end
+            heading("Motion")
+            if options.menu_animations==false then
+                row("Motion   Off in rich-presence.conf",nil,false,nil,"Motion")
+            else
+                local style=look.motion or "springy"
+                choice("Motion",{"springy","calm","off"},style,function(v) save_options({motion=v}); refresh() end,nil,motion_names)
+                if style~="off" then
+                    choice("Speed",{"relaxed","normal","fast"},look.speed or "fast",function(v) save_options({speed=v}); refresh() end,nil,speed_names)
+                    switch("Rise under the pointer",look.lift~=false,function() save_options({lift=look.lift==false}); refresh() end)
+                end
+            end
+            switch("Magnetic",look.magnetic~=false,function() save_options({magnetic=look.magnetic==false}); refresh() end)
             heading("Layout")
             choice("Density",{"comfortable","compact"},(snap.panel_options or {}).density or "comfortable",function(v) save_options({density=v}); refresh() end)
             local resume=(snap.panel_options or {}).resume==true
@@ -2185,7 +2168,7 @@ return function(make_sheet, send, options, help)
     home=make_home({sections=sections,page_name=page_name,rows=rows,pick=pick,pick_title=options.pick_title,help=function(key) return help(key) end,notice=notice,
         ui=function() return ui end,snap=function() return snap end,save_options=save_options,
         keep_look=function(values) keep_look(values) end,reset_look=function(...) reset_look(...) end,
-        theme_name=function() return theme_names[theme_settings().preset] end,
+        theme_name=function() return theme_names[themes.settings(snap.panel_theme).preset] end,
         request=function(action,fields) request(action,fields); refresh() end,
         apply=function(category,values) request("apply",{category=category,values=values,scope="global"}); refresh() end})
     -- What a new place, size or zoom changes at once, before the plugin has answered.

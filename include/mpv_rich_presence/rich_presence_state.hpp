@@ -79,6 +79,7 @@ namespace mpvrp
         nlohmann::json correction = nlohmann::json::object(), tracking = nlohmann::json::object();
         std::string snapshot_request, panel_page, panel_records, last_notice;
         std::string ask_offer, ask_payload, dismissed_ask;
+        std::string card_image; // the artwork the prompts know about
         // Settings changed from the panel, newest last, as they were before.
         struct settings_change { std::string category, scope; nlohmann::json before; std::chrono::steady_clock::time_point time; };
         std::vector<settings_change> undo;

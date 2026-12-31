@@ -177,6 +177,11 @@ vec4 hook() {
     vec4 glass = sum / total;
     // Blurring washes colors out, so some of it is put back. Bright areas are held down for the text on top.
     float light = dot(glass.rgb, vec3(0.2126, 0.7152, 0.0722));
-    glass.rgb = mix(vec3(light), glass.rgb, 1.35) * mix(1.0, 0.8, smoothstep(0.5, 1.0, light));
+    // A light panel (method 3) has dark text, so there the dark areas are lifted instead.
+    glass.rgb = mix(vec3(light), glass.rgb, 1.35);
+    if (rp_method > 2.5)
+        glass.rgb = mix(glass.rgb, vec3(1.0), 0.45 * smoothstep(0.6, 0.0, light));
+    else
+        glass.rgb *= mix(1.0, 0.8, smoothstep(0.5, 1.0, light));
     return mix(original, glass, smoothstep(0.0, 1.5, -edge));
 }

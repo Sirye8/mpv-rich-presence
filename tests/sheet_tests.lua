@@ -514,12 +514,35 @@ local function verify()
     find("Panel look","Background blur").run()
     assert(applied.values.preset=="custom" and applied.values.blur==false)
     find("Panel look","Panel theme preset").run()
-    assert(choices[1].selected and choices[1].label=="Frosted glass" and choices[3].label=="Midnight")
+    assert(choices[1].selected and choices[1].label=="Frosted glass" and choices[2].label=="Light glass" and choices[4].label=="Midnight")
     select_choice("midnight")
     assert(applied.values.preset=="midnight" and not applied.values.background)
     find("Panel look","Blur method").run()
     select_choice("gaussian")
     assert(applied.values.preset=="custom" and applied.values.method=="gaussian")
+    -- Where the accent comes from, and the settings that go with it.
+    find("Panel look","Accent from").run()
+    assert(choices[1].selected and choices[3].label=="Theme","The cover was not the default, or Windows was offered without its color")
+    select_choice("custom")
+    assert(applied.values.accent=="custom" and applied.values.accent_color)
+    assert(not find("Panel look","Follow Windows light and dark") and not find("Panel look","Accent color"))
+    initial.system={light=true,accent="0078D4"}
+    initial.panel_options={accent="windows"}
+    menu.update(initial)
+    find("Panel look","Follow Windows light and dark").run()
+    assert(applied.values.scheme=="windows")
+    initial.panel_options={scheme="windows"}
+    menu.update(initial)
+    assert(model.theme().text=="100D09" and model.theme().error,"Windows is light but the panel stayed dark")
+    initial.system,initial.panel_options=nil,nil
+    menu.update(initial)
+    find("Panel look","Speed").run()
+    select_choice("relaxed")
+    assert(applied.values.speed=="relaxed")
+    find("Panel look","Rise under the pointer").run()
+    assert(applied.values.lift==false)
+    find("Panel look","Magnetic").run()
+    assert(applied.values.magnetic==false)
     -- Card edits are saved as they are made, and shown at once without waiting for the plugin.
     find("Card text","Release group").run()
     assert(applied.category=="appearance" and applied.scope=="global" and applied.values.group==false and not applied.replace)
@@ -1257,6 +1280,51 @@ local function verify()
         panel.close()
     end
 
+    -- Colours: the cover by default, a saved theme keeps its own accent, and everything stays readable.
+    do
+        local cover,redraws="DC1E14",0
+        local options={cover_colour=function(url) return url and cover end,blur_works=function() return true end,redraw=function() redraws=redraws+1 end}
+        local themes=dofile(modules.."/theme.lua")(options)
+        local function rgb(color) return color:sub(5,6)..color:sub(3,4)..color:sub(1,2) end
+        local playing={cover="https://image.example/a.jpg",system={light=true,accent="1A1A60"}}
+        local plain=themes.colors({}, {}, {})
+        assert(rgb(plain.accent)=="9CCBFF" and plain.wash==0,"Without a cover the accent changed")
+        for _,color in ipairs({"DC1E14","101060","F8F840","30A030","702070","FFFFFF","080808"}) do
+            for _,preset in ipairs({"frosted","light","graphite"}) do
+                for _,source in ipairs({"cover","card","windows"}) do
+                    cover=color
+                    themes.colors({preset=preset},{accent=source},{system={accent=color},cover="https://image.example/"..color},color..preset..source)
+                    clock=clock+1
+                    local c=themes.colors({preset=preset},{accent=source},{system={accent=color},cover="https://image.example/"..color},color..preset..source)
+                    local least=preset=="light" and 4 or 6
+                    assert(themes.contrast(rgb(c.accent),rgb(c.black))>=least and themes.contrast(rgb(c.card),rgb(c.black))>=least,
+                        source.." "..color.." cannot be read on "..preset)
+                    assert(themes.contrast(rgb(c.text),rgb(c.black))>=7 and themes.contrast(rgb(c.muted),rgb(c.black))>=4.5)
+                    assert(themes.contrast(rgb(c.ink),rgb(c.accent))>=4,"The text on the accent cannot be read: "..source.." "..color.." "..preset)
+                end
+            end
+        end
+        assert(rgb(themes.colors({preset="glass"},{},playing).accent)=="AFD9FF","A theme from an older version lost its accent")
+        assert(rgb(themes.colors({preset="contrast"},{accent="cover"},playing).accent)=="FFE14D","High contrast took the cover's color")
+        local follow={scheme="windows"}
+        assert(themes.colors({preset="glass"},follow,playing).text=="100D09")
+        assert(rgb(themes.colors({preset="glass"},follow,{system={light=false}}).black)=="030405","A dark theme was replaced on dark Windows")
+        assert(themes.colors({preset="light"},follow,{system={light=false}}).text=="F7F3EF")
+        assert(themes.colors({preset="contrast"},follow,playing).text=="FFFFFF","High contrast followed Windows")
+        -- A new cover fades in.
+        cover="3060F0"; themes.colors({}, {}, playing); clock=clock+1
+        local before=themes.colors({}, {}, playing).accent
+        cover="30C040"
+        assert(themes.colors({}, {}, playing).accent==before,"The color of a new cover jumped")
+        clock=clock+.17
+        local middle=themes.colors({}, {}, playing).accent
+        clock=clock+1
+        local after=themes.colors({}, {}, playing).accent
+        assert(middle~=before and middle~=after and after~=before)
+        cover=nil
+        assert(themes.colors({}, {}, playing).wash==0)
+    end
+
     -- A tooltip is made of the same glass as the panel, grows out of its row and glides to the next one.
     do
         local tip,owner
@@ -1559,6 +1627,25 @@ local function verify()
     assert(shown==4,"One failed cover changed the others")
     media.covers.show(list)
     assert(#jobs==5,"A cover was loaded twice")
+    -- The accent takes the color of a cover that was loaded anyway, and loads another one only for its color.
+    local later={}
+    local real_timeout,redrawn=mp.add_timeout,0
+    mp.add_timeout=function(_,fn) later[#later+1]=fn; return {kill=function() end} end
+    media.redraw=function() redrawn=redrawn+1 end
+    image_ready("https://s4.anilist.co/1.jpg",jobs[5].file,"yes")
+    assert(media.cover_colour("https://evil.example:80x/a")==nil and media.cover_colour("file.jpg")==nil)
+    local art="https://image.example/art.jpg"
+    assert(media.cover_colour(art)==nil and #later==1)
+    media.cover_colour(art); later[1]()
+    assert(#jobs==6 and #later==1 and jobs[6].url==art,"The color of a cover was asked for more than once")
+    image_ready(art,jobs[6].file,"yes","3060F0")
+    assert(media.cover_colour(art)=="3060F0" and redrawn==1)
+    assert(media.cover_colour("https://image.example/next.jpg")=="3060F0","The last color was dropped before the next one was known")
+    later[2]()
+    image_ready("https://image.example/next.jpg",jobs[7].file,"yes","")
+    assert(media.cover_colour("https://image.example/next.jpg")==nil,"A gray cover kept the color of the one before")
+    os.remove(jobs[7].file)
+    mp.add_timeout=real_timeout
     media.covers.show({})
     assert(not next(placed),"Covers stayed after the panel closed")
     mp.commandv,os.tmpname=real_commandv,real_tmpname

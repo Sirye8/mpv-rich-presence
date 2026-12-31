@@ -592,16 +592,6 @@ static void publish_ask_offer(rich_presence_state& state, const nlohmann::json& 
     state.ask_offer = std::move(id);
 }
 
-// Remembers what a settings record held before a change from the panel, so it can be undone.
-static void remember_change(rich_presence_state& state, const std::string& category, const std::string& scope, nlohmann::json before)
-{
-    // Where new settings are saved is not a setting someone wants back.
-    if (category == "save-scopes" || state.store->get(category, scope) == before) return;
-    if (state.undo.size() == 40) state.undo.erase(state.undo.begin());
-    state.undo.push_back({category, scope, std::move(before), chrono::steady_clock::now()});
-    tell_panel(state, "saved", {{"category", category}});
-}
-
 // Takes back the last change. One click can write more than one record, and turning the wheel writes many,
 // so whatever was saved in one go is taken back in one go.
 static bool undo_change(rich_presence_state& state)
@@ -622,7 +612,29 @@ static bool undo_change(rich_presence_state& state)
 // Prompts look like the panel, which may not have been opened yet.
 static void tell_look(const rich_presence_state& state)
 {
-    if (state.store) tell_panel(state, "look", {{"theme", state.store->get("panel-theme", "global")}, {"look", state.store->get("panel-options", "global")}});
+    if (state.store) tell_panel(state, "look", {{"theme", state.store->get("panel-theme", "global")}, {"look", state.store->get("panel-options", "global")},
+        {"system", system_look()}, {"cover", state.card_image}});
+}
+
+// Remembers what a settings record held before a change from the panel, so it can be undone.
+static void remember_change(rich_presence_state& state, const std::string& category, const std::string& scope, nlohmann::json before)
+{
+    // Where new settings are saved is not a setting someone wants back.
+    if (category == "save-scopes" || state.store->get(category, scope) == before) return;
+    if (state.undo.size() == 40) state.undo.erase(state.undo.begin());
+    state.undo.push_back({category, scope, std::move(before), chrono::steady_clock::now()});
+    if (category.starts_with("panel-")) tell_look(state);
+    tell_panel(state, "saved", {{"category", category}});
+}
+
+// The panel and the prompts can take their accent from the artwork on the card.
+static void note_card_image(rich_presence_state& state, const nlohmann::json& card)
+{
+    auto image = card.value("large_image", std::string{});
+    if (!image.starts_with("https://")) image.clear();
+    if (image == state.card_image) return;
+    state.card_image = std::move(image);
+    tell_look(state);
 }
 
 // Opens the saved data on first use, then reads the rules. When another window holds the database
@@ -1844,6 +1856,8 @@ auto mpv_open_cplugin_impl(mpv_handle* ctx) -> int
             }
             auto service = state.store ? state.store->get("response",state.instance_id) : nlohmann::json::object();
             service["search"] = state.lookup->searched();
+            const auto card = format_activity(media, options);
+            note_card_image(state, card);
             auto snapshot = nlohmann::json{
                 {"session", state.file_session}, {"instance", state.instance_id}, {"allowed", lookup_allowed(state)},
                 {"configured", state.config_received}, {"owner", eligible && currently_active},{"pinned",state.pinned_here},{"pinned_elsewhere",state.pinned_elsewhere}, {"sdk", state.last_sdk},
@@ -1907,7 +1921,7 @@ auto mpv_open_cplugin_impl(mpv_handle* ctx) -> int
                     state.store->record_counts() : nlohmann::json::object()},
                 {"records",state.store && !state.panel_records.empty() ? state.store->records(state.panel_records) : nlohmann::json::array()},
                 {"reason", discord_status(state, currently_active, is_ready)},
-                {"card", format_activity(media, options)}, {"nonce", state.snapshot_request}
+                {"card", card}, {"nonce", state.snapshot_request}
             }.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
             const char* args[] = {"script-message-to", "mpv_rich_presence", "snapshot", snapshot.c_str(), nullptr};
             mpv_command(state.mpv, args);
@@ -2028,6 +2042,7 @@ auto mpv_open_cplugin_impl(mpv_handle* ctx) -> int
 
         state.presence_wanted = state.publish_pending = true;
         auto card = format_activity(media, options);
+        note_card_image(state, card);
         auto context = new presence_request{state,++state.publish_generation};
         publish_activity(state, card, on_discord_update_rich_presence, context,
             [](void* data) { delete static_cast<presence_request*>(data); });

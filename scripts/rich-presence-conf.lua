@@ -181,6 +181,10 @@ ok, menu = pcall(function()
     options.pick_title=pick.open
     local panel_sheet=dofile(utils.join_path(modules,"menu.lua"))(sheet,panel,options,help)
     options.panel_bounds=panel_sheet.bounds
+    options.redraw=function()
+        if panel_sheet.open then panel_sheet.draw() end
+        stage.redraw()
+    end
     return panel_sheet
 end)
 if ok then
@@ -197,7 +201,7 @@ if ok then
     end)
     mp.register_script_message("look",function(raw)
         local data=utils.parse_json(raw)
-        if data then stage.update(data.theme,data.look) end
+        if data then stage.update(data.theme,data.look,{system=data.system,cover=data.cover}); stage.redraw() end
     end)
     mp.register_script_message("saved",function(raw)
         local data=utils.parse_json(raw)

@@ -6,7 +6,7 @@ return function(options, modules, utils)
     -- The panel, both prompts and a tooltip can be glass at the same time. They share the look, not the place.
     local shape={"left","top","right","bottom","radius","shadow"}
     local slots={panel="rp_",pill="rp2_",pick="rp3_",tip="rp4_"}
-    local methods={classic=0,gaussian=1,box=2}
+    local methods={classic=0,gaussian=1,box=2,["frosted-light"]=3}
     local active,geometry=nil,nil
     local areas,owners={},{}
     local function stop_blur()
@@ -34,7 +34,7 @@ return function(options, modules, utils)
         end
         local lead=areas.panel or areas.pill or areas.pick or areas.tip
         if not lead then stop_blur(); return end
-        local shader=lead.method=="frosted" and shaders.frost or shaders.blur
+        local shader=(lead.method=="frosted" or lead.method=="frosted-light") and shaders.frost or shaders.blur
         if active and active~=shader then stop_blur() end
         local values={rp_strength=lead.strength,rp_method=methods[lead.method] or 0}
         local key={lead.strength,values.rp_method}
@@ -130,6 +130,33 @@ return function(options, modules, utils)
     local first_id,pool,keep=43,15,60
     local sizes={poster={160,240},film={160,240},square={192,192}}
     local covers,wanted,clock={},{},0
+    -- The colour of a cover, for the accent. False means the cover has none, such as a black and white one.
+    local colours,colour_count,colour_file,asked,again,last={},0,nil,nil,0,nil
+    local function keep_colour(url,colour)
+        if type(colour)~="string" then return end
+        if colours[url]==nil then
+            if colour_count>=200 then colours,colour_count={},0 end
+            colour_count=colour_count+1
+        end
+        colours[url]=colour:match("^%x%x%x%x%x%x$") or false
+        if url==asked and options.redraw then options.redraw() end
+    end
+    -- Until the colour of a new cover is known, the last one stays.
+    options.cover_colour=function(url)
+        if type(url)~="string" or not public(url) then asked,last=nil,nil; return end
+        if colours[url]~=nil then asked,last=url,colours[url] or nil; return last end
+        if asked~=url or mp.get_time()>=again then
+            asked,again=url,mp.get_time()+60
+            -- The panel usually shows this cover as well, and then it is loaded only once.
+            mp.add_timeout(.3,function()
+                if asked~=url or colours[url]~=nil or covers[url] then return end
+                colour_file=colour_file or package.config:sub(1,1)=="\\" and utils.join_path(os.getenv("TEMP") or ".",
+                    "mpv-rich-presence-colour-"..mp.get_property("pid")..".bgra") or os.tmpname()
+                request_image("film",colour_file,url,function(colour) keep_colour(url,colour) end)
+            end)
+        end
+        return last
+    end
     local function cover_file()
         -- The file of the oldest cover that is off screen is used again once enough are kept.
         local count,oldest=0,nil
@@ -174,7 +201,7 @@ return function(options, modules, utils)
                 cover=cover or {file=cover_file(),size=sizes[kind],kind=kind}
                 cover.used,cover.retry=clock,mp.get_time()+60
                 covers[url]=cover
-                request_image(cover.kind,cover.file,url,function(colour) cover.ready,cover.colour=true,colour; place_covers() end)
+                request_image(cover.kind,cover.file,url,function(colour) cover.ready=true; keep_colour(url,colour); place_covers() end)
             end
         end
     end
@@ -204,6 +231,7 @@ return function(options, modules, utils)
         for _,cover in pairs(covers) do
             os.remove(cover.file)
         end
+        if colour_file then os.remove(colour_file) end
         for _,s in ipairs(slots) do
             s.remove()
             os.remove(s.file)

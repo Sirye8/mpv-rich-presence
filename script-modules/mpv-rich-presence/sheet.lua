@@ -241,12 +241,15 @@ return function(model)
         local hover,press=motion.get("hover:"..item.key),motion.get("press:"..item.key)
         if hover==0 and press==0 then return item.x,item.y,item.r,item.b,0,0 end
         local lean_x,lean_y=0,0
-        if hovered==item.key and motion.magnetic~=false then
+        if hovered==item.key and (model.motion and model.motion() or {}).magnetic~=false then
             lean_x=math.max(-1,math.min(1,(pointer_x-(item.x+item.r)/2)/((item.r-item.x)/2)))
             lean_y=math.max(-1,math.min(1,(pointer_y-(item.y+item.b)/2)/((item.b-item.y)/2)))
         end
-        local grow=1.6*hover-2.4*press
+        local rises=(model.motion and model.motion() or {}).lift~=false and 1 or 0
+        local grow=(1.6*hover-2.4*press)*rises
+        lean_x,lean_y=lean_x*rises,lean_y*rises
         local dx,dy=1.6*lean_x*hover,(1.1*lean_y-1.4)*hover+.6*press
+        dy=dy*rises
         return item.x-grow+dx,item.y-grow*.8+dy,item.r+grow+dx,item.b+grow*.8+dy,hover,press
     end
     local function lifted(item)
@@ -274,12 +277,12 @@ return function(model)
     end
 
     -- Accent for what is watched. Without a known total there is nothing to measure against.
-    local function progress_bar(ass,x,y,r,progress,total,opacity,tall)
+    local function progress_bar(ass,x,y,r,progress,total,opacity,tall,color)
         if not total or total<=0 then return end
         tall=tall or 3
         box(ass,x,y,r,y+tall,theme.text,.17*opacity,tall/2)
         local done=math.min(1,(progress or 0)/total)
-        if done>0 then box(ass,x,y,x+math.max(tall,(r-x)*done),y+tall,theme.accent,opacity,tall/2) end
+        if done>0 then box(ass,x,y,x+math.max(tall,(r-x)*done),y+tall,color or theme.accent,opacity,tall/2) end
     end
     local function cover_box(ass,cover,opacity)
         -- The image has the same corners and lies above this, which stays visible while a tooltip hides the image.
@@ -333,11 +336,11 @@ return function(model)
         local lit=math.max(0,math.min(1,on))
         local r,mid=item.r-12,(item.y+item.b)/2
         local x=r-34
-        box(ass,x,mid-9.5,r,mid+9.5,theme.text,.18*(1-lit)*opacity,9.5)
+        box(ass,x,mid-9.5,r,mid+9.5,theme.text,(theme.knob and .36 or .18)*(1-lit)*opacity,9.5)
         if lit>0 then box(ass,x,mid-9.5,r,mid+9.5,theme.accent,lit*opacity,9.5) end
         -- The knob stretches in the middle of its way, like a drop being pulled across.
         local cx,stretch=x+9.5+15*on,2.2*4*lit*(1-lit)
-        box(ass,cx-6.3-stretch,mid-6.3+stretch*.3,cx+6.3+stretch,mid+6.3-stretch*.3,lit>.5 and theme.ink or theme.text,opacity,6.3)
+        box(ass,cx-6.3-stretch,mid-6.3+stretch*.3,cx+6.3+stretch,mid+6.3-stretch*.3,lit>.5 and theme.ink or theme.knob or theme.text,opacity,6.3)
     end
 
     local function draw_segments(ass,item,opacity)
@@ -433,6 +436,8 @@ return function(model)
             label(ass,r-14,middle(mid,14),fit(s.text,14,r-s.last-24),14,item.changed and theme.accent or theme.text,content,9)
         elseif item.media then
             local m=item.media
+            -- What is playing sits on a little of its own cover's colour.
+            if item.id=="Now playing" and (theme.wash or 0)>0 then box(ass,x,y,r,b,theme.card,theme.wash*content,layout.m.radius) end
             cover_box(ass,m.cover,content)
             local first,edge=m.cover.x+m.cover.w+12,m.step and m.step.x-10 or r-12
             local top=y+(b-y)*(m.large and .16 or .14)
@@ -444,7 +449,7 @@ return function(model)
             if m.extra then
                 label(ass,first,top+size+23,fit(m.extra,13,edge-first),13,theme[m.extra_state or "muted"] or default_theme[m.extra_state],content)
             end
-            progress_bar(ass,first,b-(m.large and 16 or 12),edge,m.progress,m.total,content,4)
+            progress_bar(ass,first,b-(m.large and 16 or 12),edge,m.progress,m.total,content,4,item.id=="Now playing" and theme.card)
             if m.step then draw_button(ass,m.step,content) end
         else
             draw_cell(ass,item,item.display,left,item.segments and item.segments.below and y+9 or middle(mid,15),item.label_right,15,color,content)
