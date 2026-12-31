@@ -79,8 +79,8 @@ return function(stage,send,options)
         else second=row.original end
         local facts={}
         if (tonumber(row.rating) or 0)>0 then facts[#facts+1]="★ "..string.format("%.0f",row.rating).."%" end
-        if row.kind=="anime" and (tonumber(row.popularity) or 0)>0 then facts[#facts+1]=short(row.popularity).." lists"
-        elseif (tonumber(row.votes) or 0)>0 then facts[#facts+1]=short(row.votes).." votes" end
+        if row.kind=="anime" and (tonumber(row.popularity) or 0)>0 then facts[#facts+1]="on "..short(row.popularity).." lists"
+        elseif (tonumber(row.votes) or 0)>0 then facts[#facts+1]=short(row.votes)..(tonumber(row.votes)==1 and " rating" or " ratings") end
         if row.kind=="recording" and row.album and row.album~="" then facts={row.album} end
         local details={first}
         if second and second~="" then details[#details+1]=second end
