@@ -237,7 +237,9 @@ def export_settings(db, path):
             records.setdefault(key, {})["extra"] = extra["value"]
     rows = [{"category": category, "scope": scope, "value": overlay(parts.get("extra", {}), parts.get("current", {}))}
             for (category, scope), parts in sorted(records.items())]
-    payload = (json.dumps({"format": FORMAT, "version": FORMAT_VERSION, "records": rows},
+    # Releases before v3.0 refuse a file with records they do not know the scope of, so choices are listed apart.
+    parts = {"records": [row for row in rows if row["category"] != "choice"], "choices": [row for row in rows if row["category"] == "choice"]}
+    payload = (json.dumps({"format": FORMAT, "version": FORMAT_VERSION, **{name: part for name, part in parts.items() if part or name == "records"}},
                           ensure_ascii=False, indent=2, allow_nan=False) + "\n").encode("utf-8")
     if len(payload) > MAX_BYTES:
         raise ValueError("The settings export exceeds 8 MB.")
@@ -265,10 +267,10 @@ def import_settings(db, path, *, legacy=False, target=None):
     data = json.loads(payload.decode("utf-8-sig"))
     if (not isinstance(data, dict) or data.get("format") != FORMAT or type(data.get("version")) is not int
         or data["version"] != FORMAT_VERSION
-        or not isinstance(data.get("records"), list)):
+        or not isinstance(data.get("records"), list) or not isinstance(data.get("choices", []), list)):
         raise ValueError("This file is not a supported Rich Presence settings export.")
     keys, rows, ignored = set(), [], []
-    for row in data["records"]:
+    for row in data["records"] + data.get("choices", []):
         if not isinstance(row, dict):
             raise ValueError("The export contains an invalid settings record.")
         category, scope, value = (row.get(key) for key in ("category", "scope", "value"))

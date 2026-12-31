@@ -1346,6 +1346,9 @@ class TrackingTests(unittest.TestCase):
         self.worker.put("personal-videos","global",{"mode":"ask","folders":["D:/Camera"]})
         path=self.worker.directory/"choices.json"
         export_settings(self.worker.db,str(path))
+        saved=json.loads(path.read_text(encoding="utf-8"))
+        # v2.11 refuses a whole file over one record it cannot place, so choices have a list of their own.
+        self.assertEqual([len(saved["choices"]),{row["category"] for row in saved["records"]}],[3,{"recognition-prompt","personal-videos"}])
         for target in ((3,0),(2,11)):
             other=Worker(":memory:","other",{})
             self.addCleanup(other.db.close)
