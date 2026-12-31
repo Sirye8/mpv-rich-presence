@@ -1155,37 +1155,45 @@ local function verify()
     package.config="/"..real_config:sub(2)
     os.tmpname=function() made=made+1; return "/tmp/lua_private"..made end
     mp.register_event=function() end
+    local image_ready
+    mp.get_script_name=function() return "tests" end
+    mp.msg={verbose=function() end}
+    mp.register_script_message=function(name,fn) if name=="panel-image" then image_ready=fn end end
     local loaded,failure=pcall(function()
-        dofile(modules.."/panel_media.lua")({},modules,"python3",{join_path=function(a,b) return a.."/"..b end})
+        dofile(modules.."/panel_media.lua")({},modules,{join_path=function(a,b) return a.."/"..b end})
     end)
     package.config,os.tmpname=real_config,real_tmpname
     assert(loaded,failure)
     assert(made==3,"Panel images on Linux used a guessable temp file name")
-    -- Covers in My list: only from the two list sites, four per decoder, once each, and gone with the panel.
-    local jobs,placed,real_async,real_commandv={},{},mp.command_native_async,mp.commandv
-    mp.command_native_async=function(command,fn) jobs[#jobs+1]={args=command.args,fn=fn}; return #jobs end
-    mp.commandv=function(name,id) placed[id]=name=="overlay-add" or nil; return true end
+    -- Covers in My list: only from the two list sites, once each, the top one first, and gone with the panel.
+    local jobs,placed,real_commandv={},{},mp.commandv
+    mp.commandv=function(name,id,...)
+        if name=="script-message-to" then
+            local _,_,mode,file,url=...
+            jobs[#jobs+1]={mode=mode,file=file,url=url}
+        else placed[id]=name=="overlay-add" or nil end
+        return true
+    end
     os.tmpname=function() return real_tmpname() end
     local media={}
     package.config="/"..real_config:sub(2)
-    dofile(modules.."/panel_media.lua")(media,modules,"python3",{join_path=function(a,b) return a.."/"..b end})
+    dofile(modules.."/panel_media.lua")(media,modules,{join_path=function(a,b) return a.."/"..b end})
     package.config=real_config
     local list={{url="https://evil.example/a.jpg",x=0,y=0,w=48,h=72}}
     for i=1,5 do list[#list+1]={url="https://s4.anilist.co/"..i..".jpg",x=0,y=i,w=48,h=72} end
     media.covers.show(list)
-    assert(#jobs==2 and #jobs[1].args==9 and jobs[1].args[6]=="https://s4.anilist.co/1.jpg" and #jobs[2].args==6,
-        "Covers loaded from another site or not in batches")
-    local pixels="1"..string.rep("x",160*240*4)
-    jobs[1].fn(true,{status=0,stdout=pixels.."0"..pixels..pixels})
+    assert(#jobs==5 and jobs[1].mode=="poster" and jobs[1].url=="https://s4.anilist.co/5.jpg" and jobs[5].url=="https://s4.anilist.co/1.jpg",
+        "Covers loaded from another site or in the wrong order")
+    for i,job in ipairs(jobs) do image_ready(job.url,job.file,i==2 and "no" or "yes") end
+    image_ready("https://s4.anilist.co/4.jpg",jobs[2].file,"yes")
     local shown=0
     for _ in pairs(placed) do shown=shown+1 end
-    assert(shown==3,"One failed cover changed the others")
-    jobs[2].fn(true,{status=1,stdout=""})
+    assert(shown==4,"One failed cover changed the others")
     media.covers.show(list)
-    assert(#jobs==2,"A cover was loaded twice")
+    assert(#jobs==5,"A cover was loaded twice")
     media.covers.show({})
     assert(not next(placed),"Covers stayed after the panel closed")
-    mp.command_native_async,mp.commandv,os.tmpname=real_async,real_commandv,real_tmpname
+    mp.commandv,os.tmpname=real_commandv,real_tmpname
 end
 local ok,err=pcall(verify)
 mp=original

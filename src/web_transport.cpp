@@ -13,8 +13,6 @@
 
 namespace mpvrp
 {
-    constexpr size_t largest_answer = 4'000'000;
-
     transport make_transport(std::string user_agent)
     {
         struct connections { std::map<std::string, std::unique_ptr<cpr::Session>> open; std::mutex lock; };
@@ -38,7 +36,7 @@ namespace mpvrp
             session->SetRedirect(cpr::Redirect{false});
             session->SetConnectTimeout(cpr::ConnectTimeout{5000});
             session->SetTimeout(cpr::Timeout{request.timeout_ms});
-            session->SetProgressCallback(cpr::ProgressCallback{[&](auto, auto got, auto, auto, auto) { return !cancelled() && got < static_cast<decltype(got)>(largest_answer); }});
+            session->SetProgressCallback(cpr::ProgressCallback{[&](auto, auto got, auto, auto, auto) { return !cancelled() && got <= static_cast<decltype(got)>(request.limit); }});
             if (!request.body.empty()) session->SetBody(cpr::Body{request.body});
             const auto r = request.head ? session->Head() : request.body.empty() ? session->Get() : session->Post();
             session->SetProgressCallback(cpr::ProgressCallback{[](auto, auto, auto, auto, auto) { return true; }});

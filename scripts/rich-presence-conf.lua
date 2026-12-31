@@ -164,7 +164,7 @@ options.open_url = function(url)
 end
 local ok
 ok, menu = pcall(function()
-    dofile(utils.join_path(modules,"panel_media.lua"))(options,modules,interpreter,utils)
+    dofile(utils.join_path(modules,"panel_media.lua"))(options,modules,utils)
     local sheet = dofile(utils.join_path(modules,"sheet.lua"))
     local help = dofile(utils.join_path(modules,"menu_help.lua"))
     ask = dofile(utils.join_path(modules,"ask.lua"))(sheet,panel,options,function(id)

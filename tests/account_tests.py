@@ -1445,40 +1445,6 @@ class TrackingTests(unittest.TestCase):
 
 
 
-class PanelImageTests(unittest.TestCase):
-    def test_avatars_stay_on_account_hosts_and_card_images_need_https(self):
-        import avatar
-        for address, mode in (("https://example.com/a.png", "avatar"), ("http://example.com/a.png", "cover"),
-                              ("file:///C:/a.png", "badge"), ("https:///a.png", "cover")):
-            with self.subTest(address=address, mode=mode), self.assertRaisesRegex(ValueError, "host"):
-                avatar.main(address, "1", mode)
-        redirect = avatar.HttpsRedirect()
-        request = urllib.request.Request("https://coverartarchive.org/release/x/front")
-        self.assertIsNone(redirect.redirect_request(request, None, 307, "", {}, "http://archive.org/x.jpg"))
-        self.assertIsNotNone(redirect.redirect_request(request, None, 307, "", {}, "https://archive.org/x.jpg"))
-
-    def test_one_bad_cover_does_not_cost_the_others(self):
-        import avatar
-
-        def decode(images, pid, mode):
-            if b"broken" in images:
-                raise ValueError("Unexpected image dimensions.")
-            return [data.upper() for data in images]
-
-        def fetch(address, mode):
-            if address == "missing":
-                raise OSError("404")
-            return address.encode()
-
-        for addresses, expected in ((("a", "missing", "b"), b"1A01B"), (("a", "broken", "b"), b"1A01B"), (("missing",), b"0")):
-            with patch("avatar.fetch", fetch), patch("avatar.decode", decode), patch("sys.stdout") as stdout:
-                stdout.buffer = io.BytesIO()
-                avatar.covers("1", *addresses)
-                self.assertEqual(stdout.buffer.getvalue(), expected)
-        with self.assertRaisesRegex(ValueError, "host"):
-            avatar.fetch("https://image.tmdb.org/a.jpg", "poster")
-
-
 class SharedLimitTests(unittest.TestCase):
     """AniList limits requests per address, so every mpv window waits once one is limited."""
 

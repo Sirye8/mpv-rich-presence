@@ -43,6 +43,8 @@ find_package(nlohmann_json CONFIG REQUIRED)
 find_package(Boost CONFIG REQUIRED COMPONENTS dll)
 find_package(pcre2 CONFIG REQUIRED)
 find_package(unofficial-utf8proc CONFIG REQUIRED)
+find_package(WebP CONFIG REQUIRED)
+find_package(Stb REQUIRED)
 
 # Recognition knows nothing about mpv or Discord, so its tests can run it on its own.
 add_library(mpv-rich-presence_recognition STATIC
@@ -98,6 +100,7 @@ find_package(CMakeRC CONFIG REQUIRED)
 set(mpv-rich-presence_HPP
     discord_api
     discord_utils
+    image_loader
     json_fields
     lease_manager
     live_web
@@ -114,6 +117,7 @@ set(mpv-rich-presence_CPP
     activity
     publish_activity
     discord_utils
+    image_loader
     lease_manager
     mpv_rich_presence
     mpv_utils
@@ -185,13 +189,15 @@ target_sources(mpv-rich-presence PRIVATE
 target_include_directories(mpv-rich-presence PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
     "${DISCORD_SOCIAL_SDK_DIR}/include"
-    "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/mpv/include")
+    "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/mpv/include"
+    "${Stb_INCLUDE_DIR}")
 
 target_link_libraries(mpv-rich-presence PRIVATE
     Boost::dll
     Boost::headers
     mpv-rich-presence::rc
     mpv-rich-presence_lookup
+    WebP::webpdemux
     cpr::cpr
     nlohmann_json::nlohmann_json
     )
@@ -303,6 +309,11 @@ if(mpv-rich-presence_BUILD_TESTS)
     target_compile_features(lookup-worker-tests PRIVATE cxx_std_20)
     target_link_libraries(lookup-worker-tests PRIVATE mpv-rich-presence_lookup)
     add_test(NAME lookup-worker COMMAND lookup-worker-tests)
+    add_executable(image-tests tests/image_tests.cpp src/image_loader.cpp)
+    target_compile_features(image-tests PRIVATE cxx_std_20)
+    target_include_directories(image-tests PRIVATE "${Stb_INCLUDE_DIR}")
+    target_link_libraries(image-tests PRIVATE mpv-rich-presence_lookup WebP::webpdemux WebP::webp)
+    add_test(NAME panel-images COMMAND image-tests)
 
     add_library(recording-sdk SHARED tests/recording_sdk.cpp)
     set_target_properties(recording-sdk PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)

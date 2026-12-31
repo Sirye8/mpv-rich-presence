@@ -32,6 +32,7 @@
 
 namespace mpvrp
 {
+    class image_loader;
     class lookup_worker;
     struct lookup_job;
     struct lookup_outcome;
@@ -88,6 +89,7 @@ namespace mpvrp
         std::string track_title;
 
         // Recognition. The worker looks files up on its own thread; everything here belongs to the main loop.
+        std::shared_ptr<image_loader> images;        // avatars and covers for the panel
         std::shared_ptr<lookup_worker> lookup;
         std::shared_ptr<lookup_job> media;                      // what the player says about the open file
         std::shared_ptr<const lookup_job> asked;                // what was last sent to the worker

@@ -47,6 +47,14 @@ Third-Party Components & Licenses:
   Copyright (c) 2013-2025 Niels Lohmann
   See licenses/LICENSE-nlohmann-json for full license text.
 
+- libwebp (BSD 3-Clause License)
+  Copyright (c) 2010, Google Inc. All rights reserved.
+  See licenses/LICENSE-libwebp for full license text.
+
+- stb_image and stb_image_resize2 (MIT License or public domain)
+  Copyright (c) 2017 Sean Barrett
+  See licenses/LICENSE-stb for full license text.
+
 - PCRE2 (BSD 3-Clause License with the PCRE2 exemption)
   Copyright (c) 1997-2007 University of Cambridge
   Copyright (c) 2007-2024 Philip Hazel

@@ -17,6 +17,7 @@ namespace mpvrp
         std::string url, body, accept, token;
         int timeout_ms = 8000;
         bool head = false;
+        size_t limit = 4'000'000;     // a longer answer counts as no answer
     };
     struct web_reply { long status = 0; std::string text, location, reason; int retry_after = 0; };
     using transport = std::function<web_reply(const web_request&, const std::function<bool()>& cancelled)>;

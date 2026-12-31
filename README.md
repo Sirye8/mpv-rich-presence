@@ -160,6 +160,8 @@ The [build guide](docs/build.md) covers extracting the SDK, the Windows and Linu
 
 - [PCRE2](licenses/LICENSE-PCRE2) uses the BSD license.
 - [utf8proc](licenses/LICENSE-utf8proc) uses the MIT license.
+- [libwebp](licenses/LICENSE-libwebp) uses the BSD license.
+- [stb](licenses/LICENSE-stb) uses the MIT license.
 - [cpr](licenses/LICENSE-cpr), [nlohmann-json](licenses/LICENSE-nlohmann-json) and [zlib](licenses/LICENSE-zlib) include their own license notices.
 - [curl](licenses/LICENSE-curl), the [mpv client API header](licenses/LICENSE-mpv), [SQLite](licenses/LICENSE-SQLite), [Boost](licenses/LICENSE-Boost) and [CMakeRC](licenses/LICENSE-CMakeRC) have separate notices.
 - Discord's proprietary SDK is governed by the [Discord Developer Terms of Service](https://discord.com/developers/docs/legal).

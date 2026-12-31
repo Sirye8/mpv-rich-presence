@@ -64,6 +64,7 @@
 
 #include "mpv_rich_presence/json_fields.hpp"
 #include "mpv_rich_presence/lease_manager.hpp"
+#include "mpv_rich_presence/image_loader.hpp"
 #include "mpv_rich_presence/lookup_worker.hpp"
 #include "mpv_rich_presence/mpv_utils.hpp"
 #include "mpv_rich_presence/profiles.hpp"
@@ -443,6 +444,12 @@ static void handle_client_message(rich_presence_state& state, mpv_event_client_m
         return;
 
     auto is_enabled_prev = state.is_enabled;
+
+    if (msg->args[0] == "image"s && msg->num_args == 5)
+    {
+        state.images->load({msg->args[4], msg->args[2], msg->args[3], msg->args[1]});
+        return;
+    }
 
     if (msg->args[0] == "panel"s && msg->num_args == 2)
     {
@@ -990,8 +997,15 @@ auto mpv_open_cplugin_impl(mpv_handle* ctx) -> int
     state.mpv = ctx;
     state.instance_id = generate_instance_id();
 
+    const auto user_agent = "mpv-rich-presence/" MPVRP_VERSION " (https://github.com/Sirye8/mpv-rich-presence)";
+    state.images = std::make_shared<image_loader>([=] { return make_transport(user_agent); },
+        [ctx](const image_loader::request& image, bool ready)
+        {
+            const char* command[] = {"script-message-to", image.sender.c_str(), "panel-image", image.url.c_str(), image.file.c_str(), ready ? "yes" : "no", nullptr};
+            mpv_command_async(ctx, 0, command);
+        });
     state.lookup = std::make_shared<lookup_worker>(
-        make_transport("mpv-rich-presence/" MPVRP_VERSION " (https://github.com/Sirye8/mpv-rich-presence)"),
+        make_transport(user_agent),
         [&state](const std::string& file)
         {
 #ifdef _WIN32

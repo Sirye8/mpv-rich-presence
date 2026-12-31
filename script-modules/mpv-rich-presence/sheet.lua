@@ -1231,7 +1231,7 @@ return function(model)
             if (space_right or space_left) and h<=layout.max_bottom-layout.min_top then
                 local x=space_right and layout.right+12 or layout.left-card_width-12
                 local y=math.max(layout.min_top,math.min(top,layout.max_bottom-h))
-                -- The badge centre and ring match the notch avatar.py cuts into the artwork.
+                -- The badge centre and ring match the notch the plugin cuts into the artwork.
                 local badge=math.floor(card_image*.34)
                 local centre=card_image*.881
                 layout.card={card=preview,x=x,y=y,w=card_width,h=h,badge=badge,art=card_image,
