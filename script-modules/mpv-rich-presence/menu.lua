@@ -1,6 +1,8 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 return function(make_sheet, send, options, help)
     local sections={"Now playing","AniList","Last.fm","Appearance","Recognition & folders","Privacy & windows","Saved data","Diagnostics"}
+    -- The page holds both sites. Its key stays "AniList", because saved settings and older releases use it.
+    local function page_name(page) return page=="AniList" and "Anime lists" or page end
     local sources={
         {"auto","Automatic"},{"anime","Anime"},{"movie-tv","Movies & TV"},{"movie","Movies"},{"tv","TV"},
         {"original","Original"},{"local","Local only"},{"tmdb-movie","TMDB movies"},{"tmdb-tv","TMDB TV"},{"tvmaze","TVmaze"},
@@ -606,7 +608,7 @@ return function(make_sheet, send, options, help)
             end
         end
         if page=="Menu" then
-            for _,title in ipairs(sections) do local dest=title; opens(row(dest,function() pick(dest) end)) end
+            for _,title in ipairs(sections) do local dest=title; opens(row(page_name(dest),function() pick(dest) end,false,nil,dest)) end
         elseif page=="Confirm" then
             -- Keep the entire target visible, including long folder names and titles.
             local text=pending and pending.label or "Action expired"
@@ -2102,8 +2104,7 @@ return function(make_sheet, send, options, help)
                 large_image=type(card.large_image)=="string" and card.large_image:match("^https://") and card.large_image or nil,
                 small_image=type(card.small_image)=="string" and card.small_image:match("^https://") and card.small_image or nil}
         end,
-        -- The page holds both sites. Its key stays "AniList", because saved settings and older releases use it.
-        page_name=function(page) return page=="AniList" and "Anime lists" or page end,
+        page_name=page_name,
         animate=options.menu_animations,help=help,changed=clear_notice,position=function()
             return snap.panel_position and snap.panel_position~="" and snap.panel_position or config_position
         end,

@@ -562,6 +562,10 @@ local function verify()
     find("Recognition & folders","Save for").run()
     select_choice("global")
     assert(applied.category=="save-scopes" and applied.values["Recognition & folders"]=="global")
+    -- The narrow first page names the lists page like its title does, and still opens it.
+    local lists=find("Menu","AniList")
+    assert(lists.label=="Anime lists" and lists.tip,"The first page used the page's old name")
+    for _,item in ipairs(model.rows("Menu")) do assert(not item.label:find("AniList",1,true)) end
     find("Menu","Recognition & folders").run()
     assert(find("Recognition & folders","Save for").label=="Save for   Global")
     find("Recognition & folders","Media recognition").run()
