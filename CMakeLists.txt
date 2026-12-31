@@ -57,6 +57,39 @@ find_package(unofficial-sqlite3 CONFIG REQUIRED)
 find_package(cpr CONFIG REQUIRED)
 find_package(nlohmann_json CONFIG REQUIRED)
 find_package(Boost CONFIG REQUIRED COMPONENTS dll)
+find_package(pcre2 CONFIG REQUIRED)
+find_package(unofficial-utf8proc CONFIG REQUIRED)
+
+# Recognition knows nothing about mpv or Discord, so its tests can run it on its own.
+add_library(mpv-rich-presence_recognition STATIC
+    src/recognition/text.cpp
+    src/recognition/name.cpp
+    src/recognition/score.cpp
+    src/recognition/titles.cpp
+    src/recognition/spacing.cpp
+    src/recognition/anime_match.cpp
+    src/recognition/film_match.cpp
+    src/recognition/music_match.cpp
+    src/recognition/recognize.cpp
+    src/recognition/web.cpp)
+set_target_properties(mpv-rich-presence_recognition PROPERTIES CXX_STANDARD 20 CXX_EXTENSIONS OFF POSITION_INDEPENDENT_CODE ON)
+target_include_directories(mpv-rich-presence_recognition PUBLIC include)
+target_link_libraries(mpv-rich-presence_recognition PUBLIC nlohmann_json::nlohmann_json
+    PRIVATE PCRE2::8BIT utf8proc unofficial::sqlite3::sqlite3)
+if(MSVC)
+    target_compile_options(mpv-rich-presence_recognition PUBLIC /utf-8)
+endif()
+
+# The name lists become one read-only SQLite file, stored the way the plugin asks for names.
+add_executable(make-titles tools/make_titles.cpp)
+target_compile_features(make-titles PRIVATE cxx_std_20)
+target_link_libraries(make-titles PRIVATE mpv-rich-presence_recognition unofficial::sqlite3::sqlite3)
+set(TITLES_FILE "${CMAKE_CURRENT_BINARY_DIR}/titles.sqlite3")
+file(GLOB TITLE_LISTS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/data/*")
+add_custom_command(OUTPUT "${TITLES_FILE}"
+    COMMAND make-titles "${CMAKE_CURRENT_SOURCE_DIR}/data" "${TITLES_FILE}"
+    DEPENDS make-titles ${TITLE_LISTS} VERBATIM)
+add_custom_target(titles ALL DEPENDS "${TITLES_FILE}")
 find_package(CMakeRC CONFIG REQUIRED)
     cmrc_add_resource_library(mpv-rich-presence_resources
         ALIAS mpv-rich-presence::rc
@@ -257,6 +290,10 @@ if(mpv-rich-presence_BUILD_TESTS)
         add_test(NAME automatic-recognition COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/recognition_suite.py" "$<TARGET_FILE:recognition-replay>")
     endif()
+
+    add_executable(recognition-compare tests/recognition_compare.cpp)
+    target_compile_features(recognition-compare PRIVATE cxx_std_20)
+    target_link_libraries(recognition-compare PRIVATE mpv-rich-presence_recognition unofficial::sqlite3::sqlite3)
 
     add_library(recording-sdk SHARED tests/recording_sdk.cpp)
     set_target_properties(recording-sdk PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
