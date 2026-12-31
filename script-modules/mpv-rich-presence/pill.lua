@@ -31,8 +31,8 @@ return function(make_sheet, options)
                 look.pill_x,look.pill_y=values.x,values.y
                 if options.save_look then options.save_look({pill_x=values.x,pill_y=values.y}) end
             end,
-            backdrop=options.backdrop and function(bounds,radius,enabled,strength,method,shadow)
-                options.backdrop(bounds,radius,enabled,strength,method,shadow,model.name=="pick" and "pick" or "pill",view)
+            backdrop=options.backdrop and function(bounds,radius,enabled,strength,method,shadow,slot,owner)
+                options.backdrop(bounds,radius,enabled,strength,method,shadow,slot or model.name=="pick" and "pick" or "pill",owner or view)
             end,
             refresh=function() view.ui.draw() end}) do
             if model[key]==nil then model[key]=value end

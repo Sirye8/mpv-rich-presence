@@ -1218,6 +1218,35 @@ local function verify()
         assert(box==nil and moving.message_ui.bounds()==nil,"The pill did not leave")
     end
 
+    -- A tooltip is made of the same glass as the panel, grows out of its row and glides to the next one.
+    do
+        local tip,owner
+        local helped=sheet({sections={},closed=function() end,refresh=function() end,theme=function() return {accent="FFFFFF",text="FFFFFF",muted="CCCCCC",
+                black="101010",row="202020",hint="101010",ink="000000",rim="FFFFFF",opacity=.6,blur=true,method="frosted",strength=20} end,
+            backdrop=function(area,_,_,_,_,_,slot,who) if slot=="tip" then tip,owner=area,who end end,
+            rows=function() return {{label="One",tip="Short help.",run=function() end},{label="Two",tip="Help for the second row.",run=function() end}} end})
+        helped.show("Test")
+        settle()
+        local function hover(i)
+            local row=helped.hits[i]
+            x,y=(row.x+20)*height/paint_height,(row.y+row.b)/2*height/paint_height
+            helped.mouse_moved(nil,{hover=true})
+            for _,timer in ipairs(timers) do if not timer.killed and (timer.seconds==.33 or timer.seconds==.1) then timer.killed=true; timer.fn() end end
+        end
+        hover(1)
+        assert(tip and owner==helped and paint:find("Short help.",1,true),"The tooltip has no glass of its own")
+        local first={tip[1],tip[2],tip[3],tip[4]}
+        settle()
+        local full={tip[1],tip[2],tip[3],tip[4]}
+        assert(full[3]-full[1]>1.5*(first[3]-first[1]) and full[3]-full[1]<300,"The tooltip did not grow to the size of its text")
+        hover(2)
+        assert(paint:find("second row",1,true) and tip[2]<full[2]+5,"The tooltip jumped to the next row")
+        settle()
+        assert(tip[2]>full[2]+5,"The tooltip did not follow")
+        helped.close(); settle()
+        assert(tip==nil,"The tooltip's glass stayed behind")
+    end
+
     -- Resizing, moving and zooming the panel, with the mouse.
     do
         local place,saves,resets={},0,{}

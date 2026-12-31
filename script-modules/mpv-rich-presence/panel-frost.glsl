@@ -53,6 +53,24 @@
 //!PARAM rp3_shadow
 //!TYPE float
 0.0
+//!PARAM rp4_left
+//!TYPE float
+0.0
+//!PARAM rp4_top
+//!TYPE float
+0.0
+//!PARAM rp4_right
+//!TYPE float
+0.0
+//!PARAM rp4_bottom
+//!TYPE float
+0.0
+//!PARAM rp4_radius
+//!TYPE float
+0.0
+//!PARAM rp4_shadow
+//!TYPE float
+0.0
 //!PARAM rp_method
 //!TYPE float
 0.0
@@ -78,7 +96,8 @@ vec4 hook() {
     float reach = 3.0 * rp_strength + 16.0;
     if (!near(p, vec4(rp_left, rp_top, rp_right, rp_bottom), rp_radius, reach)
         && !near(p, vec4(rp2_left, rp2_top, rp2_right, rp2_bottom), rp2_radius, reach)
-        && !near(p, vec4(rp3_left, rp3_top, rp3_right, rp3_bottom), rp3_radius, reach))
+        && !near(p, vec4(rp3_left, rp3_top, rp3_right, rp3_bottom), rp3_radius, reach)
+        && !near(p, vec4(rp4_left, rp4_top, rp4_right, rp4_bottom), rp4_radius, reach))
         return vec4(0.0);
     vec4 sum = vec4(0.0);
     for (int x = 0; x < 2; ++x)
@@ -140,6 +159,11 @@ vec4 hook() {
         vec4 box = vec4(rp3_left, rp3_top, rp3_right, rp3_bottom);
         edge = min(edge, outside(p, box, rp3_radius));
         original.rgb *= shade(p, box, rp3_radius, rp3_shadow);
+    }
+    if (rp4_radius > 0.0) {
+        vec4 box = vec4(rp4_left, rp4_top, rp4_right, rp4_bottom);
+        edge = min(edge, outside(p, box, rp4_radius));
+        original.rgb *= shade(p, box, rp4_radius, rp4_shadow);
     }
     if (edge >= 0.0)
         return original;

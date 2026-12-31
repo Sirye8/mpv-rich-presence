@@ -11,7 +11,7 @@ local bold_scale=D.bold_scale
 
 -- The panel is four pictures on top of each other. Moving the selection redraws only the third one,
 -- so the text below it is not laid out again for every frame.
-local layers={"shell","body","glow","popup"}
+local layers={"shell","body","glow","popup","hint"}
 
 return function(model)
     local theme=default_theme
@@ -168,6 +168,7 @@ return function(model)
 
     local function remove_overlay()
         for _,overlay in pairs(overlays) do overlay:remove() end
+        if ui.tip_glass then ui.tip_glass=nil; model.backdrop(nil,nil,nil,nil,nil,nil,"tip",ui) end
         overlays,frames={},{}
         body_state=nil
     end
@@ -187,8 +188,17 @@ return function(model)
             x=(left+right)/2/size-(layout.left+layout.right)/2,y=(top+bottom)/2/size-(layout.top+layout.bottom)/2}
     end
 
-    local function paint(name,text)
+    -- Something small that grows out of the place it belongs to.
+    local function grown(size,x,y)
+        if math.abs(size-1)<.001 then return end
+        local h=math.floor(layout.h/size+.5)
+        size=layout.h/h
+        return {size=size,w=math.floor(layout.w/size+.5),h=h,x=x/size-x,y=y/size-y}
+    end
+
+    local function paint(name,text,view)
         local w,h=layout.w,layout.h
+        local flight=view or flight
         if flight and name~="shell" and text~="" then
             w,h=flight.w,flight.h
             local function move(tag,x,y) return string.format("\\%s(%.2f,%.2f)",tag,x+flight.x,y+flight.y) end
@@ -445,9 +455,7 @@ return function(model)
             local popup=layout.dropdown
             local open=motion.get("dropdown")
             local opacity=math.max(0,math.min(1,open*1.3))*shell
-            local rise=(1-open)*(popup.above and 8 or -8)
-            local shrink=(1-open)*6
-            local t,l,r,b=popup.y+rise,popup.x+shrink,popup.r-shrink,popup.b+rise-(1-open)*(popup.b-popup.y)*.25
+            local rise,t,l,r,b=0,popup.y,popup.x,popup.r,popup.b
             box(ass,l,t+6,r,b+6,"000000",.40*opacity,14,nil,nil,"\\blur8")
             box(ass,l,t,r,b,theme.hint,.985*opacity,14,.26*opacity,theme.text)
             -- The highlight slides to the option under the pointer or the keyboard.
@@ -467,13 +475,30 @@ return function(model)
                 box(ass,popup.r-7,bar.first+rise,popup.r-4,bar.last+rise,theme.accent,.85*opacity,2)
             end
         end
+    end
+
+    -- How far a tooltip has grown, and the corner it grows from.
+    local function tip_size() return .55+.45*motion.get("hint") end
+    local function draw_tip(ass,shell)
         local hint=motion.get("hint")
+        local glass=false
         if tooltip and hint>0 then
             local tip = tooltip
-            local opacity = shell*math.min(1,hint)
-            local y = tip.y + 5*(1-hint)
-            box(ass,tip.x,y+5,tip.x+tip.width,y+tip.height+5,"000000",.34*opacity,14,nil,nil,"\\blur7")
-            box(ass,tip.x,y,tip.x+tip.width,y+tip.height,theme.hint,.975*opacity,14,.24*opacity,theme.text)
+            local opacity = shell*math.max(0,math.min(1,hint*1.7))
+            local x,y,r,b=motion.get("tip:x",tip.x),motion.get("tip:y",tip.y),motion.get("tip:r",tip.x+tip.width),motion.get("tip:b",tip.y+tip.height)
+            -- Next to the panel it is the same glass. Over the panel it has to hide what is below it.
+            glass=layout.glass and tip.beside and model.backdrop
+            local size=tip_size()
+            local function out(value,from) return (from+(value-from)*size)*scale end
+            if glass then
+                model.backdrop({out(x,tip.from_x),out(y,tip.from_y),out(r,tip.from_x),out(b,tip.from_y)},15*size*scale,theme.blur,theme.strength,theme.method,opacity,"tip",ui)
+                ui.tip_glass=true
+            else
+                box(ass,x,y+5,r,b+5,"000000",.34*opacity,15,nil,nil,"\\blur7")
+            end
+            box(ass,x,y,r,b,tip.beside and theme.black or theme.hint,(glass and theme.opacity or .975)*opacity,15,
+                (theme.contrast and .9 or .20)*opacity,theme.contrast and theme.text or theme.rim)
+            opacity=opacity*motion.get("tip:text",1)
             for _,line in ipairs(tip.lines) do
                 local line_y=line.y-tip.scroll
                 if line_y>=8 and line_y+line.size+3<=tip.height-(tip.max_scroll>0 and 25 or 4) then
@@ -485,6 +510,7 @@ return function(model)
                 label(ass,tip.x+12,y+tip.height-21,"Scroll to read the full tooltip",12,theme.accent,opacity)
             end
         end
+        if ui.tip_glass and not glass then ui.tip_glass=nil; model.backdrop(nil,nil,nil,nil,nil,nil,"tip",ui) end
     end
 
     local function place_images(shell)
@@ -719,7 +745,11 @@ return function(model)
         paint("glow",ass.text)
         ass=assdraw.ass_new()
         draw_popup(ass,shell)
-        paint("popup",ass.text)
+        local popup=layout.dropdown
+        paint("popup",ass.text,popup and grown(.72+.28*motion.get("dropdown"),popup.r-24,popup.above and popup.b or popup.y))
+        ass=assdraw.ass_new()
+        draw_tip(ass,shell)
+        paint("hint",ass.text,tooltip and grown(tip_size(),tooltip.from_x,tooltip.from_y))
         place_images(shell)
     end
 
@@ -747,7 +777,10 @@ return function(model)
         for key in pairs(touched) do
             if not motion.active(key) and motion.get(key)==0 then motion.clear(key); touched[key]=nil end
         end
-        if not motion.active("hint") and motion.get("hint")==0 then tooltip=nil end
+        if not motion.active("hint") and motion.get("hint")==0 and tooltip then
+            tooltip=nil
+            for _,key in ipairs({"x","y","r","b","text"}) do motion.clear("tip:"..key) end
+        end
         if not (motion.active("left") or motion.active("top") or motion.active("right") or motion.active("bottom")) then
             ui.flying=nil
             -- Back inside the edge, a prompt is gone.
@@ -791,7 +824,7 @@ return function(model)
         if immediate or motion.get("hint")==0 then
             motion.set("hint",0); tooltip=nil
         else
-            go("hint",0,"leave")
+            go("hint",0,"sink")
             if motion.get("hint")==0 then tooltip=nil end
         end
     end
@@ -834,7 +867,9 @@ return function(model)
         local options = type(target.tip)=="table" and target.tip.options
         local width = math.min(options and 378 or 318,layout.w-24)
         local lines, height = {}, 8
+        local widest=0
         local function line(text,x,y,size,color,bold)
+            widest=math.max(widest,x+measure(text,size,bold))
             lines[#lines+1]={text=escape(text),x=x,y=y,size=size,color=color,bold=bold}
         end
         for _,value in ipairs(wrap(target.tip_title or target.caption or target.title,width-28,15,true)) do
@@ -875,6 +910,8 @@ return function(model)
             end
         end
         height=height+8
+        -- Short help gets a small tooltip.
+        if not options then width=math.min(width,math.max(120,widest+16)) end
         local max_scroll=0
         local max_height=math.max(80,layout.max_bottom-layout.min_top-4)
         if height>max_height then
@@ -888,13 +925,30 @@ return function(model)
             math.min(layout.left,layout.w-width-12)
         local ceiling = math.max(layout.min_top,layout.max_bottom-height-4)
         local y = target.y
+        local from_x,from_y=space_right and layout.right+8 or layout.left-8,(target.y+target.b)/2
         if not beside then
             if layout.bottom+8<=ceiling then y=layout.bottom+8
             elseif layout.top-height-8>=layout.min_top then y=layout.top-height-8
             else y=target.y-height-8 end
         end
-        return {x=x,y=math.max(layout.min_top,math.min(y,ceiling)),width=width,height=height,
+        y=math.max(layout.min_top,math.min(y,ceiling))
+        if not beside then
+            from_x=math.max(x+16,math.min((target.x+target.r)/2,x+width-16))
+            from_y=y>=target.y and y or y+height
+        end
+        return {x=x,y=y,width=width,height=height,beside=beside,from_x=from_x,from_y=from_y,
             key=target.key,lines=lines,max_scroll=max_scroll,scroll=0}
+    end
+
+    -- The first tooltip grows out of its row. While one is still there, it glides over to the next row instead.
+    local function show_tip(target)
+        local there=tooltip and motion.get("hint")>.08
+        tooltip=make_tip(target)
+        for key,value in pairs({x=tooltip.x,y=tooltip.y,r=tooltip.x+tooltip.width,b=tooltip.y+tooltip.height}) do
+            if there then go("tip:"..key,value,"glide",value,.1) else motion.set("tip:"..key,value) end
+        end
+        if there then motion.set("tip:text",0); go("tip:text",1,"fade") else motion.set("tip:text",1); motion.set("hint",.1) end
+        go("hint",1,"tip")
     end
 
     local function unbind()
@@ -1045,7 +1099,7 @@ return function(model)
         pressed,drag=nil,nil
         clear_hover(true)
         motion.set("dropdown",.1)
-        go("dropdown",1,"panel")
+        go("dropdown",1,"tip")
         ui.draw()
     end
 
@@ -1609,6 +1663,7 @@ return function(model)
             end
             if updated then updated.scroll=math.min(tooltip.scroll,updated.max_scroll) end
             tooltip=updated
+            if updated then for key,value in pairs({x=updated.x,y=updated.y,r=updated.x+updated.width,b=updated.y+updated.height}) do go("tip:"..key,value,"glide",value,.1) end end
         end
         render()
     end
@@ -1659,8 +1714,7 @@ return function(model)
                 for _,item in ipairs(group) do
                     local target=item.cells and item.cells[item.cell] or item
                     if item.focused and target.tip then
-                        tooltip=make_tip(target)
-                        motion.set("hint",.1); go("hint",1,"fade")
+                        show_tip(target)
                         render()
                         return
                     end
@@ -1916,13 +1970,12 @@ return function(model)
                     item.value and item.value.overflow or 0)>0
             end
             if target and (target.tip or cut(target)) then
-                hover_timer=mp.add_timeout(.33,function()
+                hover_timer=mp.add_timeout(tooltip and motion.get("hint")>.2 and .1 or .33,function()
                     hover_timer=nil
                     for _,item in ipairs(ui.hits) do
                         if item.key==hovered then
                             if item.tip or cut(item) then
-                                tooltip=make_tip(item)
-                                motion.set("hint",.1); go("hint",1,"fade")
+                                show_tip(item)
                             end
                             local distance=math.max(item.display and item.display.overflow or 0,item.value and item.value.overflow or 0)
                             if distance>0 and model.animate~=false then

@@ -8,6 +8,7 @@ local kinds={
     spread={11,.66},    -- getting wider on the way
     trail={9,.78},      -- its near side, which lets go of the edge last
     sink={15,1},        -- back into the edge
+    tip={21,.66},       -- a tooltip or dropdown growing out of what it belongs to
     leave={24,1},       -- anything that goes away
     glide={26,.80},     -- the selection moving between rows
     rise={30,.55},      -- a tile lifting under the pointer

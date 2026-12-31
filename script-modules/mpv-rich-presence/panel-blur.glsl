@@ -49,6 +49,24 @@
 //!PARAM rp3_shadow
 //!TYPE float
 0.0
+//!PARAM rp4_left
+//!TYPE float
+0.0
+//!PARAM rp4_top
+//!TYPE float
+0.0
+//!PARAM rp4_right
+//!TYPE float
+0.0
+//!PARAM rp4_bottom
+//!TYPE float
+0.0
+//!PARAM rp4_radius
+//!TYPE float
+0.0
+//!PARAM rp4_shadow
+//!TYPE float
+0.0
 //!PARAM rp_shadow
 //!TYPE float
 1.0
@@ -73,9 +91,10 @@ float outside(vec2 p, vec4 box, float radius) {
 
 vec4 hook() {
     vec2 p = HOOKED_pos * HOOKED_size;
-    float edge = min(min(outside(p, vec4(rp_left, rp_top, rp_right, rp_bottom), rp_radius),
+    float edge = min(min(min(outside(p, vec4(rp_left, rp_top, rp_right, rp_bottom), rp_radius),
         outside(p, vec4(rp2_left, rp2_top, rp2_right, rp2_bottom), rp2_radius)),
-        outside(p, vec4(rp3_left, rp3_top, rp3_right, rp3_bottom), rp3_radius));
+        outside(p, vec4(rp3_left, rp3_top, rp3_right, rp3_bottom), rp3_radius)),
+        outside(p, vec4(rp4_left, rp4_top, rp4_right, rp4_bottom), rp4_radius));
     vec4 original = HOOKED_tex(HOOKED_pos);
     if (edge >= 0.0)
         return original;

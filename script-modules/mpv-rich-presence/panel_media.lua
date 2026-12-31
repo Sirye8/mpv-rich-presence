@@ -3,9 +3,9 @@ return function(options, modules, utils)
     -- mpv names a shader's options after its file, without the extension.
     local shaders={blur={file=utils.join_path(modules,"panel-blur.glsl"),prefix="panel-blur/"},
         frost={file=utils.join_path(modules,"panel-frost.glsl"),prefix="panel-frost/"}}
-    -- The panel and both prompts can be glass at the same time. They share the look, not the place.
+    -- The panel, both prompts and a tooltip can be glass at the same time. They share the look, not the place.
     local shape={"left","top","right","bottom","radius","shadow"}
-    local slots={panel="rp_",pill="rp2_",pick="rp3_"}
+    local slots={panel="rp_",pill="rp2_",pick="rp3_",tip="rp4_"}
     local methods={classic=0,gaussian=1,box=2}
     local active,geometry=nil,nil
     local areas,owners={},{}
@@ -32,7 +32,7 @@ return function(options, modules, utils)
             owners[slot]=owner
             areas[slot]={bounds[1]-l,bounds[2]-t,bounds[3]-l,bounds[4]-t,radius,shadow or 1,strength=strength or 6,method=method}
         end
-        local lead=areas.panel or areas.pill or areas.pick
+        local lead=areas.panel or areas.pill or areas.pick or areas.tip
         if not lead then stop_blur(); return end
         local shader=lead.method=="frosted" and shaders.frost or shaders.blur
         if active and active~=shader then stop_blur() end
