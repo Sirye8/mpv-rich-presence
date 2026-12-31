@@ -32,7 +32,9 @@ namespace mpvrp
         void put(const std::string& category, const std::string& scope, const nlohmann::json& value);
         void put_catalog(const std::string& key, const nlohmann::json& value, int64_t expires,
                          const nlohmann::json& epoch);
-        void clear_catalog();
+        void trim_catalog(int most);
+        // Every window shares one limit per service. Takes the next free place and says how many seconds to wait for it.
+        double take_turn(const std::string& service, double spacing, int per_minute = 0, int cost = 1);
         int prune_expired(int64_t now);
         nlohmann::json record_counts() const;
         nlohmann::json records(const std::string& category) const;

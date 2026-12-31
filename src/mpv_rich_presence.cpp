@@ -872,7 +872,7 @@ static void handle_client_message(rich_presence_state& state, mpv_event_client_m
                 if (state.store)
                 {
                     state.store->put("generation","cache",{{"id",generate_instance_id()}});
-                    state.store->clear_catalog();
+                    state.store->trim_catalog(0);
                     state.store->clear("auto",state.instance_id);
                     state.store->put("refresh",state.instance_id,{{"id",generate_instance_id()}});
                 }

@@ -295,6 +295,11 @@ if(mpv-rich-presence_BUILD_TESTS)
     target_compile_features(recognition-compare PRIVATE cxx_std_20)
     target_link_libraries(recognition-compare PRIVATE mpv-rich-presence_recognition unofficial::sqlite3::sqlite3)
 
+    add_executable(lookup-tests tests/lookup_tests.cpp src/live_web.cpp src/store.cpp src/string_utils.cpp)
+    target_compile_features(lookup-tests PRIVATE cxx_std_20)
+    target_link_libraries(lookup-tests PRIVATE mpv-rich-presence_recognition cpr::cpr unofficial::sqlite3::sqlite3)
+    add_test(NAME internet-lookups COMMAND lookup-tests)
+
     add_library(recording-sdk SHARED tests/recording_sdk.cpp)
     set_target_properties(recording-sdk PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
     target_include_directories(recording-sdk PRIVATE "${DISCORD_SOCIAL_SDK_DIR}/include")

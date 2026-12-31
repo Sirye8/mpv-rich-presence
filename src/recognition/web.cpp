@@ -30,6 +30,9 @@ namespace mpvrp::recognition
         m->episodes = number(media, "episodes");
         m->duration = number(media, "duration");
         m->popularity = number(media, "popularity").value_or(0);
+        m->mal = number(media, "idMal").value_or(0);
+        m->rating = number(media, "averageScore").value_or(0);
+        m->cover = text(child(media, "coverImage"), "large");
         m->year = number(child(media, "startDate"), "year");
         m->season_year = number(media, "seasonYear");
         const auto& title = child(media, "title");

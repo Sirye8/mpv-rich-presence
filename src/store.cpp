@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "mpv_rich_presence/store.hpp"
 #include <algorithm>
+#include <chrono>
 #include <ctime>
 #include "mpv_rich_presence/string_utils.hpp"
 #include <memory>
@@ -329,10 +330,47 @@ namespace mpvrp
                     "json(COALESCE((SELECT value FROM records WHERE category='generation' AND scope='cache'),'{}'))=json(?) "
                     "ON CONFLICT(category,scope) DO UPDATE SET value=excluded.value",
                 {key,text(json{{"catalog",value},{"expires",expires},{"fetched",std::time(nullptr)}}),text(epoch)});
-        if (key.starts_with("anilist-page/"))
-            execute(db, "DELETE FROM records WHERE category='cache' AND scope IN ("
-                        "SELECT scope FROM records WHERE category='cache' AND scope GLOB 'anilist-*/*' "
-                        "ORDER BY json_extract(value,'$.expires') DESC LIMIT -1 OFFSET 1024)",{});
+    }
+
+    void profile_store::trim_catalog(int most)
+    {
+        execute(db, "DELETE FROM records WHERE category='cache' AND scope IN ("
+                    "SELECT scope FROM records WHERE category='cache' "
+                    "ORDER BY json_extract(value,'$.expires') DESC LIMIT -1 OFFSET CAST(? AS INTEGER))", {std::to_string(most)});
+    }
+
+    double profile_store::take_turn(const std::string& service, double spacing, int per_minute, int cost)
+    {
+        check(db, sqlite3_exec(db, "BEGIN IMMEDIATE", nullptr, nullptr, nullptr));
+        try
+        {
+            const auto now = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+            auto row = get("rate", service);
+            auto when = row.value("next", 0.0);
+            std::vector<double> times;
+            if (const auto at = row.find("times"); at != row.end() && at->is_array())
+                for (const auto& time : *at) if (time.is_number()) times.push_back(time.get<double>());
+            // A place more than two minutes away came from a wrong clock.
+            std::erase_if(times, [&](double time) { return time <= now - 60 || time > now + 120; });
+            when = when > now + 120 ? now : std::max(now, when);
+            for (int i = 0; i < cost; ++i)
+            {
+                const auto full = static_cast<int>(times.size()) - per_minute;
+                if (per_minute > 0 && full >= 0) when = std::max(when, times[static_cast<size_t>(full)] + 60);
+                times.push_back(when);
+            }
+            if (per_minute <= 0) times.clear();
+            row["next"] = when + spacing;
+            row["times"] = times;
+            put("rate", service, row);
+            check(db, sqlite3_exec(db, "COMMIT", nullptr, nullptr, nullptr));
+            return when - now;
+        }
+        catch (...)
+        {
+            sqlite3_exec(db, "ROLLBACK", nullptr, nullptr, nullptr);
+            throw;
+        }
     }
 
     int profile_store::prune_expired(int64_t now)
@@ -341,12 +379,6 @@ namespace mpvrp
         execute(db, "DELETE FROM records WHERE category IN ('cache','flight') "
                     "AND json_extract(value,'$.expires') < CAST(? AS INTEGER)", {std::to_string(now)});
         return sqlite3_changes(db);
-    }
-
-    void profile_store::clear_catalog()
-    {
-        execute(db,"DELETE FROM records WHERE category='cache' AND "
-                   "(scope GLOB 'anilist-page/*' OR scope GLOB 'anilist-id/*')",{});
     }
 
     void profile_store::save(const std::string& category, const std::string& scope, const json& patch)

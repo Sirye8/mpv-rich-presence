@@ -127,6 +127,7 @@ namespace mpvrp::recognition
                 return out;
             }
 
+            void expect_help(const std::string& query) { net.expect_suggestions(query); }
             entries help(const std::string& query)
             {
                 ids got;
@@ -521,6 +522,7 @@ namespace mpvrp::recognition
             if (const auto together = cut.joined(whole); !together.empty()) steps.push_back({"joined", {together}});      // "Nise monogatari", "Cho bits": last resort
 
             const auto title = [&] { return rows().empty() ? 0. : rows()[0].title; };
+            if (!steps[helper].what.empty() && !(options.known && n.year.value_or(0)) && list.anime(n.title).empty()) src.expect_help(steps[helper].what[0]);
             for (size_t i = 0; i < steps.size(); ++i)
             {
                 auto [how, what] = steps[i];

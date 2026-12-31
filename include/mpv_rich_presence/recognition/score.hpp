@@ -29,7 +29,8 @@ namespace mpvrp::recognition
         int id = 0;
         std::string format, status, romaji, english, native;
         std::optional<int> episodes, duration, year, season_year;
-        int popularity = 0;
+        int popularity = 0, mal = 0, rating = 0;        // MyAnimeList id and average score out of 100, 0 when unknown
+        std::string cover;
         std::vector<std::string> synonyms;
         std::vector<relation> relations;
 

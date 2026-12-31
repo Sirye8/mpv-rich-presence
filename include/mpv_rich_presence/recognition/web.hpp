@@ -26,6 +26,8 @@ namespace mpvrp::recognition
         virtual std::map<int, std::vector<std::string>> anime_episodes(const std::vector<int>& ids) = 0;
         // Kitsu's forgiving search only suggests AniList ids. It never supplies a match or any shown data.
         virtual std::vector<int> suggest_anime(const std::string& query) = 0;
+        // This search is likely to follow, so it may already start.
+        virtual void expect_suggestions(const std::string&) {}
         // The film relay: "/search/movie?query=...", "/movie/12", "/tv/1/season/1/episode/2". An empty object when there is no such thing.
         virtual nlohmann::json film(const std::string& path) = 0;
         // MusicBrainz: what is "recording" or "artist".
