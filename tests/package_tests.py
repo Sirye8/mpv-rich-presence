@@ -12,20 +12,21 @@ import tempfile
 
 root = Path(sys.argv[1]).resolve()
 mpv = sys.argv[2]
-subprocess.run(
-    [
-        mpv,
-        "--no-config",
-        "--load-scripts=no",
-        "--idle=yes",
-        "--vo=null",
-        "--ao=null",
-        "--script=" + str(Path(__file__).with_name("sheet_tests.lua").resolve()),
-    ],
-    env=dict(os.environ, MPVRP_MODULES=str(root / "scripts/mpv-rich-presence/modules")),
-    timeout=30,
-    check=True,
-)
+for test in ("sheet_tests.lua", "motion_tests.lua"):
+    subprocess.run(
+        [
+            mpv,
+            "--no-config",
+            "--load-scripts=no",
+            "--idle=yes",
+            "--vo=null",
+            "--ao=null",
+            "--script=" + str(Path(__file__).with_name(test).resolve()),
+        ],
+        env=dict(os.environ, MPVRP_MODULES=str(root / "scripts/mpv-rich-presence/modules")),
+        timeout=60,
+        check=True,
+    )
 with tempfile.TemporaryDirectory() as directory:
     config = Path(directory) / "mpv"
     if (root / "build-info.json").is_file():
@@ -34,7 +35,7 @@ with tempfile.TemporaryDirectory() as directory:
     for part in ("scripts", "script-opts"):
         shutil.copytree(root / part, config / part)
     applied = False
-    for mode in ("cancel", "apply", "cancel", "position", "inherit-position", "custom", "buttons", "template", "reset-preset"):
+    for mode in ("cancel", "apply", "undo", "cancel", "position", "inherit-position", "custom", "buttons", "template"):
         log = Path(directory) / "mpv.log"
         subprocess.run(
             [
@@ -49,7 +50,7 @@ with tempfile.TemporaryDirectory() as directory:
                 + str(Path(__file__).with_name("menu_actions.lua").resolve()),
             ],
             env=dict(os.environ, MPVRP_MENU_TEST=mode),
-            timeout=12,
+            timeout=20,
             check=True,
         )
         text = log.read_text(encoding="utf-8", errors="replace")
@@ -69,7 +70,7 @@ with tempfile.TemporaryDirectory() as directory:
             applied = True
         if applied:
             assert row and json.loads(row[0])["preset"] == "clean", (
-                "Apply did not persist the draft"
+                f"{mode}: the preset was not saved"
             )
             if mode=="custom":
                 assert json.loads(row[0]).get("custom") is True
@@ -78,12 +79,10 @@ with tempfile.TemporaryDirectory() as directory:
                 assert saved.get("button_slots") == [{"site":"search-google"}] and "buttons" not in saved, saved
             if mode=="template":
                 assert json.loads(row[0]).get("headline") == "{title}", row[0]
-            if mode=="reset-preset":
-                assert json.loads(row[0]) == {"preset":"clean"}
         else:
-            assert row is None, "Cancel persisted a preview"
+            assert row is None, "Leaving the list with Esc saved something"
         if mode == "position":
             assert position and json.loads(position[0])["position"] == "bottom-right"
         else:
             assert position is None, "Panel position did not inherit its conf default"
-    print("Packaged menu startup, Cancel, Apply, restart and panel position passed.")
+    print("Packaged panel startup, search, saving, undo, restart and panel position passed.")

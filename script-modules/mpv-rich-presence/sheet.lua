@@ -1539,7 +1539,7 @@ return function(model)
                 item=hit(layout.rows,pane,y,edge,base,i,key,not row.disabled and row.run or nil,row.label,row.tip)
                 item.segments=segment
             end
-            item.focused,item.disabled,item.primary,item.toggle,item.adjust,item.plain = mem.focus==i,row.disabled,row.primary,row.toggle,row.adjust,row.plain
+            item.focused,item.disabled,item.primary,item.toggle,item.adjust,item.plain = mem.focus==i and not row.heading,row.disabled,row.primary,row.toggle,row.adjust,row.plain
             item.button=(row.button or row.primary) and not row.cells or nil
             item.grab,item.dim,item.head=row.grab,row.dim,row.head
             item.editor,item.dropdown,item.heading,item.status=row.editor,row.dropdown,row.heading,row.status

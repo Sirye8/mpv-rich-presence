@@ -20,7 +20,19 @@ import tempfile
 import time
 
 new, old, mpv = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), sys.argv[3]
-actions = Path(__file__).with_name("menu_actions.lua").resolve()
+# Opens the panel and saves one setting over the panel's own messages, which every version understands.
+SAVE = """
+local utils=require("mp.utils")
+local change=os.getenv("MPVRP_SAVE")
+mp.add_timeout(1,function() mp.commandv("script-message-to","mpv_rich_presence","menu","Menu") end)
+mp.add_timeout(2,function()
+    local value=change~="" and utils.parse_json(change)
+    if value then value.action="apply"; mp.commandv("script-message-to","rich_presence","panel",utils.format_json(value)) end
+end)
+mp.add_timeout(3.5,function() mp.commandv("quit") end)
+"""
+CLEAN = {"category": "appearance", "scope": "global", "values": {"preset": "clean"}}
+CORNER = {"category": "panel", "values": {"position": "bottom-right"}}
 # Recent activity keeps these rows out of the watch-retention cleanup in every version.
 NOW = int(time.time())
 SENTINELS = {("watch", "7/8/1/0"): {"seconds": 41, "activity": NOW},
@@ -50,13 +62,15 @@ def install(config, package):
         (data / name).write_bytes(content)
 
 
-def run(config, mode, label, wait=None):
+def run(config, change, label, wait=None):
     log = config.parent / f"{label}.log"
     command = [mpv, "--config-dir=" + str(config), "--idle=yes", "--no-terminal", "--vo=null", "--ao=null",
                "--log-file=" + str(log)]
-    if mode:
-        command.append("--script=" + str(actions))
-    process = subprocess.Popen(command, env=dict(os.environ, MPVRP_MENU_TEST=mode or ""))
+    if not wait:
+        script = config.parent / "save.lua"
+        script.write_text(SAVE, encoding="utf-8")
+        command.append("--script=" + str(script))
+    process = subprocess.Popen(command, env=dict(os.environ, MPVRP_SAVE=json.dumps(change) if change else ""))
     if wait:
         wait()
         process.terminate()
@@ -88,7 +102,7 @@ with tempfile.TemporaryDirectory() as directory:
 
     # The older release creates the database, as on a real upgrade.
     install(config, old)
-    run(config, "cancel", "old-first")
+    run(config, None, "old-first")
     with contextlib.closing(sqlite3.connect(database)) as db, db:
         for (category, scope), value in SENTINELS.items():
             db.execute("INSERT OR REPLACE INTO records VALUES(?,?,?)", (category, scope, json.dumps(value)))
@@ -96,9 +110,9 @@ with tempfile.TemporaryDirectory() as directory:
     check(database, "old first", journal=None)
 
     install(config, new)
-    run(config, "apply", "new-first")
+    run(config, CLEAN, "new-first")
     assert check(database, "new")["appearance"]["preset"] == "clean"
-    # What this build adds: MyAnimeList's own records and the list choices. The older release must keep them.
+    # What v2.11 and this build add. The older release must keep all of it.
     pending = SENTINELS["pending", "7/8/2/0"]
     SENTINELS.update({("watch", "mal:9/8/1/0"): {"seconds": 17, "activity": NOW},
                       ("pending", "mal:9/8/2/0"): dict(pending, key="mal:9/8/2/0", account="m1",
@@ -106,13 +120,19 @@ with tempfile.TemporaryDirectory() as directory:
                       ("anilist-updates", "global"): {"step": False, "dates": True, "score_prompt": True, "list": "both",
                                                       "disagree": "ask", "score_format": "POINT_100", "view": "covers"},
                       ("list-undo", "7/last"): {"id": "u", "media": 8, "title": "Show", "fields": {"progress": 1}, "after": {"progress": 2},
-                                                "added": False, "removed": False, "names": [], "time": NOW}})
+                                                "added": False, "removed": False, "names": [], "time": NOW},
+                      ("choice", "title:show|"): {"provider": "anilist", "id": 8, "label": "Show"},
+                      ("choice", "title:clip|"): {"provider": "none", "label": "Clip"},
+                      ("personal-videos", "global"): {"mode": "ask", "folders": ["C:/Camera"]},
+                      ("recognition-prompt", "global"): {"level": "often", "seconds": 0},
+                      ("panel-theme", "global"): {"preset": "light"},
+                      ("panel-options", "global"): {"density": "compact", "accent": "cover", "zoom": 120, "lock_place": True}})
     with contextlib.closing(sqlite3.connect(database)) as db, db:
         for (category, scope), value in SENTINELS.items():
             db.execute("INSERT OR REPLACE INTO records VALUES(?,?,?)", (category, scope, json.dumps(value)))
 
     install(config, old)
-    run(config, "position", "old")
+    run(config, CORNER, "old")
     assert check(database, "old")["panel"]["position"] == "bottom-right", "The older release did not save"
 
     # A new window keeps the database open while the older release's Python writes to it.
@@ -135,7 +155,7 @@ with tempfile.TemporaryDirectory() as directory:
     run(config, None, "mixed", wait=write_from_old)
     check(database, "mixed")
 
-    run(config, "apply", "new-again")
+    run(config, CLEAN, "new-again")
     saved = check(database, "new again")
     assert saved["panel"]["position"] == "bottom-right", "The new build lost the older release's change"
     print("Upgrade, downgrade, mixed windows and upgrade again kept every row in WAL mode.")

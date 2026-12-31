@@ -403,7 +403,7 @@ namespace mpvrp
                 if (patch.contains(key) && patch.at(key).is_object() && patch.at(key).contains("preset"))
                     base = "json_remove(" + base + ",'$." + key + "')";
         }
-        const auto sql = "INSERT INTO records VALUES(?,?,?) ON CONFLICT(category,scope) DO UPDATE "
+        const auto sql = "INSERT INTO records VALUES(?,?,json_patch('{}',?)) ON CONFLICT(category,scope) DO UPDATE "
                         "SET value=json_patch(" + base + ",excluded.value)";
         execute(db, sql.c_str(), {category,scope,text(patch)});
     }
