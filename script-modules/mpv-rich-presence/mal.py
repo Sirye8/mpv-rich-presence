@@ -156,7 +156,8 @@ def sign_in(valid, open_browser, opener=None, timeout=180):
 
     class Server(HTTPServer):
         address_family = socket.AF_INET
-        allow_reuse_address = False
+        # Linux holds a port for a minute after its last answer. Reusing it then never lets two programs listen at once.
+        allow_reuse_address = not hasattr(socket, "SO_EXCLUSIVEADDRUSE")
 
         def server_bind(self):
             # Windows lets two programs share a port otherwise, and either could get the answer.
