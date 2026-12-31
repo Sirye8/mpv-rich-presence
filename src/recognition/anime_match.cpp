@@ -51,7 +51,7 @@ namespace mpvrp::recognition
         {
             const auto a = without_spaces(norm(title));
             const auto& all = m.titles();
-            return std::any_of(all.begin(), all.end(), [&](const auto& t) { return near(a, without_spaces(t.text)) >= .95; });
+            return std::any_of(all.begin(), all.end(), [&](const auto& t) { return alikeness(a, without_spaces(t.text)) >= .95; });
         }
 
         bool same_family(const anime& a, const anime& b)
@@ -1075,7 +1075,7 @@ namespace mpvrp::recognition
                     for (auto& w : words(v.text)) names.push_back(std::move(w));
                 }
                 s += 22 * std::max(ts, .9 * tb);
-                const auto shown = std::count_if(said.begin(), said.end(), [&](const auto& w) { return std::any_of(names.begin(), names.end(), [&](const auto& z) { return near(w, z) >= .8; }); });
+                const auto shown = std::count_if(said.begin(), said.end(), [&](const auto& w) { return std::any_of(names.begin(), names.end(), [&](const auto& z) { return alikeness(w, z) >= .8; }); });
                 const double share = said.empty() ? 0 : static_cast<double>(shown) / static_cast<double>(said.size());
                 s += 26 * share;
                 sure += share >= .6 || (ts >= .93 && !odd);

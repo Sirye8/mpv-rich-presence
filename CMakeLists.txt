@@ -37,22 +37,6 @@ else()
     set(DISCORD_SHARED_LIB "${DISCORD_SHARED_LIB_DIR}/libdiscord_partner_sdk.so")
 endif()
 
-include(FetchContent)
-FetchContent_Declare(
-  anitomy
-  GIT_REPOSITORY https://github.com/erengy/anitomy.git
-  GIT_TAG a538eff670cb4666f8395cf66a9c29a535f2c383
-)
-FetchContent_MakeAvailable(anitomy)
-
-if(NOT TARGET anitomy)
-  file(GLOB_RECURSE ANITOMY_SOURCES "${anitomy_SOURCE_DIR}/anitomy/*.cpp")
-  add_library(anitomy STATIC ${ANITOMY_SOURCES})
-  target_include_directories(anitomy PUBLIC "${anitomy_SOURCE_DIR}")
-endif()
-# The plugin is a shared library, so code linked into it must be position-independent on Linux.
-set_target_properties(anitomy PROPERTIES POSITION_INDEPENDENT_CODE ON)
-
 find_package(unofficial-sqlite3 CONFIG REQUIRED)
 find_package(cpr CONFIG REQUIRED)
 find_package(nlohmann_json CONFIG REQUIRED)
@@ -77,8 +61,19 @@ target_include_directories(mpv-rich-presence_recognition PUBLIC include)
 target_link_libraries(mpv-rich-presence_recognition PUBLIC nlohmann_json::nlohmann_json
     PRIVATE PCRE2::8BIT utf8proc unofficial::sqlite3::sqlite3)
 if(MSVC)
-    target_compile_options(mpv-rich-presence_recognition PUBLIC /utf-8)
+    target_compile_options(mpv-rich-presence_recognition PUBLIC /utf-8 /MP3)
 endif()
+
+# Everything recognition does with the internet, the saved data and the folder. Shared with the tests.
+add_library(mpv-rich-presence_lookup STATIC
+    src/live_web.cpp
+    src/lookup_worker.cpp
+    src/media_lookup.cpp
+    src/sidecars.cpp
+    src/store.cpp
+    src/string_utils.cpp)
+set_target_properties(mpv-rich-presence_lookup PROPERTIES CXX_STANDARD 20 CXX_EXTENSIONS OFF POSITION_INDEPENDENT_CODE ON)
+target_link_libraries(mpv-rich-presence_lookup PUBLIC mpv-rich-presence_recognition unofficial::sqlite3::sqlite3)
 
 # The name lists become one read-only SQLite file, stored the way the plugin asks for names.
 add_executable(make-titles tools/make_titles.cpp)
@@ -101,30 +96,30 @@ find_package(CMakeRC CONFIG REQUIRED)
 # Source -----------------------------------------------------------------------
 
 set(mpv-rich-presence_HPP
-    anime_recognition
-    anilist_parser
     discord_api
     discord_utils
+    json_fields
     lease_manager
+    live_web
+    lookup_worker
+    media_lookup
     mpv_utils
     profiles
     rich_presence_state
     settings_rules
+    sidecars
     string_utils)
 
 set(mpv-rich-presence_CPP
-    anime_recognition
     activity
     publish_activity
-    store
-    anilist_parser
     discord_utils
     lease_manager
     mpv_rich_presence
     mpv_utils
     profiles
     settings_rules
-    string_utils)
+    web_transport)
 
 set(mpv-rich-presence_LUA
     rich-presence-conf)
@@ -196,8 +191,7 @@ target_link_libraries(mpv-rich-presence PRIVATE
     Boost::dll
     Boost::headers
     mpv-rich-presence::rc
-    anitomy
-    unofficial::sqlite3::sqlite3
+    mpv-rich-presence_lookup
     cpr::cpr
     nlohmann_json::nlohmann_json
     )
@@ -232,6 +226,9 @@ if (mpv-rich-presence_INSTALL AND NOT CMAKE_SKIP_INSTALL_RULES)
     install(FILES ${mpv-rich-presence_LUA}
         DESTINATION "${mpv-rich-presence_INSTALL_SCRIPTS}/mpv-rich-presence" RENAME main.lua)
 
+    install(FILES "${TITLES_FILE}"
+        DESTINATION "${mpv-rich-presence_INSTALL_SCRIPTS}/mpv-rich-presence")
+
     install(FILES ${mpv-rich-presence_CONF}
         DESTINATION "${mpv-rich-presence_INSTALL_SCRIPT_OPTS}")
 
@@ -256,7 +253,6 @@ if(mpv-rich-presence_BUILD_TESTS)
     add_executable(rich-presence-tests
         tests/regression_tests.cpp
         src/string_utils.cpp
-        src/anilist_parser.cpp
         src/lease_manager.cpp
     )
     set_target_properties(rich-presence-tests PROPERTIES
@@ -281,10 +277,9 @@ if(mpv-rich-presence_BUILD_TESTS)
         add_test(NAME list-sites COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/sites_tests.py")
     endif()
 
-    add_executable(recognition-replay tests/recognition_replay.cpp
-        src/live_web.cpp src/media_lookup.cpp src/sidecars.cpp src/store.cpp src/string_utils.cpp)
+    add_executable(recognition-replay tests/recognition_replay.cpp)
     target_compile_features(recognition-replay PRIVATE cxx_std_20)
-    target_link_libraries(recognition-replay PRIVATE mpv-rich-presence_recognition cpr::cpr unofficial::sqlite3::sqlite3)
+    target_link_libraries(recognition-replay PRIVATE mpv-rich-presence_lookup)
     add_dependencies(recognition-replay titles)
     if(Python3_Interpreter_FOUND)
         add_test(NAME automatic-recognition COMMAND "${Python3_EXECUTABLE}" -B
@@ -296,31 +291,27 @@ if(mpv-rich-presence_BUILD_TESTS)
     target_compile_features(recognition-compare PRIVATE cxx_std_20)
     target_link_libraries(recognition-compare PRIVATE mpv-rich-presence_recognition unofficial::sqlite3::sqlite3)
 
-    add_executable(lookup-tests tests/lookup_tests.cpp src/live_web.cpp src/store.cpp src/string_utils.cpp)
+    add_executable(lookup-tests tests/lookup_tests.cpp)
     target_compile_features(lookup-tests PRIVATE cxx_std_20)
-    target_link_libraries(lookup-tests PRIVATE mpv-rich-presence_recognition cpr::cpr unofficial::sqlite3::sqlite3)
+    target_link_libraries(lookup-tests PRIVATE mpv-rich-presence_lookup)
     add_test(NAME internet-lookups COMMAND lookup-tests)
-    add_executable(media-lookup-tests tests/media_lookup_tests.cpp
-        src/live_web.cpp src/media_lookup.cpp src/sidecars.cpp src/store.cpp src/string_utils.cpp)
+    add_executable(media-lookup-tests tests/media_lookup_tests.cpp)
     target_compile_features(media-lookup-tests PRIVATE cxx_std_20)
-    target_link_libraries(media-lookup-tests PRIVATE mpv-rich-presence_recognition cpr::cpr unofficial::sqlite3::sqlite3)
+    target_link_libraries(media-lookup-tests PRIVATE mpv-rich-presence_lookup)
     add_test(NAME media-lookup COMMAND media-lookup-tests)
-    add_executable(lookup-worker-tests tests/lookup_worker_tests.cpp src/lookup_worker.cpp
-        src/live_web.cpp src/media_lookup.cpp src/sidecars.cpp src/store.cpp src/string_utils.cpp)
+    add_executable(lookup-worker-tests tests/lookup_worker_tests.cpp)
     target_compile_features(lookup-worker-tests PRIVATE cxx_std_20)
-    target_link_libraries(lookup-worker-tests PRIVATE mpv-rich-presence_recognition cpr::cpr unofficial::sqlite3::sqlite3)
+    target_link_libraries(lookup-worker-tests PRIVATE mpv-rich-presence_lookup)
     add_test(NAME lookup-worker COMMAND lookup-worker-tests)
 
     add_library(recording-sdk SHARED tests/recording_sdk.cpp)
     set_target_properties(recording-sdk PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
     target_include_directories(recording-sdk PRIVATE "${DISCORD_SOCIAL_SDK_DIR}/include")
     target_link_libraries(recording-sdk PRIVATE nlohmann_json::nlohmann_json)
-    add_executable(activity-tests tests/activity_tests.cpp src/activity.cpp src/string_utils.cpp
-        src/store.cpp src/discord_utils.cpp src/publish_activity.cpp src/profiles.cpp src/settings_rules.cpp
-        src/anime_recognition.cpp src/anilist_parser.cpp)
+    add_executable(activity-tests tests/activity_tests.cpp src/activity.cpp src/discord_utils.cpp src/publish_activity.cpp src/profiles.cpp src/settings_rules.cpp)
     target_compile_features(activity-tests PRIVATE cxx_std_20)
     target_include_directories(activity-tests PRIVATE include thirdparty/mpv/include "${DISCORD_SOCIAL_SDK_DIR}/include")
-    target_link_libraries(activity-tests PRIVATE anitomy Boost::dll unofficial::sqlite3::sqlite3 nlohmann_json::nlohmann_json)
+    target_link_libraries(activity-tests PRIVATE mpv-rich-presence_lookup Boost::dll)
     add_test(NAME original-sdk-calls COMMAND activity-tests $<TARGET_FILE:recording-sdk>
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/original-calls.json")
 endif()

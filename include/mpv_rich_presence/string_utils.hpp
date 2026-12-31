@@ -31,6 +31,8 @@ std::string truncate_utf8_bytes(std::string_view text, std::size_t limit);
 uint64_t compute_fnv1a64(const char* data, std::size_t len);
 
 std::string normalize_path(const std::string& path_str);
+// The same file with its letters as the folder has them.
+std::string resolve_path(const std::string& path_str);
 
 std::vector<std::string> parse_folder_list(const std::string& raw);
 

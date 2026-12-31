@@ -49,8 +49,8 @@ local database = utils.join_path(directory, "data.sqlite3")
 local legacy_database = utils.join_path(base, "rich-presence/data.sqlite3")
 local modules = utils.join_path(directory, "modules")
 local config = utils.join_path(base, "script-opts/rich-presence.conf")
--- The helper reads provider keys from this file only, never from --script-opts, so keys stay out of
--- process arguments. Show the key the helper actually uses, read the same way it reads it.
+-- The plugin reads provider keys from this file only, never from --script-opts, so keys stay out of
+-- process arguments. Show the key the plugin actually uses, read the same way it reads it.
 local function conf_key(name)
     local file=io.open(config,"r")
     if not file then return "" end
@@ -120,7 +120,7 @@ local function start_worker(instance)
     local settings = utils.format_json({broker=options.anilist_exchange_url,
         personal=options.anilist_personal_client,client_id=options.anilist_client_id,
         catalog_cache_hours=math.max(0,math.min(168,math.floor(options.catalog_cache_hours)))})
-    local args = {interpreter, "-I", utils.join_path(modules,"backend.py"), database, instance, settings, config,
+    local args = {interpreter, "-I", utils.join_path(modules,"backend.py"), database, instance, settings,
         mp.get_property("pid")}
     local started=mp.get_time()
     worker_status="Running"

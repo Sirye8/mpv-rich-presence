@@ -549,16 +549,6 @@ class DisagreementTests(SiteCase):
         self.assertIn("offline", answer["other"]["error"])
 
 
-class MatchTests(SiteCase):
-    def test_a_myanimelist_link_finds_the_anilist_entry(self):
-        media = {"id": MEDIA, "format": "TV", "seasonYear": 2025, "title": {"romaji": "Sousou no Frieren"}}
-        self.worker.put("search-request", "window", {"id": "s1"})
-        with patch("providers.graphql", return_value={"Page": {"media": [media]}}) as sent:
-            found = self.job("search", provider="myanimelist", identifier=float(MAL_ID), request="s1")["search"]
-        self.assertEqual(sent.call_args.args[1], {"id": MAL_ID})
-        self.assertEqual((found["provider"], found["results"][0]["id"]), ("anilist", MEDIA))
-
-
 class SharedWaitTests(SiteCase):
     def test_each_site_keeps_its_own_wait(self):
         path = self.worker.db_path

@@ -217,6 +217,7 @@ namespace mpvrp
         {
             std::lock_guard hold(lock);
             last_search = {{"id", id}, {"state", "searching"}, {"results", json::array()}};
+            open_path = job.path;
         }
         add([this, job = std::move(job), request = std::move(request), id]
         {

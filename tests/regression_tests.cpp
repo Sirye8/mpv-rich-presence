@@ -34,7 +34,6 @@
 
 #include <nlohmann/json.hpp>
 
-#include "mpv_rich_presence/anilist_parser.hpp"
 #include "mpv_rich_presence/lease_manager.hpp"
 #include "mpv_rich_presence/string_utils.hpp"
 
@@ -190,94 +189,6 @@ static void test_folder_filtering()
     auto blacklist = parse_folder_list("C:/Private; /home/user/private");
     TEST_CHECK(passes_folder_filter("C:/Private/secret.mp4", "blacklist", blacklist) == false);
     TEST_CHECK(passes_folder_filter("C:/Videos/public.mp4", "blacklist", blacklist) == true);
-}
-
-static void test_anilist_page_parsing()
-{
-    // Valid GraphQL response with data.Page.media
-    std::string valid_json = R"({
-        "data": {
-            "Page": {
-                "media": [
-                    {
-                        "id": 16498,
-                        "idMal": 16498,
-                        "title": {
-                            "romaji": "Shingeki no Kyojin",
-                            "english": "Attack on Titan",
-                            "native": "進撃の巨人"
-                        },
-                        "synonyms": ["SnK", "AoT"],
-                        "episodes": 25,
-                        "coverImage": {
-                            "large": "https://example.com/cover.jpg"
-                        },
-                        "relations": {
-                            "edges": [
-                                {
-                                    "relationType": "SEQUEL",
-                                    "node": {
-                                        "id": 20958,
-                                        "type": "ANIME",
-                                        "format": "TV"
-                                    }
-                                }
-                            ]
-                        }
-                    }
-                ]
-            }
-        }
-    })";
-
-    auto j_valid = nlohmann::json::parse(valid_json);
-    std::vector<anilist_media> results;
-    bool parse_ok = parse_anilist_page_response(j_valid, results);
-    TEST_CHECK(parse_ok == true);
-    TEST_CHECK_EQ(results.size(), 1u);
-    if (!results.empty())
-    {
-        TEST_CHECK_EQ(results[0].id, 16498);
-        TEST_CHECK_EQ(results[0].title, "Shingeki no Kyojin");
-        TEST_CHECK_EQ(results[0].episodes, 25);
-        TEST_CHECK_EQ(results[0].sequel_id, 20958);
-        TEST_CHECK(results[0].unambiguous_sequel);
-        TEST_CHECK_EQ(results[0].cover_url, "https://example.com/cover.jpg");
-        TEST_CHECK_EQ(results[0].mal_id, 16498);
-    }
-
-    // Invalid response where Page is missing (e.g. data.media)
-    std::string invalid_json = R"({
-        "data": {
-            "media": [
-                {
-                    "id": 16498
-                }
-            ]
-        }
-    })";
-
-    auto j_invalid = nlohmann::json::parse(invalid_json);
-    std::vector<anilist_media> bad_results;
-    bool bad_parse_ok = parse_anilist_page_response(j_invalid, bad_results);
-    TEST_CHECK(bad_parse_ok == false);
-    TEST_CHECK(bad_results.empty());
-
-    // A missing or null idMal leaves the MyAnimeList button without a link.
-    const auto no_mal = parse_anilist_media(nlohmann::json::parse(R"({"id": 1, "idMal": null})"));
-    TEST_CHECK(no_mal && no_mal->mal_id == 0);
-}
-
-static void test_anilist_sequel_ambiguity()
-{
-    const auto branching = parse_anilist_media(nlohmann::json::parse(R"({
-        "id": 1,
-        "relations": {"edges": [
-            {"relationType": "SEQUEL", "node": {"id": 2, "type": "ANIME", "format": "TV"}},
-            {"relationType": "SEQUEL", "node": {"id": 3, "type": "ANIME", "format": "TV"}}
-        ]}
-    })"));
-    TEST_CHECK(branching && branching->sequel_id == 2 && !branching->unambiguous_sequel);
 }
 
 static void test_lease_operations()
@@ -637,8 +548,6 @@ int main(int argc, char* argv[])
     run_test("test_safe_to_lower", test_safe_to_lower);
     run_test("test_utf8_paths", test_utf8_paths);
     run_test("test_folder_filtering", test_folder_filtering);
-    run_test("test_anilist_page_parsing", test_anilist_page_parsing);
-    run_test("test_anilist_sequel_ambiguity", test_anilist_sequel_ambiguity);
     run_test("test_lease_operations", test_lease_operations);
     run_test("test_multi_thread_lease_contention", test_multi_thread_lease_contention);
     run_test("test_multi_process_lease_contention", [&]() { test_multi_process_lease_contention(exe_path); });

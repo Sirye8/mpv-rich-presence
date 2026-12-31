@@ -17,6 +17,7 @@ namespace mpvrp
     {
         int load_id = 0;
         std::string path;                       // as saved rules know it, empty for a stream
+        std::string disk;                       // the same file with its letters as the folder has them
         std::string name;                       // the file name, or the title a local stream gives
         std::string title, track_title, artist, album, album_artist, date, isrc, recording, release, tmdb, embedded_title, channel, page;
         bool video = false, remote = false, local_stream = false, live = false;

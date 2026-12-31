@@ -43,7 +43,7 @@ namespace mpvrp::recognition
             return previous[width - 1];
         }
 
-        double near(std::u32string_view a, std::u32string_view b)
+        double alikeness(std::u32string_view a, std::u32string_view b)
         {
             return 1 - static_cast<double>(edits(a, b)) / static_cast<double>(std::max({a.size(), b.size(), size_t{1}}));
         }
@@ -61,7 +61,7 @@ namespace mpvrp::recognition
             for (const auto c : a) other += !(in[1] & bit(c));
             const auto least = std::max({missing, other, longest - std::min(a.size(), b.size())});
             if (1 - static_cast<double>(least) / static_cast<double>(longest) <= best) return best;
-            return std::max(best, near(a, b));
+            return std::max(best, alikeness(a, b));
         }
 
         // How much of these words, by letters, can be found in the other title, whatever its spacing.
@@ -99,7 +99,7 @@ namespace mpvrp::recognition
                 if (w.size() <= 2) continue;
                 size_t at = 0;
                 double best = -1;
-                for (size_t j = 0; j < b.size(); ++j) if (const auto n = near(w, b[j]); n > best) { best = n; at = j; }
+                for (size_t j = 0; j < b.size(); ++j) if (const auto n = alikeness(w, b[j]); n > best) { best = n; at = j; }
                 if (best >= .7) places.push_back(at);
             }
             if (places.size() < 2) return 1;
@@ -173,7 +173,7 @@ namespace mpvrp::recognition
     }
 
     size_t distance(std::string_view a, std::string_view b) { return edits(std::u32string_view(wide(a)), std::u32string_view(wide(b))); }
-    double near(std::string_view a, std::string_view b) { return near(std::u32string_view(wide(a)), std::u32string_view(wide(b))); }
+    double alikeness(std::string_view a, std::string_view b) { return alikeness(std::u32string_view(wide(a)), std::u32string_view(wide(b))); }
 
     // Different ways to write the same Japanese sounds become one.
     std::string sound(std::string w)
@@ -211,7 +211,7 @@ namespace mpvrp::recognition
         if (a8.empty() || b8.empty()) return {};
         if (a8 == b8) return {1, 1, 0, 0};
         const auto a = wide(a8), b = wide(b8), sa = wide(sound(a8)), sb = wide(sound(b8));
-        const double letters = std::max(near(a, b), sa.size() > 4 ? near(sa, sb) * .995 : 0);
+        const double letters = std::max(alikeness(a, b), sa.size() > 4 ? alikeness(sa, sb) * .995 : 0);
         const auto qs = sounds(qw), ts = sounds(tw);
         const double mine = covered(qs, ts), theirs = covered(ts, qs), o = order(qs, ts);
         double s = .5 * letters + .25 * mine + .25 * theirs;

@@ -62,7 +62,7 @@ namespace mpvrp::recognition
     };
 
     size_t distance(std::string_view a, std::string_view b);        // letters wrong, two swapped ones count once
-    double near(std::string_view a, std::string_view b);
+    double alikeness(std::string_view a, std::string_view b);
     std::string sound(std::string word);
     double covered(const std::vector<std::string>& words, const std::vector<std::string>& other);
     aspects compare(const std::string& query, const std::string& title);

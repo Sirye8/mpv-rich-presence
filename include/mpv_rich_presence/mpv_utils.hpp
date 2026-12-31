@@ -19,6 +19,7 @@
 
 #include <mpv/client.h>
 #include <string>
+#include <vector>
 
 namespace mpvrp
 {
@@ -29,4 +30,11 @@ namespace mpvrp
     std::string get_mpv_string(mpv_handle* ctx, const char* name);
 
     std::string get_mpv_osd_string(mpv_handle* ctx, const char* name);
+
+    int get_mpv_int(mpv_handle* ctx, const char* name);
+
+    double get_mpv_double(mpv_handle* ctx, const char* name);
+
+    // Runs a program until it ends or playback stops, and returns what it wrote. Not for the main loop.
+    std::string run_program(mpv_handle* ctx, std::vector<std::string> arguments);
 }

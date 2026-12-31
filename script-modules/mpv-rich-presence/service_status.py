@@ -45,21 +45,6 @@ def classify(exc, message=""):
     return "Unexpected reply", None
 
 
-def guarded(service, call, expected=(404,)):
-    """Run one call and remember how it went, then return or re-raise its result."""
-    try:
-        result = call()
-    except urllib.error.HTTPError as exc:
-        # A missing entry is a normal answer, not a service problem.
-        record(service, *(("OK", None) if exc.code in expected else classify(exc)))
-        raise
-    except Exception as exc:
-        record(service, *classify(exc))
-        raise
-    record(service, "OK")
-    return result
-
-
 def snapshot():
     with _lock:
         return version, {key: dict(value) for key, value in states.items()}

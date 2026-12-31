@@ -2,8 +2,6 @@
 """Optional off-thread account and metadata worker, one per interested player."""
 
 import contextlib
-from concurrent.futures import ThreadPoolExecutor
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -13,7 +11,6 @@ import sqlite3
 import sys
 import threading
 import time
-from types import SimpleNamespace
 import datetime
 import urllib.error
 
@@ -38,27 +35,6 @@ from account import (
     save_extras,
     save_progress,
 )
-from providers import (
-    candidate_by_id,
-    candidates,
-    details,
-    fingerprint,
-    fingerprint_match,
-    NAME_FORMS,
-    match_name,
-    music_art,
-    music_art_sources,
-    music_artists,
-    music_names,
-    music_title,
-    musicbrainz_album,
-    musicbrainz_match,
-    name_forms,
-    same_name,
-    tmdb_details,
-    video_query,
-    generic_clip,
-)
 from settings_transfer import export_settings, import_settings, summary as import_summary
 import account
 import lastfm
@@ -66,22 +42,9 @@ from library import ListTools
 import listsync
 import mal
 import service_status
-import sidecars
 
 PUBLIC_EXCHANGE = "https://mpv-anilist-login.si-based.workers.dev"
-MUSIC_RETRY_DELAYS = (5, 15)
-VIDEO_RETRY_DELAYS = (5, 15)
 DAY = 86400
-
-
-def tv_rule_matches(rule, titles, year, provider_id, provider):
-    if provider_id and (provider != "tmdb-tv" or str(rule["hit"]["id"]) != provider_id):
-        return False
-    if year and rule.get("year") and str(rule["year"]) != str(year):
-        return False
-    # Each title comes in both forms (see providers.NAME_FORMS): rules saved
-    # by v2.9 and earlier hold only the split form, newer rules hold both.
-    return all(forms & set(rule["titles"]) for forms in titles) if titles else rule.get("dedicated", False)
 
 
 def plan_update(entry, episode, total, rewatch, phase, kept_status):
@@ -178,8 +141,6 @@ JOB_LABELS = {
     "reset": "Resetting saved data",
     "reset-watch": "Clearing watch data",
     "clear": "Clearing saved records",
-    "search": "Searching",
-    "select": "Saving the match",
     "export-settings": "Exporting settings",
     "import-settings": "Importing settings",
     "lastfm-connect": "Connecting Last.fm",
@@ -274,17 +235,9 @@ class Worker(ListTools):
         self.vault = Vault()
         self.previous = None
         self.tracking_probe = None
-        self.resolved = None
-        self.lookup_retry = 0
-        self.music_attempts = 0
-        self.video_attempts = 0
         self.expected = None
         self.step_pause = 4.0
         self.data_generation = None
-        self.cache_generation = None
-        self.lookup_pool = None
-        self.artwork_pool = None
-        self.lookup_valid = None
         self.listen_previous = None
         self.lastfm_retry = 0
         self.lastfm_backoff = 0
@@ -1048,82 +1001,10 @@ class Worker(ListTools):
                     self.put("step-progress", self.window, dict(progress, step=step + 1))
         raise AccountError("No progress to send.")
 
-    def throttle(self, provider):
-        with self.transaction():
-            if self.lookup_valid:
-                self.lookup_valid()
-            now = time.time()
-            when = max(now, self.get("rate", provider).get("next", 0))
-            self.put(
-                "rate",
-                provider,
-                {"next": when + (1.1 if provider == "musicbrainz" else 0.5)},
-            )
-        time.sleep(max(0, when - now))
-        if self.lookup_valid:
-            self.lookup_valid()
-
-    def cached_fetch(self, key, field, request, valid, *, catalog=False):
-        hours = self.settings.get("catalog_cache_hours", 24)
-        if catalog and hours == 0:
-            valid()
-            return request()
-        epoch = self.get("generation", "data")
-        cache_epoch = self.get("generation", "cache")
-        owner = secrets.token_hex(16)
-        while True:
-            valid()
-            with self.transaction():
-                if self.get("generation", "data") != epoch:
-                    raise AccountError("Saved data changed. Search again.")
-                cached = self.get("cache", key)
-                expires = cached.get("expires", 0)
-                if catalog and cached.get(field) and "fetched" in cached:
-                    expires = min(expires,cached["fetched"]+hours*3600)
-                if field in cached and expires > time.time():
-                    return cached[field]
-                if self.get("flight", key).get("expires", 0) <= time.time():
-                    self.put(
-                        "flight", key, {"owner": owner, "expires": time.time() + 90}
-                    )
-                    break
-            time.sleep(0.2)
-        try:
-            valid()
-            result = request()
-            with self.transaction():
-                valid()
-                if (
-                    epoch != self.get("generation", "data")
-                    or cache_epoch != self.get("generation", "cache")
-                    or self.get("flight", key).get("owner") != owner
-                ):
-                    raise AccountError("The search was superseded.")
-                self.put(
-                    "cache",
-                    key,
-                    {
-                        field: result,
-                        "expires": time.time() + ((hours * 3600 if catalog else 86400) if result else 300),
-                        "fetched": time.time(),
-                    },
-                )
-                if catalog:
-                    self.db.execute(
-                        "DELETE FROM records WHERE category='cache' AND scope IN ("
-                        "SELECT scope FROM records WHERE category='cache' AND scope GLOB 'tv-catalog/*' "
-                        "ORDER BY json_extract(value,'$.expires') DESC LIMIT -1 OFFSET 512)"
-                    )
-            return result
-        finally:
-            with self.transaction():
-                if self.get("flight", key).get("owner") == owner:
-                    self.delete("flight", key)
-
     def handle(self, job):
         op = job["op"]
         account, p = self.subject(job) if job.get("pick") else self.context(
-            job, op in ("read", "write", "search", "select", "accept", "rearm", "score", "edit-entry", "remove-entry")
+            job, op in ("read", "write", "accept", "rearm", "score", "edit-entry", "remove-entry")
         )
         if op in ("export-settings", "import-settings"):
             try:
@@ -1556,814 +1437,8 @@ class Worker(ListTools):
                 self.put("generation", "data", {"id": secrets.token_hex(12)})
             self.previous = None
             self.reply(message="Local records cleared.", proposal=None, results=[])
-        elif op == "search":
-            provider = job["provider"]
-            query = job.get("query", "")
-            identifier = job.get("identifier")
-            if isinstance(identifier, float) and identifier.is_integer():
-                identifier = int(identifier)
-            request = job["request"]
-            key = (
-                provider
-                + "/"
-                + (f"id/{int(identifier)}" if identifier else hashlib.sha256(
-                    (p["path"] if provider == "acoustid" else query).encode()
-                ).hexdigest())
-            )
-
-            def valid():
-                self.context(job, True)
-                if self.get("search-request", self.window).get("id") != request:
-                    raise AccountError("Search was superseded.")
-
-            def fetch_results():
-                if provider == "acoustid":
-                    return fingerprint(p["path"], self.settings, self.throttle, valid)
-                if identifier:
-                    return candidate_by_id(provider, identifier, self.settings, self.throttle)
-                return candidates(provider, query, self.settings, self.throttle)
-
-            try:
-                valid()
-                hits = self.cached_fetch(key, "results", lambda: fetch_results()[:24], valid)
-            except (AccountError, OSError, ValueError) as exc:
-                valid()
-                error = str(exc) if isinstance(exc, AccountError) else "The provider could not finish this search."
-                self.reply(search=dict(id=request, state="failed", error=error, results=[]))
-            else:
-                valid()
-                # A MyAnimeList page is only a way to find the AniList entry that recognition uses.
-                self.reply(search=dict(id=request, state="ready", results=hits,
-                                       provider="anilist" if provider == "myanimelist" else provider))
-        elif op == "select":
-            response = self.get("response", self.window)
-            previous = response.get("search", {})
-            if (
-                response.get("context") != p["session"]
-                or previous.get("id") != job.get("request")
-                or previous.get("id") != self.get("search-request", self.window).get("id")
-                or job["candidate"] not in previous.get("results", [])
-            ):
-                raise AccountError("Search again for this file.")
-            scope = {
-                "file": "file:" + p["path"],
-                "folder": "folder:" + os.path.dirname(p["path"]).replace("\\", "/"),
-                "global": "global",
-                "tv-rule": "folder:" + os.path.dirname(p["path"]).replace("\\", "/"),
-                "tv-dedicated": "folder:" + os.path.dirname(p["path"]).replace("\\", "/"),
-            }[job["scope"]]
-            provider = previous["provider"]
-            selected = job["candidate"]
-            is_tv = provider in ("tmdb-tv", "tvmaze")
-            if provider == "anilist":
-                with self.transaction():
-                    self.context(job, True)
-                    if self.get("search-request", self.window).get("id") != job["request"]:
-                        raise AccountError("Search again for this file.")
-                    correction = self.get("match", scope)
-                    if correction.get("id") != selected["id"]:
-                        correction.pop("episode", None)
-                    self.put("match", scope, dict(correction, id=selected["id"], not_anime=False))
-                self.reply(message="Match saved.")
-                return
-            title, year, episode, airdate = video_query(os.path.basename(p["path"]))
-            if is_tv and job["scope"] in ("tv-rule", "tv-dedicated"):
-                if not p.get("recognition_options", {}).get("tv_rules") or not title or not (episode or airdate):
-                    raise AccountError("Enable TV folder rules and open a file named with its series and episode.")
-                hit = details(provider, selected, self.settings, self.throttle, None)
-                # Keep only the series identity and the alias explicitly approved for this folder.
-                rule = dict(
-                    provider=provider, hit=selected, year=hit.get("year") or year,
-                    dedicated=job["scope"]=="tv-dedicated",
-                    titles=sorted(name_forms(title) | name_forms(hit["name"])),
-                )
-                with self.transaction():
-                    self.context(job, True)
-                    if self.get("search-request", self.window).get("id") != job["request"]:
-                        raise AccountError("Search again for this file.")
-                    rules = self.get("tv-rule", scope)
-                    if rule["dedicated"]:
-                        rules = {key: dict(value, dedicated=False) for key, value in rules.items()}
-                    rules[f"{provider}:{selected['id']}"] = rule
-                    self.put("tv-rule", scope, rules)
-                    self.put("refresh", self.window, {"id": secrets.token_hex(8)})
-                self.reply(message="TV rule saved for matching files in this folder.")
-                return
-            if is_tv and job["scope"] != "file":
-                raise AccountError("Save this TV episode for the current file.")
-            hit = details(provider, selected, self.settings, self.throttle, episode, airdate)
-            with self.transaction():
-                self.context(job, True)
-                if self.get("search-request", self.window).get("id") != job["request"]:
-                    raise AccountError("Search again for this file.")
-                self.put("provider", scope, hit)
-                self.put("match", scope, {"not_anime": True})
-            self.reply(message="Match saved.")
         else:
             raise AccountError("Unknown action.")
-
-    def recognize_music(self, p, source, refresh, publish, valid, artwork_only=None):
-        title = music_title(p.get("track_title") or p["title"])
-        artist = p.get("artist", "")
-        album = p.get("album", "")
-        album_artist = p.get("album_artist") or next(iter(music_artists(artist)), "")
-        date = p.get("release_date", "")
-        duration = p.get("duration", 0)
-        automatic = p["source"] == "auto"
-        failed = False
-
-        def cached(stage, terms, request):
-            nonlocal failed
-            key = (
-                "music-v4:"
-                + stage
-                + "/"
-                + hashlib.sha256(json.dumps([terms, refresh]).encode()).hexdigest()
-            )
-            try:
-                return self.cached_fetch(key, "hit", request, valid)
-            except (AccountError, OSError, ValueError):
-                valid()
-                failed = True
-                return None
-
-        def publish_cover(hit, sources):
-            if sources and (cover := cached("cover", sources, lambda: music_art(sources))):
-                publish(dict(hit, cover=cover))
-                return True
-            return False
-
-        def tagged_name(name, *, is_album=False):
-            return [match_name(part) for part in music_names(name, album=is_album)]
-
-        hit = None
-        if artwork_only:
-            hit, include_album, override = artwork_only
-            if override is None:
-                # The same preferred release and album probes as the inline path.
-                sources = music_art_sources(hit)
-                if publish_cover(hit,sources):
-                    return failed
-                if include_album and album and album_artist:
-                    release = cached(
-                        "album", [tagged_name(album, is_album=True), album_artist.casefold(), date],
-                        lambda: musicbrainz_album(album_artist, album, date, self.throttle),
-                    )
-                    if release and (alternate := music_art_sources(release)) != sources:
-                        publish_cover(hit,alternate)
-            else:
-                publish_cover(hit,override)
-            return failed
-        if source == "musicbrainz" and re.fullmatch(
-            r"[0-9a-fA-F-]{36}", p.get("recording", "")
-        ):
-            hit = dict(
-                provider=source,
-                kind="recording",
-                id=p["recording"],
-                name=title,
-                artist=artist,
-                album=album,
-                release=p.get("release"),
-                link="https://musicbrainz.org/recording/" + p["recording"],
-            )
-        elif source == "musicbrainz" and title and (artist or not automatic):
-            hit = cached(
-                "track",
-                [
-                    tagged_name(title),
-                    artist.casefold(),
-                    tagged_name(album, is_album=True),
-                    round(duration),
-                    date,
-                ],
-                lambda: musicbrainz_match(
-                    candidates(
-                        source,
-                        title,
-                        self.settings,
-                        self.throttle,
-                        artist=artist,
-                        album=album,
-                    ),
-                    title,
-                    artist,
-                    album,
-                    duration,
-                    date,
-                ),
-            )
-
-        if hit:
-            publish(hit)
-            if self.artwork_pool is not None:
-                self.defer_artwork(p, refresh, hit, True)
-                return failed
-        sources = music_art_sources(hit or {})
-        if hit and publish_cover(hit, sources):
-            return False
-
-        if source == "musicbrainz" and album and album_artist:
-            release = cached(
-                "album",
-                [tagged_name(album, is_album=True), album_artist.casefold(), date],
-                lambda: musicbrainz_album(album_artist, album, date, self.throttle),
-            )
-            if release:
-                if not hit:
-                    hit = dict(release, name=title, artist=artist, album=album)
-                    publish(hit)
-                alternative = music_art_sources(release)
-                if self.artwork_pool is not None:
-                    self.defer_artwork(p, refresh, hit, False, alternative)
-                    return failed
-                if alternative != sources and publish_cover(hit, alternative):
-                    return False
-
-        path = p.get("path", "")
-        options = p.get("recognition_options", {})
-        mode = options.get("fingerprint") or ("ask" if options.get("confirm_fingerprint") else "auto")
-        if not hit and automatic and mode == "ask" and os.path.isfile(path):
-            publish(None, fingerprint_available=True)
-            return False
-        # Off stops automatic fingerprinting. Choosing AcoustID as the source still fingerprints.
-        if not hit and ((automatic and mode == "auto") or source == "acoustid") and os.path.isfile(path):
-            stat = os.stat(path)
-            hit = cached(
-                "fingerprint",
-                [path, stat.st_size, stat.st_mtime_ns, title, artist, album],
-                lambda: fingerprint_match(
-                    fingerprint(path, self.settings, self.throttle, valid),
-                    title,
-                    artist,
-                    album,
-                ),
-            )
-            if hit:
-                publish(hit)
-                if self.artwork_pool is not None:
-                    self.defer_artwork(p, refresh, hit, False)
-                    return failed
-                sources = music_art_sources(hit)
-                if publish_cover(hit, sources):
-                    return False
-        if not hit:
-            publish(None, unavailable=failed)
-        return failed
-
-    def video_details(self, provider, row, episode, airdate, valid, refresh=None):
-        def series(identifier):
-            def fetch_series():
-                self.throttle(provider)
-                return tmdb_details("tv", identifier, self.settings)
-
-            key = f"tv-catalog/tmdb-series/{identifier}"
-            if refresh:
-                key += "/" + refresh.get("id","")
-            return self.cached_fetch(key, "series", fetch_series, valid, catalog=True)
-        settings = dict(self.settings, tmdb_series=series) if provider == "tmdb-tv" else self.settings
-        return details(provider, row, settings, self.throttle, episode, airdate)
-
-    @staticmethod
-    def recognition_context(sample):
-        return tuple(
-                sample.get(field)
-                for field in (
-                    "session",
-                    "source",
-                    "title",
-                    "track_title",
-                    "artist",
-                    "album",
-                    "album_artist",
-                    "release_date",
-                    "folder_title",
-                    "folder_year",
-                    "folder_episode",
-                    "folder_has_episode",
-                    "allowed",
-                    "recognition_options",
-                    "embedded_title",
-                    "filename",
-                    "tmdb",
-                    "recording",
-                    "release",
-                    "channel",
-                    "page",
-                    "live",
-                )
-        )
-
-    def recognize(self, p, artwork_only=None):
-        try:
-            return self.recognize_current(p, artwork_only)
-        finally:
-            self.lookup_valid = None
-
-    def recognize_current(self, p, artwork_only):
-        profile_source = p.get("source", "original")
-        refresh = self.get("refresh", self.window)
-        if refresh != getattr(self, "last_refresh", None):
-            self.resolved = None
-            self.lookup_retry = 0
-            self.last_refresh = refresh
-        context = self.recognition_context
-
-        key = context(p)
-        if not artwork_only and key == self.resolved:
-            if not self.lookup_retry or time.monotonic() < self.lookup_retry:
-                return
-        else:
-            self.music_attempts = 0
-            self.video_attempts = 0
-        self.resolved = key
-        self.lookup_retry = 0
-        if profile_source == "original" or not p.get("allowed"):
-            return
-        raw = p.get("title", "")
-        # A loopback stream (Stremio) is an http URL with a real file name: match it as a file. Its path is a
-        # stream hash, so clear it to keep the sidecar and .nfo lookups from reading the working directory.
-        if p.get("local_stream") and p.get("remote") and p.get("video") and re.search(
-            r"\.(mkv|mp4|avi|m4v|webm|mov|ts|wmv|mpg|mpeg|m2ts|flv)$", raw, re.I
-        ):
-            p = dict(p, remote=False, path="", filename=p.get("filename") or raw)
-        source = profile_source
-        artist = p.get("artist", "")
-        album = p.get("album", "")
-        generation = self.get("generation", "data")
-        cache_generation = self.get("generation", "cache")
-
-        def valid():
-            if (
-                refresh != self.get("refresh", self.window)
-                or key != context(self.get("player", self.window))
-                or generation != self.get("generation", "data")
-                or cache_generation != self.get("generation", "cache")
-            ):
-                raise AccountError("Playback or privacy settings changed.")
-
-        valid()
-        self.lookup_valid = valid
-        ambiguous = False
-
-        def publish(hit, *, unavailable=False, fingerprint_available=False):
-            with self.transaction():
-                valid()
-                self.put(
-                    "auto",
-                    self.window,
-                    dict(
-                        session=p["session"],
-                        source=profile_source,
-                        title=raw,
-                        track_title=p.get("track_title", ""),
-                        artist=artist,
-                        album=album,
-                        hit=hit or {},
-                        unavailable=unavailable,
-                        ambiguous=ambiguous and not hit and not unavailable,
-                        fingerprint_available=fingerprint_available,
-                        metadata_origin=p.get("metadata_origin", {}),
-                    ),
-                )
-
-        verify_movie = source == "verify-movie"
-        verify_tv = source == "verify-tv"
-        video_profile = source in ("movie-tv", "movie", "tv")
-        if video_profile and (not p["video"] or p.get("remote")):
-            publish(None)
-            return
-        title, year, episode, airdate = raw, "", None, None
-        if p["video"] and not p.get("remote"):
-            found = self.local_evidence(p, raw, source, profile_source, verify_movie)
-            if found is None:
-                publish(None)
-                return
-            p, source, keep_profile, title, year, episode, airdate, filename, missing_tv_season = found
-            video_profile = video_profile and keep_profile
-            if missing_tv_season and not p.get("sidecar_selected"):
-                publish(None)
-                return
-            if hit := self.tv_rule_hit(p, profile_source, filename[0], year, episode, airdate, refresh, valid):
-                publish(hit)
-                return
-        if (
-            source == "auto"
-            and p["video"]
-            and not p.get("remote")
-            and not p.get("tmdb", "").isdigit()
-        ):
-            # A short clip with a bare title is weak evidence of a feature film.
-            length = p.get("duration", 0)
-            if generic_clip(p.get("filename", "")) or (
-                0 < length < 35 * 60 and not (year or episode or airdate)
-            ):
-                publish(None)
-                return
-        mixed_title = (
-            source in ("auto", "movie-tv")
-            and p["video"]
-            and not p.get("remote")
-            and not (episode or airdate)
-        )
-        if video_profile:
-            tv_profile = source == "tv" or (source == "movie-tv" and not mixed_title)
-            source = "tvmaze" if tv_profile else "wikidata"
-        if source == "auto":
-            if p.get("remote"):
-                if not p.get("page") and not p.get("channel"):
-                    publish(None)
-                    return
-                source = "stream"
-            elif not p["video"]:
-                source = "musicbrainz"
-            elif episode or airdate:
-                source = "tvmaze"
-            else:
-                source = "wikidata"
-        if verify_movie and not p.get("sidecar_selected"):
-            source = "tmdb-movie"
-        elif verify_tv and not p.get("sidecar_selected"):
-            source = "tmdb-tv"
-        if source in ("musicbrainz", "acoustid"):
-            if not p["video"] and not p.get("remote"):
-                failed = self.recognize_music(p, source, refresh, publish, valid, artwork_only)
-                if artwork_only:
-                    return failed
-                if failed and self.music_attempts < len(MUSIC_RETRY_DELAYS):
-                    self.lookup_retry = (
-                        time.monotonic() + MUSIC_RETRY_DELAYS[self.music_attempts]
-                    )
-                    self.music_attempts += 1
-            else:
-                publish(None)
-            return
-
-        hit = None
-        if source == "stream":
-            hit = dict(
-                provider=source,
-                kind="stream",
-                name=p.get("channel") or raw,
-                stream_title=raw,
-                live=p.get("live", False),
-                link=p.get("page", ""),
-            )
-            if not hit["link"]:
-                del hit["link"]
-        elif (
-            source in ("tmdb-movie", "tmdb-tv", "tvmaze", "wikidata")
-            and p["video"]
-            and not p.get("remote")
-        ):
-            if not verify_movie and not p.get("tmdb", "").isdigit() and (
-                not title or re.search(r"[/\\?&#\x00-\x1f]|://", title)
-            ):
-                publish(None)
-                return
-            cache_key = (
-                "v4:"
-                + profile_source
-                + ":"
-                + source
-                + "/"
-                + hashlib.sha256(
-                    json.dumps(
-                        [
-                            title,
-                            artist,
-                            album,
-                            p.get("album_artist"),
-                            p.get("tmdb"),
-                            bool(p.get("sidecar_selected")),
-                            year,
-                            episode,
-                            airdate,
-                            bool(verify_tv and p.get("anime_runtime_conflict")),
-                            refresh,
-                        ]
-                    ).encode()
-                ).hexdigest()
-            )
-
-            try:
-                def resolve_video():
-                    nonlocal ambiguous
-                    result, ambiguous = self.lookup_video(SimpleNamespace(
-                        p=p, title=title, year=year, episode=episode, airdate=airdate, source=source,
-                        profile_source=profile_source, refresh=refresh, artist=artist, album=album,
-                        verify_movie=verify_movie, verify_tv=verify_tv, mixed_title=mixed_title,
-                        video_profile=video_profile), valid)
-                    return {"hit":result, "ambiguous":True} if ambiguous and not result else result
-
-                hit = self.cached_fetch(cache_key, "hit", resolve_video, valid)
-                if hit and hit.get("ambiguous") is True:
-                    ambiguous = True
-                    hit = None
-            except (AccountError, OSError, ValueError, KeyError):
-                valid()
-                publish(None, unavailable=True)
-                if self.video_attempts < len(VIDEO_RETRY_DELAYS):
-                    self.lookup_retry = time.monotonic() + VIDEO_RETRY_DELAYS[self.video_attempts]
-                    self.video_attempts += 1
-                return
-        publish(hit)
-
-    def local_evidence(self, p, raw, source, profile_source, verify_movie):
-        """Title, year and episode from the file name, the folder and any sidecar files.
-
-        Returns None when the file must not be looked up: a bare episode number with no season.
-        """
-        video_profile = True
-        title, year, episode, airdate = video_query(raw)
-        filename = video_query(p.get("filename", ""))
-        missing_tv_season = False
-        if (
-            filename[2]
-            or filename[3]
-            or not title
-            or (filename[1] and (verify_movie or not year or year == filename[1]))
-        ):
-            title, year, episode, airdate = filename
-        sidecar_allowed = p.get("recognition_options", {}).get("sidecar_metadata")
-        if source == "auto" and p.get("folder_title") and (
-            not title or same_name(title, filename[0])
-        ):
-            # A bare episode needs a season from the filename or folder to
-            # query the TV catalog. AniList already handled absolute numbers.
-            if p.get("folder_has_episode") and not p.get("folder_episode"):
-                missing_tv_season = True
-                if not sidecar_allowed:
-                    return None
-            # A movie folder needs a unique TMDB title. Never fall
-            # through to TV with a bare feature label.
-            if not p.get("folder_has_episode"):
-                source = "tmdb-movie"
-            title = p["folder_title"]
-            year = p.get("folder_year", "")
-            episode = p.get("folder_episode") or episode
-            airdate = None
-        options = p.get("recognition_options", {})
-        path = p.get("path")
-        if path and options.get("sidecar_metadata") and profile_source in ("auto", "movie-tv", "movie", "tv", "verify-tv", "verify-movie"):
-            try:
-                with Path(path).with_suffix(".mpv-rp.json").open("rb") as sidecar:
-                    contents = sidecar.read(4097)
-                metadata = json.loads(contents) if len(contents)<=4096 else {}
-                if not isinstance(metadata, dict):
-                    metadata = {}
-                kind, identifier = metadata.get("kind"), metadata.get("tmdb")
-                if kind in ("movie", "tv") and type(identifier) is int and 0 < identifier < 2**31 and (
-                    profile_source in ("auto", "movie-tv", kind, f"verify-{kind}")
-                ):
-                    if kind == "tv" and all(type(metadata.get(k)) is int and 0 <= metadata[k] <= 999 for k in ("season", "episode")) and metadata["episode"] > 0:
-                        episode = (str(metadata["season"]), str(metadata["episode"]))
-                    p = dict(p, tmdb=str(identifier), sidecar_selected=True)
-                    source = "tmdb-" + kind
-                    video_profile = False
-            except (OSError, ValueError):
-                pass
-        if path and options.get("sidecar_metadata") and profile_source in ("auto", "movie-tv", "movie", "tv", "verify-tv", "verify-movie")                     and not p.get("sidecar_selected"):
-            # Library .nfo files: a TMDB ID selects the entry, other fields guide the search.
-            nfo, origin = sidecars.find(path)
-            if nfo:
-                p = dict(p, metadata_origin=origin)
-                kind = nfo.get("kind")
-                if "season" in nfo:
-                    episode = (str(nfo["season"]), str(nfo["episode"]))
-                    missing_tv_season = False
-                if nfo.get("tmdb") and profile_source in ("auto", "movie-tv", kind, f"verify-{kind}"):
-                    p = dict(p, tmdb=str(nfo["tmdb"]), sidecar_selected=True)
-                    source = "tmdb-" + kind
-                    video_profile = False
-                elif nfo.get("title"):
-                    title, year = nfo["title"], nfo.get("year", year)
-        return p, source, video_profile, title, year, episode, airdate, filename, missing_tv_season
-
-    def tv_rule_hit(self, p, profile_source, filename_title, year, episode, airdate, refresh, valid):
-        """The show a saved TV folder rule picks for this file, or None."""
-        path = p.get("path")
-        options = p.get("recognition_options", {})
-        if (path and options.get("tv_rules") and profile_source in ("auto", "tv", "movie-tv", "verify-tv")
-            and (episode or airdate) and not p.get("sidecar_selected")):
-            embedded = video_query(p.get("embedded_title", ""))[0]
-            titles = [name_forms(t) for t in (filename_title, embedded) if t]
-            folder = "folder:" + os.path.dirname(path).replace("\\", "/")
-            rules = [(rule["provider"], rule["hit"]) for rule in self.get("tv-rule", folder).values()
-                     if tv_rule_matches(rule, titles, year, p.get("tmdb", ""), rule["provider"])]
-            if len(rules) == 1:
-                provider, selected = rules[0]
-                try:
-                    hit = self.cached_fetch(
-                        # Refresh match starts a new cache entry, as video_details does.
-                        f"tv-rule/{provider}/{selected['id']}/{episode or airdate}/{(refresh or {}).get('id', '')}", "hit",
-                        lambda: self.video_details(provider, selected, episode, airdate, valid, refresh), valid,
-                    )
-                    if hit and hit.get("numbering"):
-                        return hit
-                except (AccountError, OSError, ValueError, KeyError):
-                    valid()
-        return None
-
-    def lookup_video(self, q, valid):
-        """Find the movie or show for a local video. Returns the hit and whether several titles matched."""
-        p, title, year, episode, airdate = q.p, q.title, q.year, q.episode, q.airdate
-        source, profile_source, refresh, artist, album = q.source, q.profile_source, q.refresh, q.artist, q.album
-        verify_movie, verify_tv, mixed_title, video_profile = q.verify_movie, q.verify_tv, q.mixed_title, q.video_profile
-        ambiguous = False
-
-        def found():
-            if (
-                (not verify_movie or p.get("sidecar_selected"))
-                and source.startswith("tmdb-")
-                and p.get("tmdb", "").isdigit()
-            ):
-                chosen = dict(
-                    id=int(p["tmdb"]),
-                    kind=source.split("-")[1],
-                    name=title,
-                    title=title,
-                )
-                return self.video_details(source,chosen,episode,airdate,valid,refresh)
-
-            def matching(provider):
-                nonlocal ambiguous
-                valid()
-                query = title.replace(":", " ")
-                if provider.startswith("tmdb-") and year:
-                    query += f" ({year})"
-                def search():
-                    return candidates(provider,query,self.settings,self.throttle,artist=artist,album=album)
-                if provider in ("tmdb-tv","tvmaze"):
-                    digest = hashlib.sha256(json.dumps([provider,query,refresh]).encode()).hexdigest()
-                    rows = self.cached_fetch(f"tv-catalog/search/{digest}","results",search,valid,catalog=True)
-                else:
-                    rows = search()
-                exact = [
-                    r
-                    for r in rows
-                    if same_name(r.get("match", r["name"]), title)
-                ]
-                if provider == "tvmaze" and not exact and episode:
-                    # TVmaze sometimes returns a longer official title. Only
-                    # accept it when the requested episode title agrees too.
-                    names = re.split(
-                        r"(?i)(?<!\w)(?:s\d{1,2}[ ._-]*e\d{1,3}|\d{1,2}x\d{2,3})(?!\d)",
-                        p.get("filename", ""),
-                        maxsplit=1,
-                    )
-                    episode_label = names[-1] if len(names) == 2 and match_name(names[-1]) else ""
-                    if episode_label:
-                        exact = [
-                            dict(r, episode_label=episode_label)
-                            for r in rows
-                            if any(form(r["name"]).startswith(form(title) + " ") for form in NAME_FORMS)
-                        ]
-                if year and (
-                    provider in ("wikidata", "tvmaze", "tmdb-movie")
-                    or verify_movie
-                    or verify_tv
-                ):
-                    exact = [
-                        r for r in exact if year in r.get("years", [r.get("year")])
-                    ]
-                ambiguous = ambiguous or len({str(row.get("id")) for row in exact})>1
-                return exact
-
-            if verify_movie:
-                if not title or not year or episode or airdate:
-                    return None
-                movies = matching("tmdb-movie")
-                if len(movies) != 1:
-                    return None
-                valid()
-                movie = details(
-                    "tmdb-movie", movies[0], self.settings, self.throttle, None
-                )
-                genres = movie.get("genre", "").casefold().split(", ")
-                if (
-                    movie.get("year") == year
-                    and same_name(movie["name"], title)
-                    and genres != [""]
-                    and "animation" not in genres
-                ):
-                    return movie
-                return None
-
-            def describe(provider, row):
-                valid()
-                show = self.video_details(provider, row, episode, airdate, valid,refresh)
-                if episode and provider.startswith(("tmdb-tv", "tvmaze")) and not show.get("numbering"):
-                    return None
-                if label := row.get("episode_label"):
-                    title_of = show.get("episode_title", "")
-                    if not match_name(title_of) or not any(
-                        form(label) == form(title_of) or form(label).startswith(form(title_of) + " ")
-                        for form in NAME_FORMS
-                    ):
-                        return None
-                return show
-
-            def tv_match(provider, hits, eligible=lambda _: True):
-                if len(hits) > 3 or (len(hits) != 1 and any(not row.get("episode_label") for row in hits)):
-                    return None
-                matches = []
-                for row in hits:
-                    try:
-                        show = describe(provider, row)
-                    except (AccountError, OSError, ValueError):
-                        if not row.get("episode_label"):
-                            raise
-                        continue
-                    if show and eligible(show):
-                        matches.append(show)
-                return matches[0] if len(matches) == 1 else None
-
-            if verify_tv:
-                if not title or not episode:
-                    return None
-                failure = None
-                for provider in ("tmdb-tv", "tvmaze"):
-                    def eligible(show):
-                        if p.get("anime_runtime_conflict"):
-                            return True
-                        if provider == "tmdb-tv":
-                            return bool(show.get("genre")) and "animation" not in show["genre"].casefold()
-                        return show.get("show_type") in ("Scripted", "Reality", "Talk Show")
-
-                    try:
-                        if show := tv_match(provider, matching(provider), eligible):
-                            return show
-                    except (AccountError, OSError, ValueError) as error:
-                        failure = error
-                if failure:
-                    raise failure
-                return None
-
-            failure = None
-
-            def preferred_tmdb(fallback):
-                nonlocal failure
-                preferred = "tmdb-movie" if fallback == "wikidata" else "tmdb-tv"
-                if not mixed_title and p.get("tmdb", "").isdigit():
-                    tmdb_hits = [
-                        dict(
-                            id=int(p["tmdb"]),
-                            kind=preferred.split("-")[1],
-                            name=title,
-                        )
-                    ]
-                else:
-                    try:
-                        tmdb_hits = matching(preferred)
-                    except (AccountError, OSError, ValueError) as error:
-                        failure = error
-                        tmdb_hits = []
-                if len(tmdb_hits) == 1:
-                    valid()
-                    try:
-                        return describe(preferred, tmdb_hits[0])
-                    except (AccountError, OSError, ValueError) as error:
-                        failure = error
-                return None
-
-            if (
-                (profile_source == "auto" or video_profile)
-                and source in ("wikidata", "tvmaze")
-                and (not airdate or profile_source == "movie")
-            ):
-                preferred = preferred_tmdb(source)
-                if preferred:
-                    return preferred
-
-            provider = source
-            try:
-                exact = matching(provider)
-            except (AccountError, OSError, ValueError) as error:
-                if not mixed_title:
-                    raise
-                failure = error
-                exact = []
-            if not exact and (
-                (profile_source == "auto" and provider == "wikidata") or mixed_title
-            ):
-                provider = "tvmaze"
-                if mixed_title:
-                    preferred = preferred_tmdb(provider)
-                    if preferred:
-                        return preferred
-                exact = matching(provider)
-            if provider == "tvmaze" and episode:
-                if show := tv_match(provider, exact):
-                    return show
-            elif len(exact) == 1:
-                if hit := describe(provider, exact[0]):
-                    return hit
-            if failure:
-                raise failure
-            return None
-
-        return found(), ambiguous
 
     def sample(self, credit_only=False):
         epoch = self.get("generation", "data")
@@ -3335,35 +2410,6 @@ class Worker(ListTools):
         finally:
             self.reply(lastfm_signin=None)
 
-    def defer_artwork(self,p,refresh,hit,include_album,sources=None):
-        def render():
-            worker = Worker(self.db_path,self.window,self.settings)
-            try:
-                for delay in (0,*MUSIC_RETRY_DELAYS):
-                    until=time.monotonic()+delay
-                    while True:
-                        if (self.lookup_stop.is_set() or refresh!=worker.get("refresh",self.window) or
-                            epoch!=worker.get("generation","cache") or
-                            worker.recognition_context(p)!=worker.recognition_context(worker.get("player",self.window))):
-                            return
-                        remaining=until-time.monotonic()
-                        if remaining<=0:
-                            break
-                        self.lookup_stop.wait(min(.25,remaining))
-                    if not worker.recognize(p,artwork_only=(hit,include_album,sources)):
-                        return
-            except (AccountError,OSError,ValueError,sqlite3.Error):
-                pass
-            finally:
-                worker.db.close()
-        with self.artwork_lock:
-            if self.artwork_context != (self.recognition_context(p), refresh):
-                return
-            if self.artwork_future:
-                self.artwork_future.cancel()
-            epoch=self.artwork_epoch
-            self.artwork_future=self.artwork_pool.submit(render)
-
     def flush_service_status(self):
         """Share the latest hosted-service outcomes with the panel when they change."""
         version, states = service_status.snapshot()
@@ -3379,13 +2425,6 @@ class Worker(ListTools):
 
     def run(self):
         stop = threading.Event()
-        self.lookup_stop=stop
-        self.lookup_pool = ThreadPoolExecutor(max_workers=2,thread_name_prefix="lookup")
-        self.artwork_pool = ThreadPoolExecutor(max_workers=2,thread_name_prefix="artwork")
-        self.artwork_lock=threading.Lock()
-        self.artwork_future=None
-        self.artwork_context=None
-        self.artwork_epoch=None
         sampler = threading.Thread(target=self.credit_loop, args=(stop,), daemon=True)
         sampler.start()
         try:
@@ -3393,15 +2432,9 @@ class Worker(ListTools):
         finally:
             stop.set()
             sampler.join()
-            self.lookup_pool.shutdown(wait=False,cancel_futures=True)
-            self.artwork_pool.shutdown(wait=False,cancel_futures=True)
             self.db.close()
 
     def operations(self):
-        lookups = []
-        lookup_context = None
-        retry_at = 0
-        attempts = (0,0)
         while True:
             row = None
             job = None
@@ -3413,11 +2446,6 @@ class Worker(ListTools):
                     self.previous = None
                     self.tracking_probe = None
                     self.data_generation = epoch
-                cache_epoch = self.get("generation", "cache")
-                if self.cache_generation != cache_epoch:
-                    self.resolved = None
-                    self.lookup_retry = 0
-                    self.cache_generation = cache_epoch
                 cancellation = self.get("cancel", self.window)
                 if cancellation:
                     with self.transaction():
@@ -3452,29 +2480,6 @@ class Worker(ListTools):
                     self.sweep_watch()
                     self.flush_service_status()
                     p = self.get("player", self.window)
-                    if self.lookup_pool is None:
-                        self.recognize(p)
-                    else:
-                        context = (self.recognition_context(p),self.get("refresh",self.window),cache_epoch)
-                        if context!=lookup_context:
-                            lookup_context,retry_at,attempts=context,0,(0,0)
-                            with self.artwork_lock:
-                                self.artwork_context=context[:2]
-                                self.artwork_epoch=context[2]
-                                if self.artwork_future:
-                                    self.artwork_future.cancel()
-                        for running in lookups[:]:
-                            key, future = running
-                            if future.done():
-                                lookups.remove(running)
-                                if key==context and not future.cancelled():
-                                    retry_at,attempts=future.result()
-                        if p.get("allowed") and p.get("source","original")!="original" and retry_at is not None and (
-                            time.monotonic()>=retry_at and len(lookups)<2 and all(key!=context for key,_ in lookups)
-                        ):
-                            future=self.lookup_pool.submit(self.background_lookup,p,attempts,context[1:])
-                            lookups.append((context,future))
-                            retry_at=None
                     a = self.tracker()
                     self.propose(a, p)
                     self.lastfm_tick(p)
@@ -3494,25 +2499,6 @@ class Worker(ListTools):
                 if not job or not job.get("quiet"):
                     self.reply(message=failure_message(job, exc))
             time.sleep(0.25)
-
-    def background_lookup(self,p,attempts,epochs):
-        worker=Worker(self.db_path,self.window,self.settings)
-        worker.artwork_pool=self.artwork_pool
-        worker.defer_artwork=self.defer_artwork
-        try:
-            if (worker.get("refresh",self.window),worker.get("generation","cache"))!=epochs:
-                return None,attempts
-            worker.last_refresh=worker.get("refresh",self.window)
-            worker.resolved=worker.recognition_context(p)
-            worker.music_attempts,worker.video_attempts=attempts
-            worker.lookup_retry=time.monotonic()
-            worker.recognize(p)
-            return worker.lookup_retry or None,(worker.music_attempts,worker.video_attempts)
-        except (AccountError,OSError,ValueError,KeyError,sqlite3.Error):
-            return None,attempts
-        finally:
-            worker.db.close()
-
 
 def watch_owner(pid):
     # The worker may be blocked in a browser or network request when mpv is
@@ -3549,17 +2535,7 @@ def watch_owner(pid):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) > 5:
-        watch_owner(int(sys.argv[5]))
+    if len(sys.argv) > 4:
+        watch_owner(int(sys.argv[4]))
     settings = json.loads(sys.argv[3]) if len(sys.argv) > 3 else json.load(sys.stdin)
-    config = (
-        Path(sys.argv[4])
-        if len(sys.argv) > 4
-        else (Path(sys.argv[1]).parent.parent / "script-opts" / "rich-presence.conf")
-    )
-    if config.is_file():
-        for line in config.read_text(encoding="utf-8-sig").splitlines():
-            key, sep, value = line.partition("=")
-            if sep and key.strip() in ("tmdb_key", "acoustid_key"):
-                settings[key.strip()] = value.strip().strip('"')
     Worker(sys.argv[1], sys.argv[2], settings).run()

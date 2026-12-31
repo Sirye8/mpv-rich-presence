@@ -154,6 +154,21 @@ static void by_hand()
     r = b.run(job);
     CHECK(!r.anime && r.hit.empty() && b.net.asked.empty());
 
+    // Letters beyond the common ones, and a name that is not valid text, reach the search or do no harm.
+    {
+        bench odd;
+        lookup_job tent;
+        tent.video = true;
+        tent.seconds = 1440;
+        tent.name = "[Group] Camp \xF0\x9F\x8F\x95 \xF0\xA0\x80\x8B - 03 [1080p].mkv";
+        odd.run(tent);
+        CHECK(odd.net.count("graphql.anilist.co") > 0);
+        tent.name = "[Group] Broken \xFF\xC3 Name - 03.mkv";
+        odd.run(tent);
+        tent.name = std::string(5000, '[') + " - 03.mkv";
+        odd.run(tent);
+    }
+
     // Nothing answers.
     b.net.down = {"anilist", "metadata", "tvmaze", "wikidata"};
     job.source = "auto";

@@ -170,7 +170,7 @@ namespace mpvrp::recognition
             }
             if (by_alias) sa = 1;
             const auto size = seconds_of(recording);
-            if (.4 < st && st < .8 && sa && *sa >= .95 && seconds && size && std::abs(*size - seconds) <= 3 && near(without_spaces(norm(as.title)), without_spaces(t)) >= .75) st = .8;      // "agan" by YUI, to the second as long as "again"
+            if (.4 < st && st < .8 && sa && *sa >= .95 && seconds && size && std::abs(*size - seconds) <= 3 && alikeness(without_spaces(norm(as.title)), without_spaces(t)) >= .75) st = .8;      // "agan" by YUI, to the second as long as "again"
 
             song_candidate out;
             auto& e = out.points;

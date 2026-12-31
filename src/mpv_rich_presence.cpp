@@ -21,7 +21,6 @@
 
 #include <boost/dll.hpp>
 #include <cmrc/cmrc.hpp>
-#include <cpr/cpr.h>
 #include <mpv/client.h>
 #include <nlohmann/json.hpp>
 
@@ -63,8 +62,9 @@
 #include <utility>
 #include <vector>
 
-#include "mpv_rich_presence/anime_recognition.hpp"
+#include "mpv_rich_presence/json_fields.hpp"
 #include "mpv_rich_presence/lease_manager.hpp"
+#include "mpv_rich_presence/lookup_worker.hpp"
 #include "mpv_rich_presence/mpv_utils.hpp"
 #include "mpv_rich_presence/profiles.hpp"
 #include "mpv_rich_presence/settings_rules.hpp"
@@ -163,357 +163,166 @@ static bool lookup_allowed(const rich_presence_state& state)
         && state.tracking.value("mode", std::string("off")) != "off");
 }
 
-// AniList API caching
+// Recognition
 
-static std::mutex anilist_cache_mutex;
-static chrono::steady_clock::time_point anilist_rate_limited_until;
-template<typename T> struct cache_record
+static const lookup_result* anime_in(const rich_presence_state& state)
 {
-    T value;
-    chrono::steady_clock::time_point expires;
-};
-static std::atomic<uint64_t> cache_generation{0};
-static std::unordered_map<std::string, cache_record<std::vector<anilist_media>>> anilist_page_cache;
-static std::unordered_map<int, cache_record<anilist_media>> anilist_id_cache;
-
-// Long sessions look up many titles, so each in-memory map keeps at most this many entries.
-static constexpr size_t ANILIST_CACHE_LIMIT = 512;
-template<typename Map> static void make_room(Map& map)
-{
-    if (map.size() < ANILIST_CACHE_LIMIT) return;
-    const auto now = chrono::steady_clock::now();
-    std::erase_if(map, [&](const auto& item) { return item.second.expires <= now; });
-    while (map.size() >= ANILIST_CACHE_LIMIT) map.erase(map.begin());
+    return state.found && state.found->result.anime ? &state.found->result : nullptr;
 }
 
-static void clear_anilist_cache()
+static std::string title_of(const recognition::anime& entry)
 {
-    std::lock_guard lock(anilist_cache_mutex);
-    ++cache_generation;
-    anilist_page_cache.clear();
-    anilist_id_cache.clear();
+    return !entry.romaji.empty() ? entry.romaji : !entry.english.empty() ? entry.english : entry.native;
 }
 
-static void record_anilist_rate_limit(const cpr::Response& response, profile_store* store)
+// The episode a list would be set to, which can differ from the number the file shows.
+static std::string tracked_episode(const lookup_result& anime)
 {
-    if (response.status_code != 429) return;
-    int seconds = 60;
-    if (auto header = response.header.find("Retry-After"); header != response.header.end())
+    if (anime.watch) return anime.film ? "1" : std::to_string(anime.progress);
+    return std::ranges::all_of(anime.episode, [](unsigned char c) { return std::isdigit(c); }) ? anime.episode : "";
+}
+
+static std::pair<std::string, std::string> provider_keys(const fs::path& config)
+{
+    std::pair<std::string, std::string> keys;
+    std::ifstream input(config);
+    const auto trim = [](std::string text)
     {
-        const auto& value = header->second;
-        std::from_chars(value.data(), value.data() + value.size(), seconds);
-    }
-    // AniList limits requests per address, so other windows wait too.
-    if (store) try { store->hold_anilist(seconds); } catch (...) {}
-    std::lock_guard lock(anilist_cache_mutex);
-    anilist_rate_limited_until = (std::max)(anilist_rate_limited_until,
-        chrono::steady_clock::now() + chrono::seconds(std::clamp(seconds, 1, 300)));
-}
-
-// Called with anilist_cache_mutex held.
-static bool anilist_rate_limited(const profile_store* store)
-{
-    if (anilist_rate_limited_until > chrono::steady_clock::now()) return true;
-    try { return store && store->anilist_held(); } catch (...) { return false; }
-}
-
-static nlohmann::json catalog_cached(profile_store* cache, const std::string& key, int hours)
-{
-    if (!cache) return {};
-    try
-    {
-        const auto entry = cache->get("cache", key);
-        const auto expires = entry.value("expires",int64_t{});
-        const auto fetched = entry.value("fetched",int64_t{});
-        if (std::min(expires,fetched+hours*3600)>std::time(nullptr)) return entry.at("catalog");
-    }
-    catch (...) {}
-    return {};
-}
-
-static nlohmann::json catalog_epoch(profile_store*& cache)
-{
-    if (cache)
-    {
-        try { return cache->get("generation","cache"); }
-        catch (...) { cache=nullptr; }
-    }
-    return {};
-}
-
-static void save_catalog(profile_store* cache, const std::string& key, const nlohmann::json& payload,
-    int ttl, const nlohmann::json& epoch)
-{
-    if (!cache || ttl<=0) return;
-    try
-    {
-        if (cache->get("generation","cache")==epoch)
-            cache->put_catalog(key,payload,std::time(nullptr)+ttl,epoch);
-    }
-    catch (...) {}
-}
-
-static std::vector<anilist_media> search_anilist_page(const std::string& search, bool& confirmed,
-    profile_store* cache, int hours, const std::function<bool()>& cancelled)
-{
-    if (search.empty() || search.size() > 256 || search.find("://") != std::string::npos ||
-        search.starts_with("/") || search.starts_with("\\") || (search.size() > 2 && search[1] == ':' &&
-        (search[2] == '/' || search[2] == '\\')) ||
-        (search.find('?') != std::string::npos && search.find('=') != std::string::npos))
-    {
-        return {};
-    }
-    auto generation = cache_generation.load();
-    const auto key = "anilist-page/" + search;
-    const auto epoch = catalog_epoch(cache);
-    std::vector<anilist_media> results;
-    {
-        std::lock_guard<std::mutex> lock(anilist_cache_mutex);
-        auto it = anilist_page_cache.find(search);
-        if (it != anilist_page_cache.end() && it->second.expires > chrono::steady_clock::now())
-            return it->second.value;
-        if (auto saved = catalog_cached(cache,key,hours); !saved.is_null() && parse_anilist_page_response(saved,results))
-            return results;
-        if (anilist_rate_limited(cache))
-        {
-            confirmed = false;
-            return {};
-        }
-    }
-
-    nlohmann::json query = {
-        { "query", std::format("query ($search: String) {{ Page(page: 1, perPage: 10) {{ media(search: $search, type: ANIME) {{ {} }} }} }}", ANILIST_PAGE_FIELDS) },
-        { "variables", { { "search", search } } }
+        const auto start = text.find_first_not_of(" \t\r"), end = text.find_last_not_of(" \t\r");
+        return start == std::string::npos ? std::string{} : text.substr(start, end - start + 1);
     };
-
-    auto r = cpr::Post(cpr::Url { "https://graphql.anilist.co" },
-        cpr::Header {
-            { "Content-Type", "application/json" },
-            { "Accept", "application/json" },
-            { "User-Agent", "mpv-rich-presence/" MPVRP_VERSION }
-        },
-        cpr::Body { query.dump() },
-        cpr::Timeout { 3000 },
-        cpr::ProgressCallback{[&](auto,auto,auto,auto,auto) { return !cancelled(); }});
-
-    record_anilist_rate_limit(r, cache);
-    if (cancelled()) { confirmed=false; return {}; }
-    if (r.status_code == 200)
+    for (std::string line; std::getline(input, line);)
     {
-        try
-        {
-            auto j = nlohmann::json::parse(r.text);
-            if (parse_anilist_page_response(j, results))
-            {
-                std::lock_guard<std::mutex> lock(anilist_cache_mutex);
-                if (generation != cache_generation.load())
-                {
-                    confirmed = false;
-                    return {};
-                }
-                auto now = chrono::steady_clock::now();
-                const auto ttl = hours>0 ? chrono::hours(hours) : 24h;
-                for (const auto& item : results)
-                {
-                    make_room(anilist_id_cache);
-                    anilist_id_cache[item.id] = {item, now + ttl};
-                }
-                make_room(anilist_page_cache);
-                anilist_page_cache[search] = {results, now + (results.empty() ? 5min : ttl)};
-                save_catalog(cache,key,j,results.empty() ? 300 : hours*3600,epoch);
-                for (const auto& media : j.at("data").at("Page").at("media"))
-                    if (media.is_object() && media.contains("id") && media.at("id").is_number_integer())
-                        save_catalog(cache,"anilist-id/"+std::to_string(media.at("id").get<int>()),media,hours*3600,epoch);
-                return results;
-            }
-        }
-        catch (...)
-        {
-        }
+        if (line.starts_with("\xEF\xBB\xBF")) line.erase(0, 3);
+        const auto at = line.find('=');
+        if (at == std::string::npos) continue;
+        const auto name = trim(line.substr(0, at));
+        auto value = trim(line.substr(at + 1));
+        while (value.starts_with('"')) value.erase(0, 1);
+        while (value.ends_with('"')) value.pop_back();
+        if (name == "tmdb_key") keys.first = value;
+        else if (name == "acoustid_key") keys.second = value;
     }
-
-    confirmed = false;
-    return results;
+    return keys;
 }
 
-static std::optional<anilist_media> fetch_anilist_by_id(int id, profile_store* cache, int hours,
-    const std::function<bool()>& cancelled)
+// Everything recognition may use of what the player knows about the open file.
+static void describe_file(rich_presence_state& state, const std::string& disk)
 {
-    auto generation = cache_generation.load();
-    const auto key = "anilist-id/" + std::to_string(id);
-    const auto epoch = catalog_epoch(cache);
+    auto job = std::make_shared<lookup_job>();
+    const auto tag = [&](const char* name) { return get_mpv_string(state.mpv, std::format("metadata/by-key/{}", name).c_str()); };
+    job->video = state.media_has_video;
+    job->remote = state.scope_path.starts_with("stream-");
+    job->seconds = get_mpv_double(state.mpv, "duration");
+    job->name = get_mpv_string(state.mpv, "filename");
+    if (!job->remote)
     {
-        std::lock_guard<std::mutex> lock(anilist_cache_mutex);
-        auto it = anilist_id_cache.find(id);
-        if (it != anilist_id_cache.end() && it->second.expires > chrono::steady_clock::now())
-            return it->second.value;
-        if (auto saved = catalog_cached(cache,key,hours); saved.is_object())
-            if (auto media = parse_anilist_media(saved)) return media;
-        if (anilist_rate_limited(cache))
-            return {};
+        job->path = state.scope_path;
+        job->disk = disk;
+        if (job->name.empty()) job->name = path_utf8(utf8_path(state.current_file_path).filename());
+        job->embedded_title = tag("title");
+        job->tmdb = tag("TMDB");
     }
-
-    nlohmann::json query = {
-        { "query", std::format("query ($id: Int) {{ Media(id: $id, type: ANIME) {{ {} }} }}", ANILIST_PAGE_FIELDS) },
-        { "variables", { { "id", id } } }
-    };
-
-    auto r = cpr::Post(cpr::Url { "https://graphql.anilist.co" },
-        cpr::Header {
-            { "Content-Type", "application/json" },
-            { "Accept", "application/json" },
-            { "User-Agent", "mpv-rich-presence/" MPVRP_VERSION }
-        },
-        cpr::Body { query.dump() },
-        cpr::Timeout { 3000 },
-        cpr::ProgressCallback{[&](auto,auto,auto,auto,auto) { return !cancelled(); }});
-
-    record_anilist_rate_limit(r, cache);
-    if (cancelled()) return {};
-    std::optional<anilist_media> result = std::nullopt;
-    if (r.status_code == 200)
+    else
     {
-        try
+        static const std::regex page(R"(^https://(?:www\.)?(?:youtube\.com/watch\?v=[A-Za-z0-9_-]{11}|youtu\.be/[A-Za-z0-9_-]{11}|twitch\.tv/[A-Za-z0-9_]+)$)");
+        if (state.current_file_path.size() < 200 && std::regex_match(state.current_file_path, page)) job->page = state.current_file_path;
+        job->channel = state.channel;
+        job->live = job->seconds <= 0;
+        job->local_stream = is_loopback_url(state.current_file_path);
+    }
+    if (job->remote || !job->video) job->title = state.media_title;
+    if (!job->video)
+    {
+        job->track_title = state.track_title;
+        job->artist = state.media_artist;
+        job->album = state.album;
+        job->album_artist = tag("album_artist");
+        if (job->album_artist.empty()) job->album_artist = tag("albumartist");
+        job->date = tag("date");
+        job->isrc = tag("ISRC");
+        job->recording = tag("MUSICBRAINZ_TRACKID");
+        job->release = tag("MUSICBRAINZ_ALBUMID");
+    }
+    else
+    {
+        recognition::file_facts facts;
+        const auto track = [&](int i, const char* name) { return std::format("track-list/{}/{}", i, name); };
+        for (int i = 0, count = get_mpv_int(state.mpv, "track-list/count"); i < count; ++i)
         {
-            auto j = nlohmann::json::parse(r.text);
-            if (!j.contains("errors") && j.contains("data") && !j["data"].is_null()
-                && j["data"].contains("Media") && !j["data"]["Media"].is_null())
+            const auto type = get_mpv_string(state.mpv, track(i, "type").c_str());
+            // Sidecar subtitles and dubs say nothing about where the file came from.
+            if (get_mpv_string(state.mpv, track(i, "external").c_str()) == "yes") continue;
+            if (type == "sub") ++facts.subtitles;
+            else if (type == "audio")
+                facts.audio.push_back({get_mpv_string(state.mpv, track(i, "codec").c_str()), get_mpv_string(state.mpv, track(i, "lang").c_str()),
+                    get_mpv_int(state.mpv, track(i, "demux-channel-count").c_str())});
+            else if (type == "video" && !facts.width && get_mpv_string(state.mpv, track(i, "image").c_str()) != "yes")
             {
-                result = parse_anilist_media(j["data"]["Media"]);
-                if (result)
-                {
-                    std::lock_guard<std::mutex> lock(anilist_cache_mutex);
-                    if (generation != cache_generation.load()) return {};
-                    make_room(anilist_id_cache);
-                    anilist_id_cache[result->id] = {*result,chrono::steady_clock::now()+(hours>0 ? chrono::hours(hours) : 24h)};
-                    save_catalog(cache,key,j["data"]["Media"],hours*3600,epoch);
-                }
+                facts.width = get_mpv_int(state.mpv, track(i, "demux-w").c_str());
+                facts.height = get_mpv_int(state.mpv, track(i, "demux-h").c_str());
+                facts.rotation = get_mpv_int(state.mpv, track(i, "demux-rotation").c_str());
+                facts.fps = get_mpv_double(state.mpv, track(i, "demux-fps").c_str());
             }
         }
-        catch (...)
-        {
-        }
+        facts.chapters = get_mpv_int(state.mpv, "chapters");
+        for (int i = 0, count = (std::min)(get_mpv_int(state.mpv, "metadata/list/count"), 200); i < count; ++i)
+            facts.tags.push_back(get_mpv_string(state.mpv, std::format("metadata/list/{}/key", i).c_str()));
+        job->facts = std::move(facts);
     }
-
-    return result;
+    state.media = std::move(job);
 }
 
-// Resolve outside the player lock, then publish the result for the current file.
-static void process_anime_lookup(rich_presence_state& state, const std::string& filename,
-    const std::string& folder, double duration, const std::string& embedded_title,
-    int load_id, const nlohmann::json& correction, bool& confirmed, profile_store* cache)
+static void prepare_job(rich_presence_state& state)
 {
-    const auto cancelled = [&] {
-        return state.worker_stop.load(std::memory_order_acquire) || state.file_load_id != load_id;
-    };
-    const auto folder_name = correction.value("automatic", false)
-        ? video_name_from_folder(filename, folder, duration, embedded_title) : std::nullopt;
-    const auto hours = state.catalog_cache_hours.load();
-    if (hours<=0) cache=nullptr;
-    auto match = recognize_anime(filename, correction, {
-        [&](const std::string& query, bool& ok) { return search_anilist_page(query,ok,cache,hours,cancelled); },
-        [&](int id) { return fetch_anilist_by_id(id,cache,hours,cancelled); }},
-        cancelled, confirmed, folder, folder_name);
-    if (!match || cancelled()) return;
-
-    std::lock_guard lock(state.anime_mutex);
-    if (state.file_load_id != load_id) return;
-    auto& media = match->media;
-    state.episode_label = std::move(match->episode_label);
-    state.episode_review = std::move(match->episode_review);
-    state.watch_episode = match->watch_episode;
-    state.film = match->film;
-    state.is_anime = media.id>0;
-    state.conflicting_anime_minutes = match->conflicting_anime_minutes;
-    state.fuzzy_episode_match = match->fuzzy_episode;
-    state.anime_duration_minutes = media.duration_minutes;
-    state.anime_title = std::move(media.title);
-    state.anime_english = std::move(media.english);
-    state.anime_native = std::move(media.native);
-    state.anime_romaji = std::move(media.romaji);
-    state.anime_episode = match->episode > 0 ? std::to_string(match->episode) : "";
-    state.anime_episode_raw = match->raw_episode > 0 ? std::to_string(match->raw_episode) : "";
-    state.anime_episode_total = media.episodes;
-    state.anime_release_group = std::move(match->release_group);
-    state.anime_cover_url = std::move(media.cover_url);
-    state.anime_anilist_id = media.id;
-    state.anime_mal_id = media.mal_id;
-    state.anime_dirty = true;
+    state.media->source = text(state.sources, "source");
+    if (state.media->source.empty()) state.media->source = "auto";
+    state.media->correction = state.correction;
+    state.media->options = state.recognition_options;
 }
 
-// Background worker thread entry
-static void anime_worker_loop(rich_presence_state& state)
+// Keeps the worker on the open file and its rules, and picks up what it found. Returns whether something changed.
+static bool update_lookup(rich_presence_state& state)
 {
-    std::unique_ptr<profile_store> catalog;
-    while (true)
+    const auto before = state.found;
+    if (state.lookup->changed())
+        for (const auto& notice : state.lookup->notices())
+        {
+            const char* args[] = {"script-message-to", "mpv_rich_presence", "notice", notice.message.c_str(), state.lookup_page.c_str(), nullptr};
+            mpv_command(state.mpv, args);
+            state.look_again |= notice.again;
+        }
+    if (!state.media || !lookup_allowed(state) || !state.provider.empty() || text(state.sources, "source") == "local")
     {
-        int current_load_id = 0;
-        nlohmann::json correction;
-        std::string filename_str;
-        std::string folder;
-        double duration;
-        std::string embedded_title;
-
-        {
-            std::unique_lock<std::mutex> lock(state.worker_mutex);
-            state.worker_cv.wait(lock, [&state]() {
-                return state.worker_stop.load(std::memory_order_acquire) || state.has_pending_lookup;
-            });
-
-            if (state.worker_stop.load(std::memory_order_acquire))
-                break;
-
-            if (!state.has_pending_lookup)
-                continue;
-
-            current_load_id = state.pending_load_id;
-            correction = state.pending_correction;
-            filename_str = std::move(state.pending_filename);
-            folder = std::move(state.pending_folder);
-            duration = state.pending_duration;
-            embedded_title = std::move(state.pending_embedded_title);
-            state.has_pending_lookup = false;
-            if (!catalog && state.catalog_cache_hours>0 && !state.database_path.empty())
-            {
-                try { catalog = std::make_unique<profile_store>(state.database_path); }
-                catch (...) {}
-            }
-        }
-
-        for (const auto delay : {0s, 5s, 15s})
-        {
-            if (delay != 0s)
-            {
-                std::unique_lock lock(state.worker_mutex);
-                if (state.worker_cv.wait_for(lock, delay, [&] {
-                    return state.worker_stop.load(std::memory_order_acquire) ||
-                        state.has_pending_lookup || state.file_load_id != current_load_id;
-                })) break;
-            }
-            if (state.file_load_id != current_load_id) break;
-            bool confirmed = true;
-            try
-            {
-                process_anime_lookup(state, filename_str, folder, duration, embedded_title, current_load_id, correction, confirmed,catalog.get());
-            }
-            catch (...)
-            {
-                confirmed = false;
-            }
-            if (state.file_load_id != current_load_id) break;
-            state.failed_anime_lookup = confirmed ? -1 : current_load_id;
-            state.completed_anime_lookup = current_load_id;
-            if (confirmed) break;
-        }
+        if (state.asked) state.lookup->forget();
+        state.asked.reset();
+        state.found.reset();
+        state.look_again = state.ask_services = false;
+        return before != state.found;
     }
+    prepare_job(state);
+    if (!state.asked || state.look_again || !state.asked->same_file(*state.media))
+    {
+        state.asked = std::make_shared<const lookup_job>(*state.media);
+        state.lookup->look_up(*state.asked, state.ask_services);
+        state.look_again = state.ask_services = false;
+    }
+    state.found = state.lookup->found();
+    return before != state.found;
 }
 
-static bool use_anilist(const rich_presence_state& state)
+static std::string recognition_status(const rich_presence_state& state, bool allowed)
 {
-    if (state.correction.value("not_anime", false)) return false;
-    const auto source = state.sources.value("source", std::string("auto"));
-    if (state.correction.contains("id") || source == "original") return true;
-    return (source == "auto" || source == "anime") && !state.scope_path.starts_with("stream-");
+    if (!allowed) return "Blocked";
+    if (!state.provider.empty()) return "Matched";
+    if (!state.asked) return "Local title or tags";
+    if (!state.found) return "Searching";
+    const auto& result = state.found->result;
+    if (result.anime || !result.hit.empty()) return "Matched";
+    if (result.unavailable) return "Provider unavailable";
+    if (result.skipped) return "Not recognized, your choice";
+    if (result.personal) return "Personal video";
+    return result.ambiguous || !result.review.empty() ? "Ambiguous match" : "No match";
 }
 
 // React to configuration or eligibility changes
@@ -524,19 +333,7 @@ static void on_eligibility_changed(rich_presence_state& state)
 
     if (!eligible)
     {
-        // Invalidate any pending or in-flight background anime lookups
-        {
-            std::lock_guard<std::mutex> lock(state.worker_mutex);
-            state.has_pending_lookup = false;
-            state.pending_load_id = ++state.file_load_id;
-        }
-        {
-            std::lock_guard<std::mutex> lock(state.anime_mutex);
-            state.is_anime = false;
-            state.anime_anilist_id = 0;
-            state.anime_mal_id = 0;
-            state.episode_review.clear();
-        }
+        state.found.reset();
         if ((state.is_rpc_visible || state.publish_pending) && state.discord_api && state.discord)
         {
             state.discord_api->Discord_Client_ClearRichPresence(&state.discord->get());
@@ -544,39 +341,6 @@ static void on_eligibility_changed(rich_presence_state& state)
             state.presence_wanted = false;
             state.publish_pending = false;
             ++state.publish_generation;
-        }
-    }
-    else
-    {
-        // If newly eligible and video media is loaded without resolved anime metadata, enqueue lookup
-        if (state.media_has_video && state.provider.empty() && !state.current_file_path.empty() &&
-            use_anilist(state))
-        {
-            bool needs_lookup = false;
-            {
-                std::lock_guard<std::mutex> lock(state.anime_mutex);
-                if (!state.is_anime && state.anime_anilist_id == 0)
-                    needs_lookup = true;
-            }
-
-            if (needs_lookup)
-            {
-                int current_load_id = ++state.file_load_id;
-                std::string filename_str = path_utf8(utf8_path(state.current_file_path).filename());
-                {
-                    std::lock_guard<std::mutex> lock(state.worker_mutex);
-                    state.pending_load_id = current_load_id;
-                    state.pending_filename = filename_str;
-                    state.pending_folder = path_utf8(utf8_path(state.current_file_path).parent_path().filename());
-                    state.pending_duration = 0;
-                    mpv_get_property(state.mpv, "duration", MPV_FORMAT_DOUBLE, &state.pending_duration);
-                    state.pending_embedded_title = get_mpv_string(state.mpv, "metadata/by-key/title");
-                    state.pending_correction = state.correction;
-                    state.pending_correction["automatic"] = state.sources.value("source",std::string("auto")) == "auto";
-                    state.has_pending_lookup = true;
-                }
-                state.worker_cv.notify_one();
-            }
         }
     }
 }
@@ -597,15 +361,12 @@ static nlohmann::json current_ask_proposal(rich_presence_state& state)
     const auto episode = player.value("episode", std::string{});
     if (viewer.empty() || media <= 0 || account.value("expired", false))
         return {};
-    {
-        std::lock_guard lock(state.anime_mutex);
-        if (!state.is_anime || state.anime_anilist_id != media || (state.film ? "1" : state.anime_episode) != episode)
-            return {};
-        if (mode == "auto" && !state.episode_review.empty())
-            return {{"key","episode-review"},{"media",media},{"title",state.anime_title},
-                {"account",account.value("generation",std::string{})},{"review_only",state.episode_review}};
-        if (!player.value("watch_episode", false) || !state.watch_episode || episode.empty()) return {};
-    }
+    const auto* anime = anime_in(state);
+    if (!anime || anime->anime->id != media || tracked_episode(*anime) != episode) return {};
+    if (mode == "auto" && !anime->review.empty())
+        return {{"key","episode-review"},{"media",media},{"title",title_of(*anime->anime)},
+            {"account",account.value("generation",std::string{})},{"review_only",anime->review}};
+    if (!player.value("watch_episode", false) || !anime->watch || episode.empty()) return {};
     const auto scope = std::format("{}/{}", viewer, media);
     const auto cycle = state.store->get("cycle", scope).value("number", 0);
     const auto proposal = state.store->get("pending", std::format("{}/{}/{}", scope, episode, cycle));
@@ -660,11 +421,13 @@ static void connect_store(rich_presence_state& state)
         auto legacy = utf8_path(state.store_setup.value("legacy_database", std::string{}));
         state.store = std::make_unique<profile_store>(path, legacy);
         try { state.store->prune_expired(std::time(nullptr)); } catch (...) {}
-        {
-            std::lock_guard lock(state.worker_mutex);
-            state.database_path = path;
-        }
+        state.database_path = path;
         state.store_failed = false;
+        const auto folder = path.parent_path();
+        lookup_worker::settings places{path, folder / "titles.sqlite3", state.catalog_cache_hours};
+        // Read here, so a personal key is never passed on a command line or through a log.
+        std::tie(places.tmdb_key, places.acoustid_key) = provider_keys(folder.parent_path().parent_path() / "script-opts" / "rich-presence.conf");
+        state.lookup->setup(std::move(places));
     }
     read_profiles(state);
     if (state.store->has_watch_records())
@@ -769,14 +532,23 @@ static void handle_client_message(rich_presence_state& state, mpv_event_client_m
                 if (from_list && state.private_session) return;
                 if (!from_list && (op == "search" || op == "select" || op == "write" || op == "accept" || op == "read" ||
                     op == "list-step") && !lookup_allowed(state)) return;
-                job["window"] = state.instance_id;
-                job["session"] = state.file_session;
-                if (op=="search")
+                if (op == "search" || op == "select")
                 {
                     const auto request = job.value("request", std::string{});
-                    if (request.empty() || request.size()>64) return;
-                    state.store->put("search-request",state.instance_id,{{"id",request}});
+                    if (request.empty() || request.size() > 64 || !state.media) return;
+                    prepare_job(state);
+                    if (op == "search")
+                        state.lookup->search(*state.media, {{"id", request}, {"provider", job.value("provider", std::string{})},
+                            {"query", job.value("query", std::string{}).substr(0, 300)}, {"identifier", job.value("identifier", nlohmann::json(0))}});
+                    else
+                    {
+                        state.lookup_page = job.value("notice_page", std::string{});
+                        state.lookup->select(*state.media, request, job.at("candidate"), job.value("scope", std::string{}));
+                    }
+                    return;
                 }
+                job["window"] = state.instance_id;
+                job["session"] = state.file_session;
                 if (op=="connect")
                 {
                     const auto attempt = generate_instance_id();
@@ -784,8 +556,8 @@ static void handle_client_message(rich_presence_state& state, mpv_event_client_m
                     state.store->put("signin-request",state.instance_id,{{"id",attempt}});
                 }
                 {
-                    std::lock_guard lock(state.anime_mutex);
-                    job["media"] = state.anime_anilist_id;
+                    const auto* anime = anime_in(state);
+                    job["media"] = anime ? anime->anime->id : 0;
                 }
                 state.store->put("job", generate_instance_id(), job);
                 const char* args[] = {"script-message-to","mpv_rich_presence","start-service",state.instance_id.c_str(),nullptr};
@@ -793,8 +565,6 @@ static void handle_client_message(rich_presence_state& state, mpv_event_client_m
                 return;
             }
             bool old_lookup = lookup_allowed(state);
-            auto old_sources = state.sources;
-            auto old_correction = state.correction;
             if (action == "private")
             {
                 state.private_session = req.at("enabled").get<bool>();
@@ -868,14 +638,12 @@ static void handle_client_message(rich_presence_state& state, mpv_event_client_m
             else if (action == "refresh_match")
             {
                 if (!lookup_allowed(state)) return;
-                clear_anilist_cache();
                 if (state.store)
                 {
                     state.store->put("generation","cache",{{"id",generate_instance_id()}});
                     state.store->trim_catalog(0);
-                    state.store->clear("auto",state.instance_id);
-                    state.store->put("refresh",state.instance_id,{{"id",generate_instance_id()}});
                 }
+                state.look_again = state.ask_services = true;
             }
             else if ((action == "apply" || action == "clear") && state.store)
             {
@@ -899,12 +667,7 @@ static void handle_client_message(rich_presence_state& state, mpv_event_client_m
                         if (category=="panel-theme") state.store->put(category,"global",values);
                         else state.store->save(category,"global",values);
                     }
-                    if (category=="recognition-options")
-                    {
-                        state.recognition_options = state.store->get(category,"global");
-                        state.store->clear("auto",state.instance_id);
-                        state.store->put("refresh",state.instance_id,{{"id",generate_instance_id()}});
-                    }
+                    if (category=="recognition-options") state.recognition_options = state.store->get(category,"global");
                     return;
                 }
                 if (category != "appearance" && category != "match" && category != "privacy" && category != "exclude" && category != "sources" && category != "tracking" && category != "scrobbling") return;
@@ -955,17 +718,7 @@ static void handle_client_message(rich_presence_state& state, mpv_event_client_m
             }
             else return;
 
-            if (old_sources != state.sources || old_correction != state.correction || action == "refresh_match")
-            {
-                ++state.file_load_id;
-                std::lock_guard lock(state.anime_mutex);
-                state.is_anime = false;
-                state.anime_anilist_id = 0;
-                state.anime_mal_id = 0;
-                state.episode_review.clear();
-            }
-            if (old_lookup != lookup_allowed(state) || old_sources != state.sources || old_correction != state.correction || action == "refresh_match")
-                on_eligibility_changed(state);
+            if (old_lookup != lookup_allowed(state)) on_eligibility_changed(state);
             state.force_update = true;
         }
         catch (const std::exception&) { mpv_print(state.mpv, "Could not apply panel request"); }
@@ -1114,7 +867,11 @@ static void handle_file_loaded(rich_presence_state& state)
     state.current_file_path = get_mpv_string(state.mpv, "path");
 
     const bool remote = state.current_file_path.find("://") != std::string::npos;
-    state.resolved_file_path = normalize_path(state.current_file_path);
+    const auto on_disk = remote ? std::string{} : resolve_path(state.current_file_path);
+    state.resolved_file_path = remote ? normalize_path(state.current_file_path) : on_disk;
+#ifdef _WIN32
+    state.resolved_file_path = to_lower(state.resolved_file_path);
+#endif
     state.scope_path = remote ? std::format("stream-{:016x}", compute_fnv1a64(state.current_file_path.data(),
         state.current_file_path.size())) : state.resolved_file_path;
     try
@@ -1128,21 +885,9 @@ static void handle_file_loaded(rich_presence_state& state)
         state.store_error = e.what();
         state.store_error_time = chrono::steady_clock::now();
     }
-    std::string filename_str = get_mpv_string(state.mpv, "filename");
-    if (filename_str.empty() && !state.current_file_path.empty())
-    {
-        filename_str = path_utf8(utf8_path(state.current_file_path).filename());
-    }
-
-    // Bump file ID and reset anime state
-    int current_load_id = ++state.file_load_id;
-    {
-        std::lock_guard<std::mutex> lock(state.anime_mutex);
-        state.is_anime = false;
-        state.anime_anilist_id = 0;
-        state.anime_mal_id = 0;
-        state.episode_review.clear();
-    }
+    describe_file(state, on_disk);
+    state.asked.reset();
+    state.found.reset();
 
     // Reset pause state and activity tracking for new file
     state.last_reported_pos = -1.0;
@@ -1165,22 +910,6 @@ static void handle_file_loaded(rich_presence_state& state)
         {
             state.was_active_instance = false;
         }
-    }
-
-    // Only dispatch background anime lookup if eligible video file
-    if (state.media_has_video && lookup_allowed(state) && state.provider.empty() && use_anilist(state))
-    {
-        std::lock_guard<std::mutex> lock(state.worker_mutex);
-        state.pending_load_id = current_load_id;
-        state.pending_filename = filename_str;
-        state.pending_folder = path_utf8(utf8_path(state.current_file_path).parent_path().filename());
-        state.pending_duration = 0;
-        mpv_get_property(state.mpv, "duration", MPV_FORMAT_DOUBLE, &state.pending_duration);
-        state.pending_embedded_title = get_mpv_string(state.mpv, "metadata/by-key/title");
-        state.pending_correction = state.correction;
-        state.pending_correction["automatic"] = state.sources.value("source",std::string("auto")) == "auto";
-        state.has_pending_lookup = true;
-        state.worker_cv.notify_one();
     }
 }
 
@@ -1261,8 +990,18 @@ auto mpv_open_cplugin_impl(mpv_handle* ctx) -> int
     state.mpv = ctx;
     state.instance_id = generate_instance_id();
 
-    // Start background anime lookup worker
-    state.worker_thread = std::thread(anime_worker_loop, std::ref(state));
+    state.lookup = std::make_shared<lookup_worker>(
+        make_transport("mpv-rich-presence/" MPVRP_VERSION " (https://github.com/Sirye8/mpv-rich-presence)"),
+        [&state](const std::string& file)
+        {
+#ifdef _WIN32
+            const auto bundled = state.database_path.parent_path() / "runtime" / "fpcalc.exe";
+#else
+            const auto bundled = state.database_path.parent_path() / "runtime" / "fpcalc";
+#endif
+            std::error_code missing;
+            return run_program(state.mpv, {fs::is_regular_file(bundled, missing) ? path_utf8(bundled) : "fpcalc", "-json", "-length", "120", file});
+        });
 
     // Initialization
     mpv_print(state.mpv, "Pinging mpv_rich_presence for config data...");
@@ -1383,10 +1122,8 @@ auto mpv_open_cplugin_impl(mpv_handle* ctx) -> int
     auto next_ask_check = chrono::steady_clock::time_point{};
     bool service_started = false;
     bool observed = false;
-    std::string observed_source, observed_title, observed_track_title, observed_artist, observed_album;
-    std::string observed_channel;
-    nlohmann::json observed_recognition_options = nlohmann::json::object();
-    nlohmann::json automatic = nlohmann::json::object();
+    std::string observed_title, observed_track_title, observed_artist, observed_album;
+    nlohmann::json written_song = nlohmann::json::object();
     uint64_t observed_session = UINT64_MAX;
     bool last_allowed = false;
     bool last_sample_active = false, last_watch_episode = false, last_scrobble = false;
@@ -1418,7 +1155,8 @@ auto mpv_open_cplugin_impl(mpv_handle* ctx) -> int
     // or once a second for time-based values such as pin expiry.
     int seen_data_version = -1;
     chrono::steady_clock::time_point next_data_read{}, next_lease_check{};
-    nlohmann::json pin_cache = nlohmann::json::object(), auto_cache = nlohmann::json::object(),
+    bool list_account = false, lastfm_account = false;
+    nlohmann::json pin_cache = nlohmann::json::object(),
         lastfm_track_cache = nlohmann::json::object();
     std::string anilist_user_cache, lastfm_user_cache, mal_user_cache;
     // Main event loop
@@ -1465,6 +1203,7 @@ auto mpv_open_cplugin_impl(mpv_handle* ctx) -> int
                     state.album = album;
                     state.channel = std::move(channel);
                     state.force_update = true;
+                    describe_file(state, state.media ? std::string(state.media->disk) : std::string{});
                 }
             }
             if (event->event_id == MPV_EVENT_CLIENT_MESSAGE)
@@ -1480,7 +1219,6 @@ auto mpv_open_cplugin_impl(mpv_handle* ctx) -> int
                 const auto* end=static_cast<const mpv_event_end_file*>(event->data);
                 if (end && end->reason==MPV_END_FILE_REASON_EOF) record_watch_eof();
                 publish_ask_offer(state, {});
-                ++state.file_load_id;
                 ++state.file_session;
                 state.folder_exception.clear();
                 state.media_has_audio = false;
@@ -1491,12 +1229,7 @@ auto mpv_open_cplugin_impl(mpv_handle* ctx) -> int
                 state.current_file_path.clear();
                 state.resolved_file_path.clear();
                 state.scope_path.clear();
-                {
-                    std::lock_guard<std::mutex> lock(state.anime_mutex);
-                    state.is_anime = false;
-                    state.anime_anilist_id = 0;
-                    state.anime_mal_id = 0;
-                }
+                state.media.reset();
                 hide_rich_presence();
             }
 
@@ -1553,38 +1286,36 @@ auto mpv_open_cplugin_impl(mpv_handle* ctx) -> int
         media.playtime_left = playtime_left_s;
         media.now = chrono::duration_cast<chrono::milliseconds>(chrono::system_clock::now().time_since_epoch()).count();
         media.session_start = state.session_start;
-        int completed_anime_lookup;
-        int conflicting_anime_minutes = 0;
-        bool fuzzy_episode_match = false;
-        int anime_duration_minutes = 0;
-        bool watch_episode = false, film = false;
-        std::string episode_review;
+        if (update_lookup(state)) state.force_update = true;
+        const auto found = state.found;         // kept for the whole pass
+        const auto* result = found ? &found->result : nullptr;
+        const auto* anime = result && result->anime ? result : nullptr;
+        const bool watch_episode = anime && anime->watch;
+        const int total = anime ? anime->anime->episodes.value_or(0) : 0;
+        const auto episode_review = result ? result->review : std::string{};
+        if (anime)
         {
-            std::lock_guard lock(state.anime_mutex);
-            completed_anime_lookup = state.completed_anime_lookup;
-            media.anime = state.is_anime;
-            episode_review = state.episode_review;
-            if (media.anime)
-            {
-                watch_episode = state.watch_episode;
-                film = state.film;
-                conflicting_anime_minutes = state.conflicting_anime_minutes;
-                fuzzy_episode_match = state.fuzzy_episode_match;
-                anime_duration_minutes = state.anime_duration_minutes;
-                media.anime_title = state.anime_title;
-                media.english = state.anime_english;
-                media.romaji = state.anime_romaji;
-                media.native = state.anime_native;
-                media.episode = state.anime_episode;
-                media.episode_label = state.episode_label;
-                media.raw_episode = state.anime_episode_raw;
-                media.total = state.anime_episode_total;
-                media.group = state.anime_release_group;
-                media.cover = state.anime_cover_url;
-                media.anilist_id = state.anime_anilist_id;
-                media.mal_id = state.anime_mal_id;
-            }
+            const auto& entry = *anime->anime;
+            media.anime = true;
+            media.anime_title = title_of(entry);
+            media.english = entry.english;
+            media.romaji = entry.romaji;
+            media.native = entry.native;
+            media.episode = anime->episode;
+            media.episode_label = anime->episode_label;
+            media.raw_episode = anime->raw_episode;
+            // "Episode 172/24" would be wrong, so a number the entry doesn't have stands alone.
+            const auto episode = ::tracked_episode(*anime);
+            media.total = !episode.empty() && episode.size() < 6 && std::stoi(episode) <= total ? total : 0;
+            media.group = anime->group;
+            media.cover = entry.cover;
+            media.anilist_id = entry.id;
+            media.mal_id = entry.mal;
         }
+        else media.provider = !state.provider.empty() ? state.provider : result ? result->hit : nlohmann::json::object();
+        if (const auto source = text(state.sources, "source"); !media.video && !state.scope_path.starts_with("stream-") &&
+            (source == "auto" || source == "musicbrainz" || source == "acoustid"))
+            media.track_title = state.track_title;
 
         // Track playback transitions independently of ownership or publishing
         bool transitioned_to_playing = (state.last_playback_paused == 1 && is_media_paused == 0);
@@ -1618,10 +1349,11 @@ auto mpv_open_cplugin_impl(mpv_handle* ctx) -> int
             seen_data_version = data_version;
             next_data_read = now_steady + 1s;
             pin_cache = state.store->get("pin","current");
-            auto_cache = state.store->get("auto",state.instance_id);
             lastfm_track_cache = state.lastfm_fields ? state.store->get("lastfm-track", state.instance_id) : nlohmann::json::object();
             anilist_user_cache = state.store->get("account","current").value("name",std::string{});
+            list_account = state.store->tracking_account().contains("generation");
             lastfm_user_cache = state.store->get("lastfm-account","current").value("name",std::string{});
+            lastfm_account = !lastfm_user_cache.empty();
             mal_user_cache = state.store->get("mal-account","current").value("name",std::string{});
         }
         media.anilist_user = anilist_user_cache;
@@ -1703,13 +1435,6 @@ auto mpv_open_cplugin_impl(mpv_handle* ctx) -> int
                     mpv_command(state.mpv,args);
                 }
             }
-            auto epoch = state.store->get("generation","cache").value("id",std::string{});
-            const bool cache_cleared = epoch != state.cache_epoch;
-            if (cache_cleared)
-            {
-                state.cache_epoch = epoch;
-                clear_anilist_cache();
-            }
             state.store_version = data_version;
             // Progress writes from the helper change the database every second. Settings are
             // read again only when the revision kept by the database triggers moves.
@@ -1729,17 +1454,7 @@ auto mpv_open_cplugin_impl(mpv_handle* ctx) -> int
                     state.folder_exception.clear();
                     state.folder_session_exception = false;
                 }
-                if (old_sources != state.sources || old != state.correction)
-                {
-                    ++state.file_load_id;
-                    std::lock_guard lock(state.anime_mutex);
-                    state.is_anime = false;
-                    state.anime_anilist_id = 0;
-                    state.anime_mal_id = 0;
-                    state.episode_review.clear();
-                }
-                if (old_sources != state.sources || old != state.correction ||
-                    was_allowed != lookup_allowed(state)) on_eligibility_changed(state);
+                if (was_allowed != lookup_allowed(state)) on_eligibility_changed(state);
                 if (old_block != state.hard_block || old_appearance != state.appearance || old_privacy != state.privacy || old != state.correction || old_provider != state.provider || old_sources != state.sources)
                 {
                     state.force_update = true;
@@ -1749,43 +1464,20 @@ auto mpv_open_cplugin_impl(mpv_handle* ctx) -> int
         }
         const bool watch = lookup_allowed(state) && state.tracking.value("mode", std::string("off")) != "off";
         bool allowed = lookup_allowed(state);
-        auto source = state.sources.value("source",std::string("auto"));
-        const auto load_id = state.file_load_id.load();
-        const bool anime_requested = state.media_has_video && use_anilist(state) &&
-            state.pending_load_id == load_id;
-        const bool anime_pending = anime_requested && completed_anime_lookup != load_id;
-        const bool anime_unavailable = anime_requested && !anime_pending && state.failed_anime_lookup == load_id;
-        const bool pinned_anime = state.correction.contains("id") && !state.correction.value("not_anime", false);
-        const double duration_estimate = media.position + media.remaining;
-        const bool ambiguous_anime = !media.anime && !episode_review.empty();
-        const auto route = route_recognition(source, allowed, bool(state.store), pinned_anime,
-            !state.provider.empty(), anime_pending, anime_unavailable || ambiguous_anime, media.anime,
-            completed_anime_lookup == load_id, fuzzy_episode_match, anime_duration_minutes,
-            conflicting_anime_minutes, duration_estimate);
-        source = route.source;
-        const bool extra = source != "original";
-        if (!media.video && !state.scope_path.starts_with("stream-") &&
-            (source == "auto" || source == "musicbrainz" || source == "acoustid"))
-            media.track_title = state.track_title;
-        const auto candidate = extra && state.store ? auto_cache : nlohmann::json::object();
-        const bool resolved = candidate.value("session",uint64_t{}) == state.file_session &&
-            candidate.value("source",std::string{}) == source && candidate.value("title",std::string{}) == media.title &&
-            candidate.value("track_title",std::string{}) == media.track_title &&
-            candidate.value("artist",std::string{}) == media.artist && candidate.value("album",std::string{}) == media.album;
-        if (resolved) media.provider = candidate.value("hit",nlohmann::json::object());
-        if (route.hides_anime(resolved, !media.provider.empty(), candidate.value("unavailable", false)))
+        // The helper scrobbles a recognized song by its proper name.
+        if (state.store)
         {
-            media.anime = false;
-            media.anilist_id = 0;
-            media.mal_id = 0;
-            media.episode.clear();
-            media.anime_title.clear();
-            watch_episode = false;
-            if (episode_review!="Multiple AniList entries match this title") episode_review.clear();
+            auto song = result && text(result->hit, "kind") == "recording" ?
+                nlohmann::json{{"session", state.file_session}, {"hit", result->hit}} : nlohmann::json::object();
+            if (song != written_song)
+            {
+                if (song.empty()) state.store->clear("auto", state.instance_id);
+                else state.store->put("auto", state.instance_id, song);
+                written_song = std::move(song);
+            }
         }
-        if (candidate != automatic) { state.force_update = true; automatic = candidate; }
         const int tracked_media = media.anilist_id;
-        const auto tracked_episode = film && watch_episode ? std::string("1") : media.episode;
+        const auto tracked_episode = anime ? ::tracked_episode(*anime) : std::string{};
         // Last.fm counts real listening for eligible files. Private sessions, exclusions and
         // folder filters block it, and hidden sharing blocks it unless the user allows it.
         const bool scrobble = local_permission(state) && state.scrobbling.value("enabled", false)
@@ -1805,9 +1497,8 @@ auto mpv_open_cplugin_impl(mpv_handle* ctx) -> int
         // While paused, buffering or seeking nothing is credited, so the once-a-second sample is
         // written only while playback advances. Pause, seek and other changes still write at once.
         if (state.store && ((sampling && advancing && now_steady >= next_sample) || observed_session != state.file_session || last_scrobble != scrobble
-            || observed_source != source || (extra && (observed_title != media.title || observed_track_title != media.track_title ||
-                observed_artist != media.artist || observed_album != media.album || observed_channel != media.channel))
-            || observed_recognition_options != state.recognition_options
+            || (scrobble && (observed_title != media.title || observed_track_title != media.track_title ||
+                observed_artist != media.artist || observed_album != media.album))
             || last_allowed != allowed || observed != watch || last_sample_id != tracked_media
             || last_sample_episode != tracked_episode || last_watch_episode != watch_episode
             || (sampling && (advancing != last_sample_active || sampled_seek != last_seek || last_sample_speed != media.speed))))
@@ -1816,11 +1507,10 @@ auto mpv_open_cplugin_impl(mpv_handle* ctx) -> int
             auto seconds = chrono::duration<double>(now_steady.time_since_epoch()).count();
             nlohmann::json sample = {{"session",state.file_session},{"media",tracked_media},
                 {"episode",tracked_episode},
-                {"watch_episode",watch_episode},{"total",media.total},{"pos",media.position},{"seek",last_seek},
+                {"watch_episode",watch_episode},{"total",total},{"pos",media.position},{"seek",last_seek},
                 {"scope_path",state.scope_path},{"path",allowed ? state.scope_path : ""},{"speed",media.speed},{"active",advancing},
                 {"allowed",allowed},{"watch",watch},{"tracking",state.tracking},{"time",seconds},{"wall",media.now},
                 {"match_title",media.anime_title},{"mal",media.mal_id}};
-            sample["source"] = source;
             sample["scrobble"] = scrobble;
             sample["scrobbling"] = state.scrobbling;
             sample["lastfm_info"] = state.lastfm_fields;
@@ -1830,61 +1520,15 @@ auto mpv_open_cplugin_impl(mpv_handle* ctx) -> int
                 mpv_get_property(state.mpv,"duration",MPV_FORMAT_DOUBLE,&duration_s);
                 sample["duration"]=duration_s;
             }
-            if (extra || scrobble)
+            if (scrobble)
             {
                 sample["title"] = media.title;
                 sample["artist"] = media.artist;
                 sample["album"] = media.album;
-                if (!media.video)
-                {
-                    sample["track_title"] = media.track_title;
-                    auto album_artist = get_mpv_string(state.mpv,"metadata/by-key/album_artist");
-                    if (album_artist.empty()) album_artist = get_mpv_string(state.mpv,"metadata/by-key/albumartist");
-                    sample["album_artist"] = std::move(album_artist);
-                    sample["release_date"] = get_mpv_string(state.mpv,"metadata/by-key/date");
-                }
                 sample["video"] = media.video;
-                sample["recognition_options"] = state.recognition_options;
-                sample["remote"] = state.scope_path.starts_with("stream-");
-                sample["local_stream"] = sample["remote"].get<bool>() && is_loopback_url(state.current_file_path);
-                if (!sample["remote"].get<bool>())
-                {
-                    sample["filename"] = get_mpv_string(state.mpv, "filename");
-                    if (state.recognition_options.value("tv_rules",false))
-                        sample["embedded_title"] = get_mpv_string(state.mpv,"metadata/by-key/title");
-                }
-                double duration_s = 0;
-                mpv_get_property(state.mpv,"duration",MPV_FORMAT_DOUBLE,&duration_s);
-                sample["duration"] = duration_s;
-                if (source == "auto" && media.video && !sample["remote"].get<bool>())
-                {
-                    const auto folder = path_utf8(utf8_path(state.current_file_path).parent_path().filename());
-                    if (const auto fallback = video_name_from_folder(sample["filename"].get<std::string>(), folder,
-                        duration_s, get_mpv_string(state.mpv, "metadata/by-key/title")))
-                    {
-                        sample["folder_title"] = fallback->title;
-                        sample["folder_year"] = fallback->year;
-                        if (fallback->season && fallback->episode)
-                            sample["folder_episode"] = {*fallback->season, *fallback->episode};
-                        sample["folder_has_episode"] = fallback->episode.has_value();
-                    }
-                }
-                if (source == "verify-tv") sample["anime_runtime_conflict"] = route.runtime_conflict;
-                sample["recording"] = get_mpv_string(state.mpv,"metadata/by-key/MUSICBRAINZ_TRACKID");
-                sample["release"] = get_mpv_string(state.mpv,"metadata/by-key/MUSICBRAINZ_ALBUMID");
-                sample["tmdb"] = get_mpv_string(state.mpv,"metadata/by-key/TMDB");
-                if (source == "stream" || (source == "auto" && state.scope_path.starts_with("stream-")))
-                {
-                    static const std::regex page(R"(^https://(?:www\.)?(?:youtube\.com/watch\?v=[A-Za-z0-9_-]{11}|youtu\.be/[A-Za-z0-9_-]{11}|twitch\.tv/[A-Za-z0-9_]+)$)");
-                    if (std::regex_match(state.current_file_path,page)) sample["page"] = state.current_file_path;
-                    sample["channel"] = media.channel;
-                    sample["live"] = duration_s <= 0;
-                }
+                if (!media.video) sample["track_title"] = media.track_title;
             }
             state.store->put("player",state.instance_id,sample);
-            observed_recognition_options = state.recognition_options;
-            observed_channel = media.channel;
-            observed_source = source;
             observed_title = media.title;
             observed_track_title = media.track_title;
             observed_artist = media.artist;
@@ -1899,16 +1543,13 @@ auto mpv_open_cplugin_impl(mpv_handle* ctx) -> int
             observed_session = state.file_session;
             last_allowed = allowed;
             observed = watch;
-            if ((extra || watch || scrobble) && !service_started)
+            // Only accounts need the helper. Recognition does not.
+            if (!service_started && ((watch && list_account) || (scrobble && lastfm_account)))
             {
                 const char* args[] = {"script-message-to","mpv_rich_presence","start-service",state.instance_id.c_str(),nullptr};
                 mpv_command(state.mpv,args);
                 service_started = true;
             }
-        }
-        if (!state.provider.empty() && !media.anime)
-        {
-            media.provider = state.provider;
         }
         if (now_steady >= next_ask_check && (watch_episode || !episode_review.empty() || !state.ask_offer.empty()))
         {
@@ -1947,12 +1588,14 @@ auto mpv_open_cplugin_impl(mpv_handle* ctx) -> int
                 }
                 episode_watch["counting"] = counting;
             }
+            auto service = state.store ? state.store->get("response",state.instance_id) : nlohmann::json::object();
+            service["search"] = state.lookup->searched();
             auto snapshot = nlohmann::json{
                 {"session", state.file_session}, {"instance", state.instance_id}, {"allowed", lookup_allowed(state)},
                 {"configured", state.config_received}, {"owner", eligible && currently_active},{"pinned",state.pinned_here},{"pinned_elsewhere",state.pinned_elsewhere}, {"sdk", state.last_sdk},
                 {"last_published",state.last_published_ms},
                 {"yield_idle_pin",state.yield_idle_pin},
-                {"match", media.anilist_id}, {"episode", tracked_episode}, {"film", film}, {"total", media.total}, {"title", media.anime_title},
+                {"match", media.anilist_id}, {"episode", tracked_episode}, {"film", anime && anime->film}, {"total", total}, {"title", media.anime_title},
                 {"appearance", state.appearance}, {"privacy", state.privacy}, {"tracking", state.tracking},
                 {"save_scopes",state.store ? state.store->get("save-scopes","global") : nlohmann::json::object()},
                 {"watch_retention",state.store ? state.store->get("watch-retention","global") : nlohmann::json::object()},
@@ -1975,20 +1618,15 @@ auto mpv_open_cplugin_impl(mpv_handle* ctx) -> int
                         path_utf8(utf8_path(state.scope_path).parent_path())},
                     {"exception",state.folder_session_exception ? "window" : folder_exception_active(state) ? "file" : "off"}
                 }},
-                {"service",state.store ? state.store->get("response",state.instance_id) : nlohmann::json::object()},
+                {"service",std::move(service)},
                 {"account",std::move(account)},
                 {"anilist",state.store ? state.store->get("account","current") : nlohmann::json::object()},{"watch_episode",watch_episode},
                 {"episode_review",episode_review},
                 {"hosted",state.store && state.panel_page=="Diagnostics" ? state.store->get("service-status","global") : nlohmann::json::object()},
-                {"metadata_origin",resolved ? candidate.value("metadata_origin",nlohmann::json::object()) : nlohmann::json::object()},
-                {"recognition_status", !allowed ? "Blocked" :
-                    (ambiguous_anime || (resolved && candidate.value("ambiguous",false))) ? "Ambiguous match" :
-                    anime_pending || (extra && !resolved) ? "Searching" :
-                    media.anime || !media.provider.empty() || !state.provider.empty() ? "Matched" :
-                    anime_unavailable || (resolved && candidate.value("unavailable", false)) ? "Provider unavailable" :
-                    resolved ? "No match" : "Local title or tags"},
+                {"metadata_origin",result ? result->origin : nlohmann::json::object()},
+                {"recognition_status", recognition_status(state, allowed)},
                 {"episode_watch",std::move(episode_watch)},{"recognition_options",state.recognition_options},
-                {"fingerprint_available",resolved && candidate.value("fingerprint_available",false)},
+                {"fingerprint_available",result && result->fingerprint_available},
                 {"panel_position",state.store ? state.store->get("panel","global").value("position",std::string{}) : ""},
                 {"panel_theme",state.store ? state.store->get("panel-theme","global") : nlohmann::json::object()},
                 {"pending",state.store && (state.panel_page=="AniList" || state.panel_page=="Pending updates" ||
@@ -2085,7 +1723,6 @@ auto mpv_open_cplugin_impl(mpv_handle* ctx) -> int
 
         // Update detection
         bool pause_changed = (is_media_paused != state.last_published_paused);
-        bool anime_updated = state.anime_dirty.exchange(false);
         bool buffering_update = buffering_changed;
 
         bool seek_detected = false;
@@ -2116,7 +1753,7 @@ auto mpv_open_cplugin_impl(mpv_handle* ctx) -> int
             state.last_sdk = "Publish acknowledgement timed out";
             state.force_update = forced = true;
         }
-        const bool changed = forced || retry_ready || pause_changed || anime_updated || buffering_update ||
+        const bool changed = forced || retry_ready || pause_changed || buffering_update ||
             seek_detected || periodic_update || first_update || !state.presence_wanted;
         if (state.publish_pending)
         {

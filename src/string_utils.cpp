@@ -70,7 +70,7 @@ fs::path utf8_path(std::string_view text)
     return fs::path(std::u8string(text.begin(), text.end()));
 }
 
-std::string normalize_path(const std::string& path_str)
+std::string resolve_path(const std::string& path_str)
 {
     if (path_str.empty())
         return {};
@@ -82,14 +82,18 @@ std::string normalize_path(const std::string& path_str)
         p = input.lexically_normal();
 
     std::string result = path_utf8(p);
-
-#if defined(_WIN32) || defined(__CYGWIN__)
-    result = to_lower(result);
-#endif
-
     if (!result.empty() && result.back() == '/')
         result.pop_back();
 
+    return result;
+}
+
+std::string normalize_path(const std::string& path_str)
+{
+    auto result = resolve_path(path_str);
+#if defined(_WIN32) || defined(__CYGWIN__)
+    result = to_lower(result);
+#endif
     return result;
 }
 

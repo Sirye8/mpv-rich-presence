@@ -348,6 +348,8 @@ namespace mpvrp
             return only::everything;
         }
 
+        const std::string& on_disk(const lookup_job& job) { return job.disk.empty() ? job.path : job.disk; }
+
         media_file read_file(const lookup_job& job)
         {
             media_file file;
@@ -356,8 +358,8 @@ namespace mpvrp
             file.facts = job.facts;
             if (!job.path.empty())
             {
-                file.folders = telling_folders(job.path);
-                auto others = beside(job.path);
+                file.folders = telling_folders(on_disk(job));
+                auto others = beside(on_disk(job));
                 file.usual = usual_length(job.seconds / 60, others.own, std::move(others.sizes));
                 file.siblings = std::move(others.names);
             }
@@ -395,7 +397,7 @@ namespace mpvrp
             out.label = job.track_title.empty() ? without_extension(job.name) : job.artist.empty() ? job.track_title : job.artist + " - " + job.track_title;
             return out;
         }
-        const auto [n, folders] = read_names(job.name, job.path.empty() ? std::vector<std::string>{} : telling_folders(job.path), job.seconds / 60);
+        const auto [n, folders] = read_names(job.name, job.path.empty() ? std::vector<std::string>{} : telling_folders(on_disk(job)), job.seconds / 60);
         std::string title = n.title;
         if (title.empty() || generic_name(title)) for (const auto& f : folders) if (!f.title.empty() && !generic_name(f.title)) { title = f.title; break; }
         const auto key = norm(title);
@@ -444,7 +446,7 @@ namespace mpvrp
     media_lookup::numbers media_lookup::numbers_of(const lookup_job& job)
     {
         numbers out;
-        const auto n = read_names(job.name, job.path.empty() ? std::vector<std::string>{} : telling_folders(job.path), job.seconds / 60).first;
+        const auto n = read_names(job.name, job.path.empty() ? std::vector<std::string>{} : telling_folders(on_disk(job)), job.seconds / 60).first;
         if (const auto m = RX(R"((?<!\d)((?:19|20)\d{2})[-. ](0[1-9]|1[0-2])[-. ](0[1-9]|[12]\d|3[01])(?!\d))").search(job.name); m && !RX(R"((?i)(?<!\w)s\d{1,2}[ ._-]*e\d)").test(job.name)) out.airdate = m[1] + "-" + m[2] + "-" + m[3];
         if (!out.airdate.empty()) return out;
         if (n.episode) { out.episode = n.episode; out.season = n.season.value_or(0) || RX(R"((?i)(?<!\w)s0+[ ._-]*e\d)").test(job.name) ? n.season : 1; out.last = n.last; }
@@ -689,7 +691,7 @@ namespace mpvrp
 
         // Sidecar files, or an id in the file's own tags.
         sidecar beside_it;
-        if (sidecars) beside_it = find_sidecars(utf8_path(job.path));
+        if (sidecars) beside_it = find_sidecars(utf8_path(on_disk(job)));
         out.origin = beside_it.origin;
         if (const auto m = RX(R"((?i)(?:(movie|tv)/)?(\d{1,9}))").full(job.tmdb); m && !beside_it.tmdb)
         {
@@ -838,7 +840,7 @@ namespace mpvrp
     json media_lookup::fingerprint_rows(const lookup_job& job)
     {
         if (!fingerprint || job.path.empty()) return json::array();
-        const auto made = json::parse(fingerprint(job.path), nullptr, false);
+        const auto made = json::parse(fingerprint(on_disk(job)), nullptr, false);
         net.check();
         const auto print = text(made, "fingerprint");
         if (print.empty()) throw unavailable("fpcalc could not read this file.");
