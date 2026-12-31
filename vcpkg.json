@@ -5,7 +5,17 @@
     "boost-dll",
     "cmakerc",
     "cpr",
+    {
+      "name": "libwebp",
+      "default-features": false
+    },
+    "nlohmann-json",
+    {
+      "name": "pcre2",
+      "default-features": false
+    },
     "sqlite3",
-    "nlohmann-json"
+    "stb",
+    "utf8proc"
   ]
 }
