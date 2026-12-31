@@ -1571,18 +1571,24 @@ return function(make_sheet, send, options, help)
             end
             choice("Tracking",{"off","manual","ask","auto"},mode,function(v) apply("tracking",{mode=v}) end,
                 nil,tracking_mode_labels)
+            local own_corners=(snap.panel_options or {}).prompts=="corners"
             if mode=="ask" then
                 local timing=tracking.ask_timing or "threshold"
                 choice("Ask timing",{"threshold","end","leave"},timing,function(v)
                     apply("tracking",{ask_timing=v})
                 end,ask_timing_labels[timing])
-                choice("Ask prompt position",ask_positions,
-                    tracking.ask_position or "top-right",function(v) apply("tracking",{ask_position=v}) end)
+                -- In the shared pill the prompts have no place of their own.
+                if own_corners then
+                    choice("Ask prompt position",ask_positions,
+                        tracking.ask_position or "top-right",function(v) apply("tracking",{ask_position=v}) end)
+                end
             end
             if mode=="ask" or mode=="auto" then
                 local position=tracking.ask_leave_position or "center"
-                choice("Before leaving position",leave_positions,position,
-                    function(v) apply("tracking",{ask_leave_position=v}) end,position=="center" and "Center" or position)
+                if own_corners then
+                    choice("Before leaving position",leave_positions,position,
+                        function(v) apply("tracking",{ask_leave_position=v}) end,position=="center" and "Center" or position)
+                end
                 local seconds=tracking.ask_timeout or 30
                 local names={never="Never",["15"]="15 seconds",["30"]="30 seconds",["60"]="60 seconds",custom="Custom timeout"}
                 local current=seconds==0 and "never" or tostring(seconds)
