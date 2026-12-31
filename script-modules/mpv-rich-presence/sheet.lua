@@ -2426,7 +2426,7 @@ return function(model)
     function ui.show(page,from)
         local back=ui.open and ui.hidden
         if ui.open and not back then
-            if page then ui.stack={"Menu"}; show_page(page,1)
+            if page then ui.stack=page=="Menu" and {} or {"Menu"}; show_page(page,1)
             -- The menu key closes the panel. The model can hold it, for example to ask about unapplied edits.
             else ui.shut() end
             return
@@ -2438,7 +2438,7 @@ return function(model)
         page=page or back and ui.page or model.resume and model.resume() and ui.resume or nil
         ui.page=page or "Menu"
         if not back then frame.forget() end
-        if not back then ui.stack=page and not model.quiet and {"Menu"} or {} end
+        if not back then ui.stack=page and page~="Menu" and not model.quiet and {"Menu"} or {} end
         ui.keyed=not model.quiet or nil
         motion.set("page",1); motion.set("hint",0)
         if not motion.has("shell") then motion.set("shell",0) end

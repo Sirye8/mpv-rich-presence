@@ -745,7 +745,7 @@ return function(make_sheet, send, options, help)
                 for i,title in ipairs(titles) do
                     local behind=tonumber(title.behind) or 0
                     local detail=(title.match and string.format("Name fits %.0f%% · ",title.match) or "")
-                        ..(i==1 and "best" or behind<=0 and "just as good" or string.format("%.0f points behind",behind))
+                        ..(i==1 and "best" or behind<.5 and "just as good" or string.format("%.0f",behind)..(math.floor(behind+.5)==1 and " point" or " points").." behind")
                     local item=row(title_name(title).."   "..detail,function() compared.index=i; ui.draw() end,false,nil,"Title "..i)
                     item.media={cover=text_or(title.cover),title=title_name(title),detail=detail,kind=cover_kind(title)}
                     item.span,item.tip=2,"Show what spoke for and against this title."
