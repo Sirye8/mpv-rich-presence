@@ -13,25 +13,33 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - name: Install JSON headers
-        run: sudo apt-get update && sudo apt-get install -y g++-14 nlohmann-json3-dev
+      - name: Install libraries
+        run: sudo apt-get update && sudo apt-get install -y g++-14 nlohmann-json3-dev libpcre2-dev libutf8proc-dev libsqlite3-dev
       - name: Build native regression tests
         run: |
           g++-14 -std=c++20 -pthread -Iinclude tests/regression_tests.cpp \
-            src/anilist_parser.cpp src/string_utils.cpp src/lease_manager.cpp \
+            src/string_utils.cpp src/lease_manager.cpp \
             -o "$RUNNER_TEMP/rich-presence-tests"
-      - name: Run lease, parser and playback tests
+      - name: Run lease and playback tests
         run: timeout 30 "$RUNNER_TEMP/rich-presence-tests"
-      - name: Run the Automatic recognition replay
+      - name: Build recognition and its title list
         run: |
-          anitomy_ref="$(awk '/GIT_TAG/ {print $2; exit}' CMakeLists.txt)"
-          git init vendor-anitomy
-          git -C vendor-anitomy fetch --depth=1 https://github.com/erengy/anitomy.git "$anitomy_ref"
-          git -C vendor-anitomy checkout --detach FETCH_HEAD
-          g++-14 -std=c++20 -Iinclude -Ivendor-anitomy tests/recognition_replay.cpp \
-            src/anime_recognition.cpp src/anilist_parser.cpp src/string_utils.cpp \
-            vendor-anitomy/anitomy/*.cpp -o "$RUNNER_TEMP/recognition-replay"
-          python3 -B tests/recognition_suite.py "$RUNNER_TEMP/recognition-replay"
+          mkdir "$RUNNER_TEMP/objects" && cd "$RUNNER_TEMP/objects"
+          printf '%s\n' "$GITHUB_WORKSPACE"/src/recognition/*.cpp \
+            "$GITHUB_WORKSPACE"/src/{live_web,lookup_worker,media_lookup,sidecars,store,string_utils}.cpp |
+            xargs -P 4 -n 1 g++-14 -std=c++20 -O1 -I"$GITHUB_WORKSPACE/include" -c
+          ar rcs ../librecognition.a ./*.o
+          cd "$GITHUB_WORKSPACE"
+          for test in recognition_replay lookup_tests media_lookup_tests lookup_worker_tests; do echo "tests/$test.cpp"; done |
+            xargs -P 4 -I{} sh -c 'g++-14 -std=c++20 -pthread -Iinclude {} "$RUNNER_TEMP/librecognition.a" \
+              -lpcre2-8 -lutf8proc -lsqlite3 -o "$RUNNER_TEMP/$(basename {} .cpp)"'
+          g++-14 -std=c++20 -Iinclude tools/make_titles.cpp "$RUNNER_TEMP/librecognition.a" \
+            -lpcre2-8 -lutf8proc -lsqlite3 -o "$RUNNER_TEMP/make-titles"
+          "$RUNNER_TEMP/make-titles" data "$RUNNER_TEMP/titles.sqlite3"
+      - name: Run recognition tests
+        run: |
+          python3 -B tests/recognition_suite.py "$RUNNER_TEMP/recognition_replay" "$RUNNER_TEMP/titles.sqlite3"
+          for test in lookup_tests media_lookup_tests lookup_worker_tests; do timeout 90 "$RUNNER_TEMP/$test"; done
       - name: Run account and multi-process tracking tests
         run: python3 -B tests/account_tests.py
       - name: Run Last.fm scrobbling tests
