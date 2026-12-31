@@ -156,6 +156,13 @@ def sign_in(valid, open_browser, opener=None, timeout=180):
 
     class Server(HTTPServer):
         address_family = socket.AF_INET
+        allow_reuse_address = False
+
+        def server_bind(self):
+            # Windows lets two programs share a port otherwise, and either could get the answer.
+            if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+                self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            super().server_bind()
 
     try:
         server = Server(("127.0.0.1", PORT), Callback)
