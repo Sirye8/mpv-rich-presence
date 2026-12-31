@@ -103,8 +103,8 @@ namespace
                  "RIFF\xFF\xFF\xFF\xFFWEBPVP8 garbage"s, "\x89PNG\r\n\x1a\n"s + std::string(200, '\xFF'), "GIF89a"s + std::string(50, '\xFF')})
             CHECK(!decode_image(data, "cover"));
         CHECK(!decode_image(png(10, 10), "other"));
-        const auto film = decode_image(png(160, 240), "film"), square = decode_image(png(300, 300), "square");
-        CHECK(film && film->size() == poster->size() && square && square->size() == 192 * 192 * 4);
+        const auto film = decode_image(png(160, 240), "film"), poster = decode_image(png(160, 240), "poster"), square = decode_image(png(300, 300), "square");
+        CHECK(film && poster && film->size() == poster->size() && square && square->size() == 192 * 192 * 4);
         // A small red part stands out more than the grey around it. Grey alone has no colour.
         std::vector<uint8_t> grey(160 * 240 * 4, 90);
         for (size_t i = 3; i < grey.size(); i += 4) grey[i] = 255;
