@@ -6,12 +6,12 @@ The in-player interface and tracking build on [`v1.0.10`](https://github.com/Sir
 
 | Guide area | Implementation |
 | --- | --- |
-| Player panel | Eight sections, direct scrolling and draggable scrollbars, inline text editing, resizable layout, four themes including High contrast, a drawn Discord card preview with cover and badge images, private previews and scoped Apply/Cancel. |
+| Player panel | A home page with search and tiles that can be rearranged, eight sections, changes saved at once with Undo, six themes, an accent from the cover, springs, dragging, resizing, zoom and locks, one pill or separate corners for prompts, and a drawn Discord card preview. |
 | AniList account | Public authorization-code exchange, browser profile confirmation, OS credential storage or session-only login, a profile link and avatar in the panel, progress editing, conflict checks, reconnect and disconnect. Disconnect can separately forget the current account's local history. |
 | List entries | One editor for AniList and MyAnimeList: status, progress, score in five formats, rewatches, dates, notes and each site's own fields, for the matched anime or any other on the list. The whole list as rows or covers, one-click episodes and undo of the last change. Tracking on either list or both, with disagreements shown side by side. |
 | Watch tracking | Monotonic elapsed time, independent sampling during network requests, shared ownership across processes, Ask/Automatic policies, gap review, skips, pending proposals, Review now without playback, one-episode steps with Cancel, rate-limit waits and explicit rewatch cycles. |
 | Last.fm | Browser sign-in, scrobble point and real-listening rules, Now Playing updates, Love, an offline queue with original timestamps, and recent scrobble history. |
-| Recognition | Automatic AniList anime matching, Anime, Movies & TV, Movies and TV folder rules, shared TMDB lookups, Wikidata and TVmaze fallback, tagged music and album artwork, manual corrections, and optional AcoustID. Requests are cached, deduplicated and checked against playback changes. |
+| Recognition | Native scoring of anime, films, shows and songs on one background thread, shipped title lists, Kitsu for spelling, TMDB with Wikidata and TVmaze as fallback, the not-sure prompt, saved choices, personal videos, folder rules, manual corrections and optional AcoustID. Requests are cached and shared by all windows. |
 | Appearance | Original SDK-call fixtures, optional presets, templates, language and numbering controls, per-media layouts, artwork, timers, buttons and supported links. |
 | Local data | SQLite records by category and scope, individual match-field removal, account-scoped clears, cancellation of stale work and privacy protection after removing restrictions. |
 
@@ -20,7 +20,7 @@ The in-player interface and tracking build on [`v1.0.10`](https://github.com/Sir
 - The account and tracking regressions cover settings transfers through a v2.0.0 database, hidden tracking preferences, provider match metadata, per-cycle retention, final-episode completion cleanup, and the all-account watch reset. The panel checks verify that dropdowns keep surrounding settings in place and support keyboard, pointer, scroll, and hover-away dismissal.
 
 - `ctest --test-dir build -C Release --output-on-failure`: native regressions, account/tracking tests, Last.fm scrobbling tests, the automatic recognition replay and Original SDK-call fixtures. Account tests cover two-process credit/write deduplication, stale responses, scoped deletion, disconnect races, sampling during a blocked account operation, pending-update review and stepped progress.
-- `MPVRP_MODULES=<repo>/script-modules/mpv-rich-presence mpv --no-config --load-scripts=no --idle=yes --vo=null --ao=null --script=tests/sheet_tests.lua`: the panel renderer and menu model, including dropdowns, tooltips, the card preview and its images. Exit code 0 means every check passed.
+- `MPVRP_MODULES=<repo>/script-modules/mpv-rich-presence mpv --no-config --load-scripts=no --idle=yes --vo=null --ao=null --script=tests/sheet_tests.lua`: the panel renderer and menu model, including dropdowns, tooltips, prompts, the card preview and its images. `tests/motion_tests.lua` runs the same way and checks the springs. Exit code 0 means every check passed.
 - `python -B tests/sites_tests.py` and `python -B tests/listsync_tests.py`: tracking and editing on AniList, MyAnimeList and both against stand-ins for the two sites, the whole list, undo, and the score, status, date and episode conversions between them.
 - `node --test tests/cloudflare.test.mjs`: encrypted ticket handoff, verifier checks, expiry, the registered public callback, credential isolation and route restrictions for the TMDB relay, and its one-day detail cache.
 - `python -B tests/downgrade_tests.py <new-package> <older-package> <mpv-executable>`: the older release creates data, the new build opens it and adds its own records, the older release reads and saves it again (also while a new window has it open), and the new build loads it once more. Every row must survive.
@@ -35,7 +35,7 @@ The in-player interface and tracking build on [`v1.0.10`](https://github.com/Sir
 
 ### Automatic recognition replay
 
-The `automatic-recognition` CTest uses the same native anime resolver, provider routing, and Python matcher as mpv. Provider responses are controlled fixtures. It covers the Black Clover 170/171 boundary, explicit and absolute episode numbers, named cours, fractional and multi-episode files, alternate TV titles, movies, music, and offline fallback.
+The `automatic-recognition` CTest uses the same recognition code as mpv. Provider responses are controlled fixtures. It covers the Black Clover 170/171 boundary, explicit and absolute episode numbers, named cours, fractional and multi-episode files, alternate TV titles, movies, music, and offline fallback.
 
 To replay a private inventory, prepare cases from an audit CSV and its provider journals, then pass them to the runner. The optional catalog JSON maps exact AniList search strings to their saved media rows. Keep inventory and result files under the ignored build directory.
 
@@ -55,6 +55,8 @@ On 11 November 2026, the extracted Windows ZIP matched Interstellar and Severanc
 On 29 November 2026, the v2.8 Windows build was checked from a second Discord account. Anime, movie, TV and music cards showed their artwork, progress and buttons, including a **My AniList** profile button. Those captures are the Discord screenshots in the README.
 
 On 24 December 2026, v2.11 was checked on Windows with a real AniList account and a real MyAnimeList account, with **Tracking list** on **Both**. One anime that was on neither list was added, edited, completed, set to rewatching and removed again. Undo was tried on edits, on completing it and on removing it. Both sites were read back after the changes, and at the end both lists matched the copies made before the check. The check found three undo bugs, fixed before the release: dates AniList fills in by itself, notes with special characters on MyAnimeList, and changes cut short by a request limit. Private, hidden, favourite, priority and tags were only tested against stand-ins for the two sites.
+
+On 31 December 2026, the v3.0 Windows build was checked in real mpv windows. Of 14,271 test files, 13,765 could be compared with the Python reference, and all of them gave the same answer. An upgrade from v2.11, a return to it and a settings transfer in both directions kept every row. It also played files with broken names, and three windows at once. The recordings with Android and Apple tags were made for the test. Real phone videos have not been tried.
 
 ## Remaining release checks
 

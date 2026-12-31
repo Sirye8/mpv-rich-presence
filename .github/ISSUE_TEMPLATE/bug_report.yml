@@ -7,7 +7,7 @@ body:
     attributes:
       label: Version
       description: Shown in Alt+p → Diagnostics → Release.
-      placeholder: v2.8
+      placeholder: v3.0
     validations:
       required: true
   - type: dropdown

@@ -51,6 +51,10 @@ The Windows x64 ZIP is the prebuilt release asset. Linux users can build the sam
 
 Compiled binaries will be generated in `build/Release/rich-presence.dll` (or `build/rich-presence.so`).
 
+### Title lists
+
+The build turns `data/*.json` and `data/words.txt` into `titles.sqlite3`, which ships next to the plugin. Run `python tools/update_titles.py` to refresh the anime, film and show names from Wikidata, then run the tests: a new title can change what a short name means. `data/words.txt` is kept by hand.
+
 ## Test the package in CI
 
 The **package** job builds the Windows and Linux packages, checks the recorded Discord SDK calls and runs the packaged panel tests on pushes to `main` and on manual runs. Its steps live in `.github/actions/package`, which the release workflow uses too. It downloads a trimmed Discord Social SDK from the private repository `Sirye8/discord-social-sdk-ci` and checks it against the `DISCORD_SDK_ARCHIVE_SHA256` repository variable. The `DISCORD_SDK_TOKEN` secret must hold a fine-grained token with read-only access to that repository's contents. Pull requests and forks skip the job.
@@ -59,7 +63,7 @@ To replace the SDK, upload the new archive to the `sdk` release of that reposito
 
 ## Release a version
 
-Every release, including one that only fixes bugs, increases the second version number: `v2.10`, then `v2.11`.
+Every release, including one that only fixes bugs, increases the second version number: `v3.0`, then `v3.1`. A major version is for a rebuild such as v3.0.
 
 1. Update `project(... VERSION 2.10)` in `CMakeLists.txt`, `"version": "2.10.0"` in `vcpkg.json` and any version lines in the docs. Commit only these changes as `chore(release): set version to 2.10`.
 2. Add the release text as `docs/release-notes/v2.10.md`, with **What's new**, **What's fixed** and **Upgrade**, and a link to that version's section of the [changelog](changelog.md).
