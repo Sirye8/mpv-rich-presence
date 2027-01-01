@@ -405,6 +405,8 @@ You can also apply a pending update without playing its episode. Select **Review
 - **Ask prompt timeout** defaults to 30 seconds. Choose a preset, enter a custom 5 to 300 seconds, or select **Never** to wait for a choice.
 
 The standard left-click Next and Previous buttons in mpv's OSC and the standard `next` and `prev` controls in uosc use the same review route. **End of episode** still waits for natural completion. If you leave before that and return, an eligible pending proposal can appear at the end.
+**Retry when AniList is busy** is off by default. When AniList refuses an edit or a removal because of its request limit, mpv waits as long as it asks, up to a minute, and sends it again. After the third refusal you see the error. Don't close mpv while it waits, or the edit is lost.
+
 
 Direct commands from custom OSC controls, other scripts or IPC can leave immediately. The proposal stays in **Pending updates**. Route a custom Next or Quit control through the review binding to make it wait in **Before leaving**. For example, in `input.conf`:
 

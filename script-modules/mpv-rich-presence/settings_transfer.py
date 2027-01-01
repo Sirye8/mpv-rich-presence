@@ -53,6 +53,7 @@ INTRODUCED |= {("recognition-options", "fingerprint"): (2, 6)}
 INTRODUCED |= {("anilist-updates", key): (2, 7) for key in ("step", "already_done", "changed")}
 INTRODUCED |= {("anilist-updates", key): (2, 10) for key in ("dates", "score_prompt")}
 INTRODUCED |= {("anilist-updates", key): (2, 11) for key in ("list", "disagree", "score_format", "view")}
+INTRODUCED |= {("anilist-updates", "retry_busy"): (3, 2)}
 # Whole records added after v2.0.0.
 NEW_CATEGORIES = dict.fromkeys(("panel-options", "recognition-prompt", "personal-videos", "choice"), (3, 0))
 INTRODUCED |= {("appearance", key): (2, 3) for key in
@@ -111,7 +112,7 @@ FIELDS = {
     "match": {"id": integer(1, 2**31-1), "offset": integer(-9999, 9999),
               "episode": integer(1, 9999), "not_anime": bool},
     "watch-retention": {"months": integer(0, 120)},
-    "anilist-updates": {"step": bool, "dates": bool, "score_prompt": bool,
+    "anilist-updates": {"step": bool, "dates": bool, "score_prompt": bool, "retry_busy": bool,
                         "already_done": {"label", "remove"}, "changed": {"rebuild", "conflict"},
                         "list": {"anilist", "myanimelist", "both"}, "view": {"rows", "covers"}, "disagree": {"ask", "anilist", "myanimelist"},
                         "score_format": {"account", "POINT_100", "POINT_10_DECIMAL", "POINT_10", "POINT_5", "POINT_3"}},

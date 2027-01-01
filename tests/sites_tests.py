@@ -724,6 +724,26 @@ class UndoTests(SiteCase):
         self.undo()
         self.assertEqual((self.anilist.row["raw"], self.mal.row["score"], self.mal.row["comments"]), before)
 
+    def test_a_busy_anilist_is_tried_again_only_when_that_is_on(self):
+        self.anilist.cut_off = True
+        with self.assertRaisesRegex(AccountError, "AniList was not updated"):
+            self.edit(score=80)
+        self.job("read")
+        self.worker.put("anilist-updates", "global", {"retry_busy": True})
+        # The edit arrived, but not the answer. The second try finds it and doesn't take it for somebody else's.
+        self.anilist.cut_off = True
+        with unittest.mock.patch("backend.time.sleep") as waited:
+            self.edit(score=70, progress=5)
+        waited.assert_called_once_with(60)
+        self.assertEqual((self.anilist.row["raw"], self.anilist.row["progress"]), (70, 5))
+        # Three refusals are enough.
+        entry = self.job("read")["entry"]
+        with unittest.mock.patch("backend.time.sleep") as waited, \
+                unittest.mock.patch.object(backend.ANILIST, "save_entry", side_effect=RateLimited(7)):
+            with self.assertRaisesRegex(AccountError, "AniList was not updated"):
+                self.job("edit-entry", base=entry, fields={"score": 60})
+        self.assertEqual([call.args[0] for call in waited.call_args_list], [7, 7])
+
     def half_saved(self, **fields):
         """An edit that MyAnimeList takes while AniList is down."""
         self.anilist.refuse_writes = True

@@ -844,6 +844,7 @@ class Worker(ListTools):
             changed="conflict" if saved.get("changed") == "conflict" else "rebuild",
             dates=saved.get("dates") is True,
             score_prompt=saved.get("score_prompt") is True,
+            retry_busy=saved.get("retry_busy") is True,
             # Unset means both sites as soon as MyAnimeList is connected, as v2.10 worked.
             list=saved.get("list") if saved.get("list") in ("anilist", "myanimelist", "both") else None,
             score_format=saved.get("score_format") if saved.get("score_format") in listsync.SCORE_FORMATS else None,
@@ -2167,8 +2168,12 @@ class Worker(ListTools):
             failed, entry, before, details = None, dict(base), None, None
             if mine:
                 try:
-                    before = site.read_details(self.credential(account), base)
-                    entry, details = site.save_entry(self.credential(account), base, mine, valid)
+                    def send(base):
+                        nonlocal before
+                        before = before or site.read_details(self.credential(account), base)
+                        return site.save_entry(self.credential(account), base, mine, valid)
+
+                    entry, details = self.when_allowed(account, base, mine, send)
                 except EntryChanged as exc:
                     with self.transaction():
                         self.remember_entry(account, p, exc.entry)
@@ -2216,6 +2221,24 @@ class Worker(ListTools):
         return dict(details, media=entry["media"], score=score, startedAt=listsync.mal_date(details["startedAt"]),
                     completedAt=listsync.mal_date(details["completedAt"]))
 
+    def when_allowed(self, account, base, fields, send):
+        """Send an edit, and send it again after a refusal by the request limit when that is turned on."""
+        site = self.site(account)
+        for attempt in range(3):
+            try:
+                if attempt:
+                    # The limit may have hit a later request of an edit that has arrived in part.
+                    entry = site.read_entry(self.credential(account), base["viewer"], base["media"])
+                    if all(entry[name] == fields.get(name, base.get(name)) for name in ("status", "progress", "repeat")):
+                        base = dict(base, **entry)
+                return send(base)
+            except RateLimited as exc:
+                if attempt == 2 or not self.update_options()["retry_busy"]:
+                    raise
+                wait = min(max(exc.retry_after or 60, 1), 60)
+                self.reply(message=f"{site.name} is busy. Trying again in {wait} s.")
+                time.sleep(wait)
+
     def remove_entry(self, job):
         with serialized(self.directory):
             account, p, base, scope = self.entry_context(job)
@@ -2223,8 +2246,15 @@ class Worker(ListTools):
             current = self.get("mal-account", "current")
             also = site is ANILIST and self.follows() and current.get("generation") and job.get("both")
             token = self.credential(account)
-            before = site.read_details(token, base) if base.get("id") else {}
-            site.delete_entry(token, base, lambda: self.subject(job))
+            before = None
+
+            def send(base):
+                nonlocal before
+                if before is None:
+                    before = site.read_details(token, base) if base.get("id") else {}
+                site.delete_entry(token, base, lambda: self.subject(job))
+
+            self.when_allowed(account, base, {}, send)
             with self.transaction():
                 self.delete("entry", scope)
                 self.clear_proposals(scope)

@@ -1636,6 +1636,9 @@ return function(make_sheet, send, options, help)
             if tracking.rewatch then
                 row("Start new viewing cycle",function()
                     confirm("Start a new local viewing cycle for "..(snap.title or "this anime")..
+            switch("Retry when AniList is busy",updates.retry_busy==true,function()
+                request("apply",{category="anilist-updates",values={retry_busy=not updates.retry_busy},scope="global"}); refresh()
+            end)
                         "? Watch counters start fresh and pending updates for this entry are cleared.",function() service("rearm") end)
                 end)
             end
