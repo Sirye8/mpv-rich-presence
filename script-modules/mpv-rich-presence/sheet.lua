@@ -71,12 +71,19 @@ return function(model)
     end
 
     -- Sizes of one density. The prompt is always small.
-    local function metrics()
+    local function plain_metrics()
         if model.compact then return {step=29,gap=7,head=20,chip=27,tile=42,card=112,line=58,top=42,radius=12,edge=model.width and 12 or 8,shell=18} end
         if model.density and model.density()=="compact" then
             return {step=31,gap=7,head=22,chip=26,tile=42,top=44,radius=12,edge=9,shell=18}
         end
         return {step=38,gap=9,head=25,chip=31,tile=50,top=52,radius=15,edge=12,shell=22}
+    end
+
+    -- Another look can bring its own corners. What is inside gets smaller ones.
+    local function metrics()
+        local m=plain_metrics()
+        if theme.radius then m.shell,m.radius=theme.radius,math.min(m.radius,theme.radius*.7) end
+        return m
     end
 
     local function columns(w,h)
@@ -769,7 +776,7 @@ return function(model)
         rounding=math.max(0,math.min(rounding,(right-left)/2,(bottom-top)/2))
         edges=open<1 and not model.compact and {limit=1,left=left+4,right=right-4,view_top=top+1,view_bottom=bottom-1} or nil
         if not layout.glass then
-            for i=1,3 do box(ass,left-i*2,top+5-i*2,right+i*2,bottom+5+i*2,"000000",.10*seen,rounding+i*2) end
+            for i=1,3 do box(ass,left-i*2,top+5-i*2,right+i*2,bottom+5+i*2,"000000",.10*seen*(theme.shadow or 1),rounding+i*2) end
         end
         box(ass,left,top,right,bottom,theme.black,(layout.glass and theme.opacity or math.max(theme.opacity or .87,model.compact and .9 or 0))*seen,rounding,(theme.contrast and .9 or .20+.12*glow)*seen,theme.contrast and theme.text or theme.rim)
         local held=motion.get("grip")
@@ -781,7 +788,7 @@ return function(model)
         end
         paint("shell",ass.text)
         if model.backdrop then
-            model.backdrop({left*scale,top*scale,right*scale,bottom*scale},rounding*scale,theme.blur,theme.strength,theme.method,seen)
+            model.backdrop({left*scale,top*scale,right*scale,bottom*scale},rounding*scale,theme.blur,theme.strength,theme.method,seen,nil,nil,theme.shadow)
         end
     end
 
@@ -1262,7 +1269,8 @@ return function(model)
 
     function ui.close()
         if not ui.open then return end
-        ui.open,ui.hidden=false,nil
+        ui.open,ui.hidden,ui.caller=false,nil,nil
+        if model.moved then model.moved() end
         ui.keyboard=nil
         frame.drop()
         ui.dismiss_choices(false)
@@ -1320,6 +1328,7 @@ return function(model)
         ui.dismiss_choices(false)
         if editing and stop_edit then stop_edit(false) end
         ui.hidden=true
+        if model.moved then model.moved() end
         forget_pointer()
         if refresh_timer then refresh_timer:kill(); refresh_timer=nil end
         mp.unobserve_property(ui.resized)
@@ -1335,6 +1344,12 @@ return function(model)
     -- Where it is right now, for the panel and the prompts to keep out of each other's way.
     function ui.bounds()
         if ui.open and not ui.hidden and layout then return {left=layout.left,top=layout.top,right=layout.right,bottom=layout.bottom} end
+    end
+
+    -- The same in window pixels.
+    function ui.box()
+        local at=ui.bounds()
+        return at and {at.left*scale,at.top*scale,at.right*scale,at.bottom*scale}
     end
 
     local function show_page(page, direction)
@@ -1361,7 +1376,10 @@ return function(model)
         -- The model can hold the page, for example to ask about unapplied edits.
         if not force and model.before_leave and model.before_leave(ui.page)==false then return end
         local page = table.remove(ui.stack)
-        if page then show_page(page,-1) else ui.close() end
+        if page then show_page(page,-1); return end
+        local caller=ui.caller
+        ui.close()
+        if caller then caller() end
     end
 
     function ui.dismiss_choices(redrawn)
@@ -1518,6 +1536,7 @@ return function(model)
             ui.terminal,last_terminal=false,nil
         end
         theme=model.theme and model.theme() or default_theme
+        D.update_font(theme.font)
         scale=factor
         stale=true
         local m=metrics()
@@ -1534,7 +1553,7 @@ return function(model)
             if position:match("%-right$") then left=right-width
             elseif position:match("%-left$") then right=left+width
             else left=math.max(12,math.min(middle_x-width/2,w-12-width)); right=left+width end
-            m=metrics(); m.top,m.shell=0,21
+            m=metrics(); m.top,m.shell=0,theme.radius and theme.radius<8 and theme.radius or 21
         end
         local inner=right-left-2*m.edge
         local foot_text=not small and model.compact and model.footer and model.footer()
@@ -1646,7 +1665,7 @@ return function(model)
             pressed=nil
         end
         local home=ui.page=="Menu"
-        local back=not model.compact and #ui.stack>0
+        local back=not model.compact and (#ui.stack>0 or ui.caller~=nil)
         layout = {w=math.floor(w),h=math.floor(h),left=left,top=top,right=right,bottom=bottom,m=m,position=position,
             min_top=min_top,max_bottom=max_bottom,title_x=left+m.edge+(back and 40 or 5),
             page=ui.page,direction=previous and previous.direction or 1,focus_round=m.radius,
@@ -1655,6 +1674,7 @@ return function(model)
             bounds=bounds_key,focus=mem.id,rows={},header={},footer={},cells={},covers={},cards={},
             unit=unit,at=at,limit=limit,total=total,from=from,to=to,view_top=top+m.top,view_bottom=top+m.top+shown,paged={}}
         layout.title=small and "" or fit(editing and not editing.live and editing.prompt or (home and "Rich Presence" or named(ui.page)),20,right-layout.title_x-(model.compact and 42 or 50),true)
+        if model.moved then model.moved() end
         ui.hits={}
         local paging
         -- Everything that scrolls with the page is in one list.
@@ -2663,7 +2683,7 @@ return function(model)
         local ass=assdraw.ass_new()
         local res=math.floor(w*720/h)
         -- Top right, clear of the bottom OSC and the subtitles, and below a top bar if one is shown.
-        D.update_font()
+        D.update_font(theme.font)
         local margins=ask("user-data/osc/margins",{})
         local right=res-16-res*(margins.r or 0)
         local left=math.max(8,right-460)
@@ -2684,10 +2704,11 @@ return function(model)
     -- The same page in new colors.
     function ui.repaint() if ui.open and not ui.hidden then redraw() end end
     -- From is where the prompt before it was, to grow out of that place.
-    function ui.show(page,from)
+    -- Caller is for who opened it from a menu of its own. Going back from the first page returns there.
+    function ui.show(page,from,caller)
         local back=ui.open and ui.hidden
         if ui.open and not back then
-            if page then ui.stack=page=="Menu" and {} or {"Menu"}; show_page(page,1)
+            if page then ui.stack=(page=="Menu" or caller) and {} or {"Menu"}; ui.caller=caller; show_page(page,1)
             -- The menu key closes the panel. The model can hold it, for example to ask about unapplied edits.
             else ui.shut() end
             return
@@ -2698,7 +2719,7 @@ return function(model)
         page=page or back and ui.page or model.resume and model.resume() and ui.resume or nil
         ui.page=page or "Menu"
         if not back then frame.forget() end
-        if not back then ui.stack=page and page~="Menu" and not model.quiet and {"Menu"} or {} end
+        if not back then ui.stack=page and page~="Menu" and not model.quiet and not caller and {"Menu"} or {}; ui.caller=caller end
         ui.keyed=not model.quiet or nil
         motion.set("page",1); motion.set("hint",0)
         if not motion.has("shell") then motion.set("shell",0) end
@@ -2708,7 +2729,6 @@ return function(model)
         if ui.leaving then ui.leaving,ui.flying=nil,true; if layout then layout.bounds=nil end end
         go("shell",1,"panel")
         controls()
-        D.update_font()
         mp.observe_property("osd-dimensions","native",ui.resized)
         mp.observe_property("osd-scale-by-window","native",ui.resized)
         mp.observe_property("display-hidpi-scale","native",ui.resized)

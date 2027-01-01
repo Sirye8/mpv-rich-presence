@@ -12,7 +12,7 @@ import tempfile
 
 root = Path(sys.argv[1]).resolve()
 mpv = sys.argv[2]
-for test in ("sheet_tests.lua", "motion_tests.lua", "pace_tests.lua"):
+for test in ("sheet_tests.lua", "motion_tests.lua", "pace_tests.lua", "link_tests.lua"):
     subprocess.run(
         [
             mpv,

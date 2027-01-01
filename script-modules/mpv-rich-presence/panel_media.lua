@@ -33,7 +33,8 @@ return function(options, modules, utils)
         if now then forget_options() else mp.add_timeout(.5,forget_options) end
     end
     -- Blur needs mpv's gpu-next output. Without it a see-through theme has to be darker to stay readable.
-    options.blur_works=function() return get("current-vo")=="gpu-next" end
+    -- Without a picture, as in a song or with no file open, mpv runs no shaders either.
+    options.blur_works=function() return get("current-vo")=="gpu-next" and type(get("current-tracks/video"))=="table" end
     -- The glass has to change in the same frame as what is drawn on it, so it is only sent together with that.
     -- True when there was something to send.
     options.glass=function(done)
@@ -42,7 +43,7 @@ return function(options, modules, utils)
         if go then go(done) end
         return go~=nil
     end
-    options.backdrop=function(bounds,radius,enabled,strength,method,shadow,slot,owner)
+    options.backdrop=function(bounds,radius,enabled,strength,method,shadow,slot,owner,depth)
         slot=slot or "panel"
         local d=get("osd-dimensions") or {}
         local l,t,r,b=d.ml or 0,d.mt or 0,d.mr or 0,d.mb or 0
@@ -52,14 +53,14 @@ return function(options, modules, utils)
             if owners[slot]==owner then areas[slot],owners[slot]=nil,nil end
         else
             owners[slot]=owner
-            areas[slot]={bounds[1]-l,bounds[2]-t,bounds[3]-l,bounds[4]-t,radius,shadow or 1,strength=strength or 6,method=method}
+            areas[slot]={bounds[1]-l,bounds[2]-t,bounds[3]-l,bounds[4]-t,radius,shadow or 1,strength=strength or 6,method=method,depth=depth or 1}
         end
         local lead=areas.panel or areas.pill or areas.pick or areas.tip
         if not lead then stop_blur(); return end
         local shader=(lead.method=="frosted" or lead.method=="frosted-light") and shaders.frost or shaders.blur
         if active and active~=shader then stop_blur() end
-        local values={rp_strength=lead.strength,rp_method=methods[lead.method] or 0}
-        local key={lead.strength,values.rp_method}
+        local values={rp_strength=lead.strength,rp_method=methods[lead.method] or 0,rp_depth=lead.depth}
+        local key={lead.strength,values.rp_method,lead.depth}
         for name,prefix in pairs(slots) do
             for i,part in ipairs(shape) do
                 local value=string.format("%.2f",areas[name] and areas[name][i] or 0)

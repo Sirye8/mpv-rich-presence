@@ -274,6 +274,7 @@ local choices = {
         contrast="High contrast. An opaque black panel with white text, a bright yellow accent and no blur.",
         custom="Custom. Keep the current colors, opacity and blur settings. Editing any theme field also selects this preset.",
     },
+    ["Follow Aura's look"]={On="Take the colors, glass, font and motion from mpv-aura-osd, and change with it.",Off="Use the theme and motion chosen here."},
     ["Follow Windows light and dark"]={On="Use Light glass while Windows is set to light, and your theme while it is dark.",Off="Always use the theme chosen above."},
     ["Accent from"]={cover="Color the whole panel after the cover of what is playing. The color is adjusted until it is easy to read.",
         card="Use the cover's color only on the now playing card. The rest keeps the theme's accent.",

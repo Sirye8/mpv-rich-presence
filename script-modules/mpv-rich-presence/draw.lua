@@ -190,22 +190,36 @@ end
 -- braces and backslashes are dropped from it.
 local font="sans-serif"
 local chosen
-function update_font()
+-- How large a font is drawn, how wide it is next to the table above, and how much of a line is above the baseline.
+-- Aura Inter fills its whole line, so at the same size it would be a third larger than the others.
+local shapes={["Aura Inter"]={.76,1.12,.864}}
+local draw_size,above=1,nil
+-- Wanted is a font to use instead of the user's own.
+function update_font(wanted)
     -- Asked once: an answer during playback takes as long as a video frame.
     if chosen==nil then
         chosen=mp.get_property("options/osd-font","")
         mp.observe_property("options/osd-font","string",function(_,value) chosen=value or "" end)
     end
-    local name=chosen
+    local name=wanted or chosen
     name=type(name)=="string" and name:gsub("[{}\\]","") or ""
     if not name:match("%S") or name=="sans-serif" then
         name=package.config:sub(1,1)=="\\" and "Segoe UI" or "sans-serif"
     end
     font=name
-    font_scale=name=="Segoe UI" and 1 or 1.25
+    local shape=shapes[name]
+    font_scale=shape and shape[2] or name=="Segoe UI" and 1 or 1.25
+    draw_size,above=shape and shape[1] or 1,shape and shape[3]
 end
 local function label(ass, x,y, text, size, color, opacity, align, bold, clip)
     text=text:gsub("→"," "..text_arrow(size).." ")
+    if above then
+        -- On the same baseline as Segoe UI, whatever part of the line is held in place.
+        local row=math.floor(((align or 7)-1)/3)    -- 0 is the bottom, 2 the top
+        local held=row==2 and 0 or row==1 and .5 or 1
+        y=y+((.811-held)-(above-held)*draw_size)*size
+        size=size*draw_size
+    end
     ass:new_event(); ass:an(align or 7); ass:pos(x,y)
     ass:append("{\\fn"..font.."\\fs"..size.."\\b"..(bold and 1 or 0).."\\bord0\\shad0\\q2\\1c&H"..color..
         "&\\alpha&H"..alpha(opacity).."&"..(clip or "").."}"..text)
@@ -290,5 +304,5 @@ local function middle(y,size) return y-.61*size end
 
 return {theme=default_theme,char=utf8_char,escape=escape,advance=advance,measure=measure,display=display,fit=fit,
     alpha=alpha,box=box,stroke=stroke,badge=badge,icons=icons,glyphs=glyphs,label=label,middle=middle,
-    update_font=function() update_font() end,font_scale=function() return font_scale end,bold_scale=bold_scale,
+    update_font=function(wanted) update_font(wanted) end,font_scale=function() return font_scale end,bold_scale=bold_scale,
     card_size=card_size,card_lines=card_lines,card_height=card_height,draw_card=draw_card}

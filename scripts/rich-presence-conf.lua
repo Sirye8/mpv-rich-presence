@@ -167,6 +167,7 @@ local ok
 ok, menu = pcall(function()
     options.pace=dofile(utils.join_path(modules,"pace.lua"))(options)
     dofile(utils.join_path(modules,"panel_media.lua"))(options,modules,utils)
+    options.link=dofile(utils.join_path(modules,"link.lua"))(options)
     local sheet = dofile(utils.join_path(modules,"sheet.lua"))
     local help = dofile(utils.join_path(modules,"menu_help.lua"))
     options.save_look=function(values)
@@ -182,6 +183,11 @@ ok, menu = pcall(function()
     options.pick_title=pick.open
     local panel_sheet=dofile(utils.join_path(modules,"menu.lua"))(sheet,panel,options,help)
     options.panel_bounds=panel_sheet.bounds
+    options.boxes=function()
+        local all=stage.boxes()
+        all[#all+1]=panel_sheet.box()
+        return all
+    end
     options.repaint=function()
         panel_sheet.repaint()
         stage.repaint()
@@ -212,7 +218,12 @@ if ok then
         local data=utils.parse_json(raw)
         if data then menu.saved(data.undone) end
     end)
-    mp.register_script_message("menu",function(page) menu.show(page) end)
+    -- Caller is the script whose own menu opened this page. It hears about it when the user goes back to it.
+    mp.register_script_message("menu",function(page,caller)
+        menu.show(page~="" and page or nil,nil,caller and caller~="" and function()
+            mp.commandv("script-message-to",caller,"menu-back")
+        end or nil)
+    end)
     mp.register_script_message("notice",function(message,page)
         if page=="AniList update" then ask.notice(message)
         elseif pick.notice(message) or not menu.open and stage.message(message) then return

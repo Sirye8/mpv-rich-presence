@@ -70,6 +70,9 @@
 //!PARAM rp_shadow
 //!TYPE float
 1.0
+//!PARAM rp_depth
+//!TYPE float
+1.0
 //!PARAM rp_strength
 //!TYPE float
 6.0

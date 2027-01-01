@@ -324,7 +324,8 @@ return function(make_sheet, send, options, help)
     options.panel_theme=function(saved,look,beside) return themes.colors(saved,look,beside,"prompts") end
     -- How the panel and the prompts move, from the saved options.
     options.motion_of=function(saved)
-        return {style=saved.motion,speed=saved.speed,magnetic=saved.magnetic,lift=saved.lift}
+        local given=options.link and options.link.look(saved)
+        return {style=given and given.motion or saved.motion,speed=given and given.speed or saved.speed,magnetic=saved.magnetic,lift=saved.lift}
     end
     local function request(action,fields)
         local r=fields or {}; r.action=action; r.session=snap.session; send(r)
@@ -1046,71 +1047,82 @@ return function(make_sheet, send, options, help)
                 else apply("panel",{position=v},"global") end
             end,(snap.panel_options or {}).x and (snap.panel_options or {}).remember~=false and "Moved by hand" or position=="config" and "Config · "..config_position or nil)
             local look=snap.panel_options or {}
-            local config=themes.settings(snap.panel_theme)
-            local function save(values,reset)
-                -- Without a saved theme the accent comes from the cover. Changing something else keeps it that way.
-                if not look.accent and not next(snap.panel_theme or {}) then save_options({accent="cover"}) end
-                request("apply",{category="panel-theme",values=values,replace=reset})
-                refresh()
+            -- Only there while mpv-aura-osd runs as well.
+            local following=options.link and options.link.look(look)
+            if options.link and options.link.present() then
+                switch("Follow Aura's look",following~=nil,function() keep_look({follow_aura=following==nil}); refresh() end)
             end
-            local function customize(key,value)
-                config[key]=value
-                config.preset="custom"
-                save(config,true)
-            end
-            local preset=config.preset
-            choice("Panel theme preset",{"frosted","light","glass","midnight","graphite","contrast","custom"},preset,function(v)
-                if v=="custom" then config.preset=v; save(config,true)
-                else save({preset=v},true) end
-            end,theme_names[preset],theme_names)
-            local windows=(snap.system or {}).light~=nil
-            if windows then
-                switch("Follow Windows light and dark",look.scheme=="windows",function()
-                    save_options({scheme=look.scheme=="windows" and "theme" or "windows"}); refresh()
-                end)
-            end
-            local function color(name,value,done)
-                row(name.."   #"..value,function()
-                    ui.text(name.." (hex RGB)","#"..value,function(text)
-                        local rgb=text:match("^#?(%x%x%x%x%x%x)$")
-                        if not rgb then return notice("Enter six hex digits, for example #030405.") end
-                        done(rgb:upper())
+            if not following then
+                local config=themes.settings(snap.panel_theme)
+                local function save(values,reset)
+                    -- Without a saved theme the accent comes from the cover. Changing something else keeps it that way.
+                    if not look.accent and not next(snap.panel_theme or {}) then save_options({accent="cover"}) end
+                    request("apply",{category="panel-theme",values=values,replace=reset})
+                    refresh()
+                end
+                local function customize(key,value)
+                    config[key]=value
+                    config.preset="custom"
+                    save(config,true)
+                end
+                local preset=config.preset
+                choice("Panel theme preset",{"frosted","light","glass","midnight","graphite","contrast","custom"},preset,function(v)
+                    if v=="custom" then config.preset=v; save(config,true)
+                    else save({preset=v},true) end
+                end,theme_names[preset],theme_names)
+                local windows=(snap.system or {}).light~=nil
+                if windows then
+                    switch("Follow Windows light and dark",look.scheme=="windows",function()
+                        save_options({scheme=look.scheme=="windows" and "theme" or "windows"}); refresh()
                     end)
-                end)
-            end
-            color("Background color",config.background,function(rgb) customize("background",rgb) end)
-            local source=themes.source(snap.panel_theme,look)
-            choice("Accent from",(snap.system or {}).accent and {"cover","card","windows","theme","custom"} or {"cover","card","theme","custom"},source,function(v)
-                save_options({accent=v,accent_color=v=="custom" and not look.accent_color and config.accent or nil}); refresh()
-            end,nil,accent_names)
-            if source=="custom" then color("Accent color",look.accent_color or config.accent,function(rgb) save_options({accent_color=rgb}); refresh() end)
-            elseif source=="theme" then color("Accent color",config.accent,function(rgb) customize("accent",rgb) end) end
-            local function amount(name,key,low,high,suffix)
-                row(name.."   "..config[key]..suffix,function()
-                    ui.text(name.." ("..low.." to "..high..")",config[key],function(value)
-                        local n=tonumber(value)
-                        if not n or n~=math.floor(n) or n<low or n>high then
-                            return notice("Enter a whole number from "..low.." to "..high..".")
-                        end
-                        customize(key,n)
+                end
+                local function color(name,value,done)
+                    row(name.."   #"..value,function()
+                        ui.text(name.." (hex RGB)","#"..value,function(text)
+                            local rgb=text:match("^#?(%x%x%x%x%x%x)$")
+                            if not rgb then return notice("Enter six hex digits, for example #030405.") end
+                            done(rgb:upper())
+                        end)
                     end)
-                end)
-            end
-            amount("Panel opacity","opacity",40,100,"%")
-            switch("Background blur",config.blur,function() customize("blur",not config.blur) end)
-            if config.blur then
-                choice("Blur method",{"frosted","classic","gaussian","box"},config.method or "classic",
-                    function(v) customize("method",v) end,nil,blur_names)
-                amount("Blur strength","strength",2,32," px")
+                end
+                color("Background color",config.background,function(rgb) customize("background",rgb) end)
+                local source=themes.source(snap.panel_theme,look)
+                choice("Accent from",(snap.system or {}).accent and {"cover","card","windows","theme","custom"} or {"cover","card","theme","custom"},source,function(v)
+                    save_options({accent=v,accent_color=v=="custom" and not look.accent_color and config.accent or nil}); refresh()
+                end,nil,accent_names)
+                if source=="custom" then color("Accent color",look.accent_color or config.accent,function(rgb) save_options({accent_color=rgb}); refresh() end)
+                elseif source=="theme" then color("Accent color",config.accent,function(rgb) customize("accent",rgb) end) end
+                local function amount(name,key,low,high,suffix)
+                    row(name.."   "..config[key]..suffix,function()
+                        ui.text(name.." ("..low.." to "..high..")",config[key],function(value)
+                            local n=tonumber(value)
+                            if not n or n~=math.floor(n) or n<low or n>high then
+                                return notice("Enter a whole number from "..low.." to "..high..".")
+                            end
+                            customize(key,n)
+                        end)
+                    end)
+                end
+                amount("Panel opacity","opacity",40,100,"%")
+                switch("Background blur",config.blur,function() customize("blur",not config.blur) end)
+                if config.blur then
+                    choice("Blur method",{"frosted","classic","gaussian","box"},config.method or "classic",
+                        function(v) customize("method",v) end,nil,blur_names)
+                    amount("Blur strength","strength",2,32," px")
+                end
             end
             heading("Motion")
             if options.menu_animations==false then
                 row("Motion   Off in rich-presence.conf",nil,false,nil,"Motion")
             else
-                local style=look.motion or "springy"
-                choice("Motion",{"springy","calm","off"},style,function(v) save_options({motion=v}); refresh() end,nil,motion_names)
+                local style=following and following.motion or look.motion or "springy"
+                if not following then
+                    choice("Motion",{"springy","calm","off"},style,function(v) save_options({motion=v}); refresh() end,nil,motion_names)
+                end
                 if style~="off" then
-                    choice("Speed",{"relaxed","normal","fast"},look.speed or "fast",function(v) save_options({speed=v}); refresh() end,nil,speed_names)
+                    if not following then
+                        choice("Speed",{"relaxed","normal","fast"},look.speed or "fast",function(v) save_options({speed=v}); refresh() end,nil,speed_names)
+                    end
                     switch("Rise under the pointer",look.lift~=false,function() save_options({lift=look.lift==false}); refresh() end)
                 end
             end
@@ -2341,7 +2353,7 @@ return function(make_sheet, send, options, help)
     home=make_home({sections=sections,page_name=page_name,rows=rows,pick=pick,pick_title=options.pick_title,help=function(key) return help(key) end,notice=notice,
         ui=function() return ui end,snap=function() return snap end,save_options=save_options,
         keep_look=function(values) keep_look(values) end,reset_look=function(...) reset_look(...) end,
-        theme_name=function() return theme_names[themes.settings(snap.panel_theme).preset] end,
+        theme_name=function() return options.link and options.link.look(snap.panel_options) and "Aura" or theme_names[themes.settings(snap.panel_theme).preset] end,
         request=function(action,fields) request(action,fields); refresh() end,
         apply=function(category,values) request("apply",{category=category,values=values,scope="global"}); refresh() end})
     -- What a new place, size or zoom changes at once, before the plugin has answered.
@@ -2371,7 +2383,7 @@ return function(make_sheet, send, options, help)
         end,
         density=function() return (snap.panel_options or {}).density end,motion=function() return options.motion_of(snap.panel_options or {}) end,above=options.prompt_bounds,
         resume=function() return (snap.panel_options or {}).resume==true end,rows=rows,refresh=refresh,notice=notice,scale=options.menu_scale,
-        avatar=options.avatar,backdrop=options.backdrop,glass=options.glass,pace=options.pace,blur_works=options.blur_works,theme=panel_theme,card_images=options.card_images,covers=options.covers,
+        avatar=options.avatar,backdrop=options.backdrop,glass=options.glass,pace=options.pace,moved=function() if options.link then options.link.moved() end end,blur_works=options.blur_works,theme=panel_theme,card_images=options.card_images,covers=options.covers,
         -- Now playing and the card editing pages show the outgoing card.
         card_preview=function(page)
             local card=snap.card or {}

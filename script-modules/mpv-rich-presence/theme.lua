@@ -88,40 +88,57 @@ return function(options)
         return other
     end
 
-    -- A new cover colour fades in instead of jumping.
-    local shown,from,goal,began,timer
-    local function eased(color)
-        if not color or not goal or options.menu_animations==false then shown,goal,began=color,color,nil
-        elseif color~=goal then
-            from,goal,began=shown,color,mp.get_time()
-            if not timer then
-                timer=mp.add_periodic_timer(1/(options.pace and options.pace.rate() or 30),function()
-                    local done=not began
-                    if done then timer:kill(); timer=nil end
-                    -- On the way only the colors change, so nothing is laid out again.
-                    local again=not done and options.repaint or options.redraw
-                    if again then again() end
-                end)
+    -- A new colour fades in instead of jumping. The first one can fade from another.
+    local function fader()
+        local shown,from,goal,began,timer
+        return function(color,start)
+            if not goal and start then shown,goal=start,start end
+            if not color or not goal or options.menu_animations==false then shown,goal,began=color,color,nil
+            elseif color~=goal then
+                from,goal,began=shown,color,mp.get_time()
+                if not timer then
+                    timer=mp.add_periodic_timer(1/(options.pace and options.pace.rate() or 30),function()
+                        local done=not began
+                        if done then timer:kill(); timer=nil end
+                        -- On the way only the colors change, so nothing is laid out again.
+                        local again=not done and options.repaint or options.redraw
+                        if again then again() end
+                    end)
+                end
             end
+            if began then
+                local part=(mp.get_time()-began)/.35
+                if part>=1 then shown,began=goal,nil else shown=mix(from,goal,part*part*(3-2*part)) end
+            end
+            return shown
         end
-        if began then
-            local part=(mp.get_time()-began)/.35
-            if part>=1 then shown,began=goal,nil else shown=mix(from,goal,part*part*(3-2*part)) end
-        end
-        return shown
+    end
+    local eased,background_fade,accent_fade=fader(),fader(),fader()
+
+    -- The look of mpv-aura-osd in the place of the saved theme.
+    local seen={}
+    local function linked(look,who)
+        local given=options.link and options.link.look(look)
+        if not given then return end
+        local start=seen[who] or {}
+        return {preset="aura",method="frosted",blur=given.blur,strength=given.strength,opacity=given.opacity,
+            background=background_fade(given.background,start[1]),accent=accent_fade(given.accent,start[2])},given
     end
 
     -- The panel and the prompts can have different data for a moment, so each keeps its own copy.
     local made={}
     function T.colors(saved,look,around,who)
         look,around=look or {},around or {}
-        local config=follow(T.settings(saved),look,around)
+        who=who or "panel"
+        local config,given=linked(look,who)
+        config=config or follow(T.settings(saved),look,around)
         local bright=light(config.background)
-        if config.method=="frosted" and (config.preset=="frosted" or config.preset=="light")
+        if given and type(given.dark)=="boolean" then bright=not given.dark end
+        if config.method=="frosted" and (config.preset=="frosted" or config.preset=="light" or given)
             and not (config.blur and (not options.blur_works or options.blur_works())) then
             config.opacity=math.max(config.opacity,bright and 94 or 88)
         end
-        local source=config.contrast and "theme" or M.source(saved,look)
+        local source=(given or config.contrast) and "theme" or M.source(saved,look)
         local cover=(source=="cover" or source=="card") and options.cover_colour and eased(options.cover_colour(around.cover)) or nil
         local background,accent=config.background,config.accent
         if source=="cover" and cover then
@@ -130,8 +147,13 @@ return function(options)
         elseif source=="windows" and (around.system or {}).accent then accent=readable(around.system.accent,background,bright and 4.8 or 7.5)
         elseif source=="custom" and look.accent_color then accent=readable(look.accent_color:upper(),background,3) end
         local card=cover and readable(cover,background,bright and 4.8 or 7.5) or accent
-        local key=table.concat({background,accent,card,config.opacity,tostring(config.blur),config.strength,config.method or "classic",tostring(config.contrast)},":")
-        local old=made[who or "panel"]
+        local key=table.concat({background,accent,card,config.opacity,tostring(config.blur),config.strength,config.method or "classic",tostring(config.contrast),
+            given and table.concat({given.ink,given.shadow,given.radius or "",given.font or "",tostring(bright)},":") or ""},":")
+        if not given then
+            seen[who]={background,accent}
+            background_fade(nil); accent_fade(nil)
+        end
+        local old=made[who]
         if old and old.key==key then return old.colors end
         local function tint(second,fraction) return bgr(mix(background,second,fraction)) end
         local text=bright and "090D10" or "EFF3F7"
@@ -155,7 +177,11 @@ return function(options)
             colors.row,colors.hover,colors.focus=bgr("1C1C1C"),tint(accent,.30),tint(accent,.48)
             colors.ink="000000"
         end
-        made[who or "panel"]={key=key,colors=colors}
+        if given then
+            colors.ink=bgr(given.ink)
+            colors.shadow,colors.radius,colors.font=given.shadow,given.radius,given.font
+        end
+        made[who]={key=key,colors=colors}
         return colors
     end
     return T

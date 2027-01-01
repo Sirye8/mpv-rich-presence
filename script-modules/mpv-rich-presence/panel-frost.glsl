@@ -13,6 +13,9 @@
 //!PARAM rp_radius
 //!TYPE float
 0.0
+//!PARAM rp_depth
+//!TYPE float
+1.0
 //!PARAM rp_strength
 //!TYPE float
 24.0
@@ -138,7 +141,7 @@ float outside(vec2 p, vec4 box, float radius) {
 // The shadow falls a little downwards and fades with the distance.
 float shade(vec2 p, vec4 box, float radius, float strength) {
     float away = max(outside(p - vec2(0.0, 0.35 * radius), box, radius), 0.0) / radius;
-    return 1.0 - 0.42 * strength * exp(-1.6 * away * away) * smoothstep(4.0, 3.0, away);
+    return 1.0 - 0.42 * rp_depth * strength * exp(-1.6 * away * away) * smoothstep(4.0, 3.0, away);
 }
 
 vec4 hook() {

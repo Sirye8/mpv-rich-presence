@@ -26,7 +26,7 @@ return function(settings)
 
     local function config()
         local s=settings and settings() or {}
-        return s.style or "springy",speeds[s.speed] or speeds.fast
+        return s.style or "springy",tonumber(s.speed) or speeds[s.speed] or speeds.fast
     end
 
     function M.get(key,default)
