@@ -63,8 +63,8 @@ return function(options)
         if guard then guard:kill(); guard=nil end
         if not rate then return end
         rate,divisor=nil,nil
-        mp.commandv("no-osd","vf","remove",label)
-        if kept_option then mp.commandv("change-list","watch-later-options","append","vf"); kept_option=nil end
+        M.send({"no-osd","vf","remove",label})
+        if kept_option then M.send({"change-list","watch-later-options","append","vf"}); kept_option=nil end
     end
     local function add(wanted)
         if rate and math.abs(rate-wanted)<.01 then return end
@@ -73,13 +73,12 @@ return function(options)
             for _,name in ipairs(mp.get_property_native("watch-later-options") or {}) do
                 if name=="vf" then kept_option=true end
             end
-            if kept_option then mp.commandv("change-list","watch-later-options","remove","vf") end
+            if kept_option then M.send({"change-list","watch-later-options","remove","vf"}) end
         end
-        local added=mp.commandv("no-osd","vf","add",string.format("%s:lavfi=[fps=%.3f]",label,wanted))
         rate=wanted
-        if not added then given_up=true; remove(); return end
+        M.send({"no-osd","vf","add",string.format("%s:lavfi=[fps=%.3f]",label,wanted)},function() given_up=true; remove() end)
         drops,bad=number("frame-drop-count"),0
-        if guard then return end
+        if guard or not rate then return end
         guard=mp.add_periodic_timer(1,function()
             local now=number("frame-drop-count")
             bad=now-drops>rate*.45 and bad+1 or 0

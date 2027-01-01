@@ -14,7 +14,7 @@ local function verify()
         get_property_native=function(name) return props[name] end,
         observe_property=function(name,_,fn) observers[name]=observers[name] or {}; table.insert(observers[name],fn) end,
         register_event=function(name,fn) events[name]=fn end,
-        commandv=function(...) commands[#commands+1]=table.concat({...}," "); return props.fail==nil end,
+        command_native_async=function(command,done) commands[#commands+1]=table.concat(command," "); done(props.fail==nil) end,
         add_timeout=function(seconds,fn)
             local timer={seconds=seconds,fn=fn}; function timer:kill() self.dead=true end
             timers[#timers+1]=timer; return timer

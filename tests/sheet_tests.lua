@@ -329,7 +329,7 @@ local function verify()
     assert(animated.open,"Rapid reopen failed to settle")
     animated.close()
     settle()
-    assert(next(observed)==nil and #overlays==0,"Closing left an observer or a picture behind")
+    assert(next(observed)==nil and not paint:find("%S"),"Closing left an observer or a picture behind")
 
     -- A long page glides by pixels: nothing is laid out again on the way, and rows are cut at the edges.
     local long_rows,laid={},0

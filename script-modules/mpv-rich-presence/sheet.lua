@@ -9,9 +9,11 @@ local default_theme,utf8_char,escape,advance,measure,display,fit=D.theme,D.char,
 local box,badge,icons,glyphs,label,middle=D.box,D.badge,D.icons,D.glyphs,D.label,D.middle
 local bold_scale=D.bold_scale
 
--- The panel is four pictures on top of each other. Moving the selection redraws only the third one,
--- so the text below it is not laid out again for every frame.
+-- The panel is drawn in five layers. Those of the same size are shown as one picture.
 local layers={"shell","body","glow","popup","hint"}
+-- mpv loads every font in the user's folder again for each new picture, which takes up to a tenth of a second.
+-- So a picture is never thrown away: it is emptied, and whoever needs one next takes it from here.
+local spare,warm={}
 
 return function(model)
     local theme=default_theme
@@ -28,7 +30,7 @@ return function(model)
     local seats={} -- the springs of things that can be dragged
     local stop_edit,controls
     local scale = 1
-    local last_tick, marquee, leaning
+    local last_tick, starting, marquee, leaning
     local stale, body_state, fixed_state, fixed_text = true
     -- Every row keeps its drawing until something in it changes. Scrolling only moves these.
     local generation = 0
@@ -198,10 +200,51 @@ return function(model)
         if model.covers then model.covers.show({}) end
     end
 
+    -- Hands a picture to mpv without waiting for it. Waiting costs a whole video frame.
+    local sending,late=0
+    local function update(overlay)
+        if not overlay.id or not mp.command_native_async then overlay:update(); return end
+        sending=sending+1
+        mp.command_native_async({name="osd-overlay",id=overlay.id,format=overlay.format,data=overlay.data,
+            res_x=math.floor(overlay.res_x),res_y=math.floor(overlay.res_y),z=overlay.z or 0},function()
+            sending=sending-1
+            if sending==0 and late then local go_on=late; late=nil; go_on() end
+        end)
+    end
+    local function show_layers()
+        local groups={}
+        for i,name in ipairs(layers) do
+            local frame,last=frames[name],groups[#groups]
+            if frame and frame.text~="" then
+                if last and last.w==frame.w and last.h==frame.h then last[#last+1]=frame.text
+                else groups[#groups+1]={w=frame.w,h=frame.h,z=i+(model.compact and (model.layer or 10) or 0),frame.text} end
+            end
+        end
+        -- From the top down, so that a layer that moves to another picture is never missing in between.
+        for i=#groups,1,-1 do
+            local group,overlay=groups[i],overlays[i]
+            if not overlay then
+                overlay=table.remove(spare) or mp.create_osd_overlay("ass-events")
+                overlays[i]=overlay
+            end
+            local text=table.concat(group,"\n")
+            if overlay.data~=text or overlay.res_x~=group.w or overlay.res_y~=group.h or overlay.z~=group.z then
+                overlay.res_x,overlay.res_y,overlay.data,overlay.z=group.w,group.h,text,group.z
+                update(overlay)
+            end
+        end
+        for i=#overlays,#groups+1,-1 do
+            local overlay=overlays[i]
+            overlay.data,overlays[i]="",nil
+            update(overlay)
+            spare[#spare+1]=overlay
+        end
+    end
+
     local function remove_overlay()
-        for _,overlay in pairs(overlays) do overlay:remove() end
         if ui.tip_glass then ui.tip_glass=nil; model.backdrop(nil,nil,nil,nil,nil,nil,"tip",ui) end
-        overlays,frames={},{}
+        frames={}
+        show_layers()
         body_state=nil
         if model.pace and (not ui.open or ui.hidden) then model.pace.show(ui,false) end
     end
@@ -229,17 +272,6 @@ return function(model)
         return {size=size,w=math.floor(layout.w/size+.5),h=h,x=x/size-x,y=y/size-y}
     end
 
-    -- Hands a picture to mpv without waiting for it. Waiting costs a whole video frame.
-    local sending,late=0
-    local function update(overlay)
-        if not overlay.id or not mp.command_native_async then overlay:update(); return end
-        sending=sending+1
-        mp.command_native_async({name="osd-overlay",id=overlay.id,format=overlay.format,data=overlay.data,
-            res_x=math.floor(overlay.res_x),res_y=math.floor(overlay.res_y),z=overlay.z or 0},function()
-            sending=sending-1
-            if sending==0 and late then local go_on=late; late=nil; go_on() end
-        end)
-    end
     local function paint(name,text,view)
         local w,h=layout.w,layout.h
         local flight=view or flight
@@ -250,18 +282,18 @@ return function(model)
                 return string.format("\\clip(%d,%d,%d,%d)",math.floor(x+flight.x),math.floor(y+flight.y),math.ceil(r+flight.x),math.ceil(b+flight.y))
             end)
         end
-        local frame=w..":"..h..":"..text
-        if frame==frames[name] then return end
-        local overlay=overlays[name]
-        if not overlay then
-            if text=="" then return end
-            overlay=mp.create_osd_overlay("ass-events")
-            for i,layer in ipairs(layers) do if layer==name then overlay.z=i+(model.compact and (model.layer or 10) or 0) end end
-            overlays[name]=overlay
+        frames[name]={w=w,h=h,text=text}
+    end
+
+    -- The first picture is made while mpv starts, so that the first opening doesn't wait for the fonts.
+    if model.pace and model.animate~=false and not warm then
+        warm=true
+        local first=mp.create_osd_overlay("ass-events")
+        for _,text in ipairs({"{\\alpha&HFF&}.",""}) do
+            first.res_x,first.res_y,first.data=1280,720,text
+            update(first)
         end
-        overlay.res_x,overlay.res_y,overlay.data = w,h,text
-        update(overlay)
-        frames[name]=frame
+        spare[1]=first
     end
 
     -- Things that lift under the pointer. A little of the pointer's own position is added, so they
@@ -972,6 +1004,7 @@ return function(model)
         ass=assdraw.ass_new()
         draw_tip(ass,shell)
         paint("hint",ass.text,tooltip and grown(tip_size(),tooltip.from_x,tooltip.from_y))
+        show_layers()
         place_images(shell)
     end
 
@@ -991,7 +1024,9 @@ return function(model)
     local animate
     local function tick()
         local now = mp.get_time()
-        motion.step(math.max(0,now-(last_tick or now)))
+        -- After a wait, things go on from where they were instead of jumping ahead.
+        motion.step(math.max(0,math.min(now-(last_tick or now),starting and 1/60 or .05)))
+        starting=false
         leaning=false
         last_tick=now
         if marquee then
@@ -1033,7 +1068,7 @@ return function(model)
         -- One picture for every refresh of the display. A late one does not push the next ones back.
         local now=mp.get_time()
         local period=1/(model.pace and model.pace.rate() or 60)
-        if not going then last_tick=now; beat=math.max(beat or 0,now-period) end
+        if not going then last_tick,starting=now,true; beat=math.max(beat or 0,now-period) end
         beat=math.max(beat+period,now)
         local function frame_due()
             animation_timer=nil
@@ -2625,6 +2660,7 @@ return function(model)
         label(ass,left+16,top+18,fit(message,18,right-left-32),18,theme.text,1)
         layout={w=res,h=720}
         paint("popup",ass.text)
+        show_layers()
         layout=nil
         toast_timer=mp.add_timeout(4,function()
             if not ui.open then remove_overlay() end
@@ -2653,7 +2689,6 @@ return function(model)
         if not back then frame.forget() end
         if not back then ui.stack=page and page~="Menu" and not model.quiet and {"Menu"} or {} end
         ui.keyed=not model.quiet or nil
-        if model.pace then model.pace.show(ui,true) end
         motion.set("page",1); motion.set("hint",0)
         if not motion.has("shell") then motion.set("shell",0) end
         if from and from.left or model.compact then motion.set("shell",1) end
@@ -2671,6 +2706,8 @@ return function(model)
         model.refresh()
         refresh_timer=mp.add_periodic_timer(1,model.refresh)
         ui.draw()
+        -- After the first picture: mpv is busy for a moment when it starts to repeat frames.
+        if model.pace then model.pace.show(ui,true) end
     end
     return ui
 end
