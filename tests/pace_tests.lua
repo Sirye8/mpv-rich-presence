@@ -5,7 +5,7 @@ local function verify()
     local function reset(values)
         commands,observers,events,timers={},{},{},{}
         props={["current-vo"]="gpu-next",["current-tracks/video"]={id=1},["display-fps"]=144,["container-fps"]=24,speed=1,
-            pause=false,["idle-active"]=false,["display-sync-active"]="no",["watch-later-options"]={"start","vf"},["frame-drop-count"]=0}
+            pause=false,["idle-active"]=false,["display-sync-active"]=false,["watch-later-options"]={"start","vf"},["frame-drop-count"]=0}
         for key,value in pairs(values or {}) do props[key]=value end
     end
     mp={
@@ -59,7 +59,7 @@ local function verify()
     assert(removed() and commands[#commands]=="change-list watch-later-options append vf","Something stayed behind")
 
     -- Nothing to gain, or nothing that may be touched.
-    for _,values in ipairs({{pause=true},{["container-fps"]=144},{["current-vo"]="null"},{["display-sync-active"]="yes"},
+    for _,values in ipairs({{pause=true},{["container-fps"]=144},{["current-vo"]="null"},{["display-sync-active"]=true},
         {["current-tracks/video"]={id=1,albumart=true}},{["current-tracks/video"]={id=1,image=true}},{["current-tracks/video"]=false}}) do
         start(values); assert(not added(),"Frames were repeated where they should not be")
     end
@@ -70,9 +70,19 @@ local function verify()
 
     -- Slow shaders, and a computer that drops half of the frames for a while.
     start({["vo-passes"]={fresh={{avg=8e6},{avg=2e6}}}}); assert(added()==72)
-    start(); run(1); assert(added()==144)
-    for i=1,3 do props["frame-drop-count"]=i*80; run(1) end
+    pace=start(); run(1); assert(added()==144)
+    for i=1,2 do change("frame-drop-count",i*80); run(1) end
     assert(added()==72,"A computer that cannot keep up was not given less to do")
+    pace.show("panel",false); run(.7); pace.show("panel",true)
+    assert(added()==72,"The next opening started too fast again")
+    -- The film falls behind the sound: less at once, and nothing when that was not enough.
+    start(); props.avsync=.3; run(1); assert(math.abs(added()-48)<.01,"A late film was not helped at once")
+    run(1); assert(removed(),"A film that stays late was not left alone")
+
+    -- Known before the first opening, and the next file counts from its first frame.
+    pace=start(); pace.show("panel",false); run(.7)
+    props["container-fps"]=144; events["playback-restart"](); commands={}
+    pace.show("panel",true); assert(not added(),"The rate of the file before was used")
 
     -- Values mpv reports itself, without asking again.
     pace=start()

@@ -189,8 +189,14 @@ end
 -- is cut with an ellipsis rather than drawn past its column. The name goes inside an ASS tag, so
 -- braces and backslashes are dropped from it.
 local font="sans-serif"
+local chosen
 function update_font()
-    local name=mp.get_property("options/osd-font","")
+    -- Asked once: an answer during playback takes as long as a video frame.
+    if chosen==nil then
+        chosen=mp.get_property("options/osd-font","")
+        mp.observe_property("options/osd-font","string",function(_,value) chosen=value or "" end)
+    end
+    local name=chosen
     name=type(name)=="string" and name:gsub("[{}\\]","") or ""
     if not name:match("%S") or name=="sans-serif" then
         name=package.config:sub(1,1)=="\\" and "Segoe UI" or "sans-serif"

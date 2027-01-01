@@ -18,7 +18,9 @@ mp={
         local key=id:gsub("^rich_presence_sheet_",""):gsub("^rich_presence_ask_",""):gsub("^rich_presence_pick_","")
         bindings[key]=nil
     end,
-    observe_property=function(name,kind,fn) observed[fn]=true end,
+    observe_property=function(name,kind,fn)
+            -- The font is followed for good.
+            if name=="options/osd-font" then return end observed[fn]=true end,
     unobserve_property=function(fn) observed[fn]=nil end,
     get_osd_size=function() return width,height end,
     get_time=function() return clock end,
