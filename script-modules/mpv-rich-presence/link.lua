@@ -41,6 +41,9 @@ return function(options)
             all.springs[name]={number(one[1],1,200),number(one[2],.1,1)}
             if not all.springs[name][2] then return end
         end
+        -- The one between two looks came later.
+        local morph=from.springs.morph
+        if type(morph)=="table" and tonumber(morph[1]) and tonumber(morph[2]) then all.springs.morph={number(morph[1],1,200),number(morph[2],.1,1)} end
         all.glass.mode=from.glass.mode
         all.pointer=from.pointer
         return all
