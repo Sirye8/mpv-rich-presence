@@ -29,7 +29,9 @@ return function(model)
     local stop_edit,controls
     local scale = 1
     local last_tick, marquee, leaning
-    local stale, body_state, body_text = true
+    local stale, body_state, fixed_state, fixed_text = true
+    -- Every row keeps its drawing until something in it changes. Scrolling only moves these.
+    local generation = 0
     local touched = {}  -- things the pointer has been on, whose springs may still be moving
     local pointer_x,pointer_y = 0,0
     local motion = make_motion(function()
@@ -38,14 +40,29 @@ return function(model)
     end)
 
     local frame = make_frame(model)
+    local function ask(name,default)
+        if not model.pace then return mp.get_property_native(name,default) end
+        local value=model.pace.get(name)
+        if value==nil then return default end
+        return value
+    end
+    function ui.size()
+        local d=model.pace and model.pace.get("osd-dimensions")
+        if d and d.w then return d.w,d.h end
+        return mp.get_osd_size()
+    end
+    function ui.resized(name,value)
+        if model.pace and value~=nil then model.pace.set(name,value) end
+        ui.draw()
+    end
 
     local function dimensions()
-        local w,h = mp.get_osd_size()
+        local w,h = ui.size()
         if not w or w<=0 or not h or h<=0 then return end
         -- Follow mpv's own OSD: scale with the window, or with the display's DPI scale when
         -- osd-scale-by-window is off.
-        local base = mp.get_property_native("osd-scale-by-window",true)==false
-            and (tonumber(mp.get_property_native("display-hidpi-scale",1)) or 1) or h/740
+        local base = ask("osd-scale-by-window",true)==false
+            and (tonumber(ask("display-hidpi-scale",1)) or 1) or h/740
         local factor = math.max(.76, math.min(base, 2.4)) * (model.scale or 1) * frame.zoom()
         factor = math.min(factor, w/300, h/380)
         return w/factor,h/factor,factor
@@ -61,7 +78,7 @@ return function(model)
     end
 
     local function columns(w,h)
-        local margins = mp.get_property_native("user-data/osc/margins",{})
+        local margins = ask("user-data/osc/margins",{})
         local min_left,max_right = 12+w*(margins.l or 0),w-12-w*(margins.r or 0)
         local min_top = math.max(model.compact and model.name and 14 or 48,12+h*(margins.t or 0))
         local max_bottom = math.min(h*.86,h-12-h*(margins.b or 0))
@@ -186,6 +203,7 @@ return function(model)
         if ui.tip_glass then ui.tip_glass=nil; model.backdrop(nil,nil,nil,nil,nil,nil,"tip",ui) end
         overlays,frames={},{}
         body_state=nil
+        if model.pace and (not ui.open or ui.hidden) then model.pace.show(ui,false) end
     end
 
     -- While a prompt comes out of the edge or goes back, everything inside it grows and shrinks with it.
@@ -211,6 +229,17 @@ return function(model)
         return {size=size,w=math.floor(layout.w/size+.5),h=h,x=x/size-x,y=y/size-y}
     end
 
+    -- Hands a picture to mpv without waiting for it. Waiting costs a whole video frame.
+    local sending,late=0
+    local function update(overlay)
+        if not overlay.id or not mp.command_native_async then overlay:update(); return end
+        sending=sending+1
+        mp.command_native_async({name="osd-overlay",id=overlay.id,format=overlay.format,data=overlay.data,
+            res_x=math.floor(overlay.res_x),res_y=math.floor(overlay.res_y),z=overlay.z or 0},function()
+            sending=sending-1
+            if sending==0 and late then local go_on=late; late=nil; go_on() end
+        end)
+    end
     local function paint(name,text,view)
         local w,h=layout.w,layout.h
         local flight=view or flight
@@ -231,7 +260,7 @@ return function(model)
             overlays[name]=overlay
         end
         overlay.res_x,overlay.res_y,overlay.data = w,h,text
-        overlay:update()
+        update(overlay)
         frames[name]=frame
     end
 
@@ -477,6 +506,39 @@ return function(model)
         if item.toggle~=nil then draw_switch(ass,item,content) end
     end
 
+    -- What is scrolled ends at the edges of its view, which has the same width as the panel or dropdown.
+    local function in_view(item,area)
+        return area.limit<=0 or (item.b or item.y)>area.view_top-14 and item.y<area.view_bottom+14
+    end
+    -- Whether something the pointer can use is on screen, and not scrolled out.
+    function ui.seen(item)
+        local area=item.key:match("^choice:") and layout.dropdown or item.paged and layout
+        return not area or area.limit<=0 or item.b>area.view_top+2 and item.y<area.view_bottom-2
+    end
+    -- Moves a drawing down by a distance and cuts off what is outside of the view.
+    local function moved(text,distance)
+        if math.abs(distance)<.001 then return text end
+        local function place(tag,x,y) return string.format("\\%s(%s,%.3f)",tag,x,y+distance) end
+        return (text:gsub("\\(pos)%((%-?[%d%.]+),(%-?[%d%.]+)%)",place):gsub("\\(org)%((%-?[%d%.]+),(%-?[%d%.]+)%)",place)
+            :gsub("\\clip%((%-?%d+),(%-?%d+),(%-?%d+),(%-?%d+)%)",function(x,y,r,b)
+                return string.format("\\clip(%s,%d,%s,%d)",x,math.floor(y+distance),r,math.ceil(b+distance))
+            end))
+    end
+    local function cut(text,area)
+        if text=="" or area.limit<=0 then return text end
+        local top,bottom=math.floor(area.view_top),math.ceil(area.view_bottom)
+        text=text:gsub("\\clip%((%-?%d+),(%-?%d+),(%-?%d+),(%-?%d+)%)",function(x,y,r,b)
+            y=math.max(top,tonumber(y))
+            return string.format("\\clip(%s,%d,%s,%d)",x,y,r,math.max(y,math.min(bottom,tonumber(b))))
+        end)
+        local whole=string.format("\n{\\clip(%d,%d,%d,%d)}",math.floor(area.x or area.left)-3,top,math.ceil(area.r or area.right)+3,bottom)
+        return (("\n"..text):gsub("\n+",(whole:gsub("%%","%%%%")))):sub(2)
+    end
+    local function draw_bar(ass,bar,x,strength,opacity)
+        box(ass,x-3,bar.start,x,bar.finish,theme.text,strength*opacity,2)
+        box(ass,x-3,bar.first,x,bar.last,theme.accent,opacity,2)
+    end
+
     local function draw_popup(ass,shell)
         if layout.dropdown then
             local popup=layout.dropdown
@@ -487,19 +549,19 @@ return function(model)
             box(ass,l,t,r,b,theme.hint,.985*opacity,14,.26*opacity,theme.text)
             -- The highlight slides to the option under the pointer or the keyboard.
             local at=motion.get("option:y")
+            local list=assdraw.ass_new()
             if motion.get("option")>0 then
-                box(ass,popup.x+5,at+rise,popup.r-(popup.scroll and 11 or 5),at+29+rise,theme.text,.12*opacity,10)
+                box(list,popup.x+5,at+rise,popup.r-(popup.scroll and 11 or 5),at+29+rise,theme.text,.12*opacity,10)
             end
-            for _,item in ipairs(popup.rows) do
+            for _,item in ipairs(popup.rows) do if in_view(item,popup) then
                 local color=item.disabled and theme.muted or item.selected and theme.accent or theme.text
                 local shown=(item.disabled and .58 or 1)*opacity
-                draw_cell(ass,item,item.display,item.x+12,middle(item.y+14.5,15)+rise,item.r-(item.selected and 28 or 8),15,color,shown,false,item.selected)
-                if item.selected then glyphs.track(ass,item.r-15,item.y+14.5+rise,theme.accent,shown) end
-            end
+                draw_cell(list,item,item.display,item.x+12,middle(item.y+14.5,15)+rise,item.r-(item.selected and 28 or 8),15,color,shown,false,item.selected)
+                if item.selected then glyphs.track(list,item.r-15,item.y+14.5+rise,theme.accent,shown) end
+            end end
+            if list.text~="" then ass:new_event(); ass.text=ass.text..cut(list.text,popup) end
             if popup.scroll then
-                local bar=popup.scroll
-                box(ass,popup.r-7,bar.start+rise,popup.r-4,bar.finish+rise,theme.text,.14*opacity,2)
-                box(ass,popup.r-7,bar.first+rise,popup.r-4,bar.last+rise,theme.accent,.85*opacity,2)
+                draw_bar(ass,popup.scroll,popup.r-4,.15,.9*opacity)
             end
         end
     end
@@ -526,13 +588,16 @@ return function(model)
             box(ass,x,y,r,b,tip.beside and theme.black or theme.hint,(glass and theme.opacity or .975)*opacity,15,
                 (theme.contrast and .9 or .20)*opacity,theme.contrast and theme.text or theme.rim)
             opacity=opacity*motion.get("tip:text",1)
+            local area={limit=tip.max_scroll,view_top=y+8,view_bottom=y+tip.height-25,x=x,r=r}
+            local text=assdraw.ass_new()
             for _,line in ipairs(tip.lines) do
-                local line_y=line.y-tip.scroll
-                if line_y>=8 and line_y+line.size+3<=tip.height-(tip.max_scroll>0 and 25 or 4) then
-                    label(ass,tip.x+line.x,y+line_y,line.text,line.size,line.color,opacity,nil,line.bold)
-                    if line.current then icons.current(ass,tip.x+17,y+line_y+7,line.color,opacity) end
+                local line_y=y+line.y-(tip.max_scroll>0 and motion.get("tip:scroll") or 0)
+                if tip.max_scroll<=0 or line_y+line.size+3>area.view_top and line_y<area.view_bottom then
+                    label(text,tip.x+line.x,line_y,line.text,line.size,line.color,opacity,nil,line.bold)
+                    if line.current then icons.current(text,tip.x+17,line_y+7,line.color,opacity) end
                 end
             end
+            if text.text~="" then ass:new_event(); ass.text=ass.text..cut(text.text,area) end
             if tip.max_scroll>0 then
                 label(ass,tip.x+12,y+tip.height-21,"Scroll to read the full tooltip",12,theme.accent,opacity)
             end
@@ -558,17 +623,22 @@ return function(model)
         if model.covers then
             local list={}
             for _,cover in ipairs(layout.covers) do
-                if cover.url and not covered(cover.x,cover.y,cover.w,cover.h) then
+                -- A cover that is partly scrolled out is cut off there.
+                local above,below=0,0
+                if layout.limit>0 then above,below=math.max(0,layout.view_top-cover.y),math.max(0,cover.y+cover.h-layout.view_bottom) end
+                if cover.url and above+below<cover.h-2 and not covered(cover.x,cover.y+above,cover.w,cover.h-above-below) then
                     local x,y,size=cover.x,cover.y,1
                     if flight then size=flight.size; x,y=(x+flight.x)*size,(y+flight.y)*size end
-                    list[#list+1]={url=cover.url,kind=cover.kind,x=at(x),y=at(y),w=math.max(1,at(cover.w*size)),h=math.max(1,at(cover.h*size))}
+                    list[#list+1]={url=cover.url,kind=cover.kind,x=at(x),y=at(y),w=math.max(1,at(cover.w*size)),h=math.max(1,at(cover.h*size)),
+                        above=above>0 and at(above*size) or nil,below=below>0 and at(below*size) or nil}
                 end
             end
             model.covers.show(list)
         end
         if model.avatar then
             local avatar=layout.avatar
-            if avatar and covered(avatar.x,avatar.y,avatar.size) then avatar=nil end
+            if avatar and (covered(avatar.x,avatar.y,avatar.size) or layout.limit>0
+                and (avatar.y<layout.view_top or avatar.y+avatar.size>layout.view_bottom)) then avatar=nil end
             model.avatar(avatar and avatar.url,avatar and at(avatar.x),avatar and at(avatar.y),avatar and math.max(16,at(avatar.size)))
         end
         if model.card_images then model.card_images.show(place and not covered(place.x+14,place.y+38,place.art) and place.card.large_image,
@@ -699,10 +769,55 @@ return function(model)
         end
     end
 
+    -- Where a page or a dropdown is scrolled to. It is rounded to whole pixels of the window, so the
+    -- text keeps its shape while it moves.
+    local function scrolled(key,area)
+        local unit=layout.unit
+        return math.floor(math.max(-26,math.min(area.limit+26,motion.get(key)))/unit+.5)*unit
+    end
+    local function place_bar(area)
+        local bar=area.scroll
+        if not bar then return end
+        local room=bar.finish-bar.start
+        local size=math.max(18,room*(area.view_bottom-area.view_top)/area.total)
+        bar.travel=room-size
+        bar.first=bar.start+bar.travel*math.max(0,math.min(1,area.at/area.limit))
+        bar.last=bar.first+size
+    end
+    local function slide(area,key,items)
+        local at=scrolled(key,area)
+        local distance=area.at-at
+        if distance==0 then return end
+        area.at=at
+        for _,item in ipairs(items) do
+            item.y=item.y+distance
+            if item.b then item.b=item.b+distance end
+            if item.to_y then item.to_y=item.to_y+distance end
+        end
+        place_bar(area)
+        return distance
+    end
+    -- Brings the page to where its spring is. Returns true when rows are needed that are not laid out yet.
+    local function follow()
+        local popup=layout.dropdown
+        if popup and popup.limit>0 then
+            local distance=slide(popup,"choices",popup.rows)
+            if distance then motion.shift("option:y",distance) end
+        end
+        if layout.limit<=0 then return end
+        local distance=slide(layout,"scroll",layout.paged)
+        if not distance then return end
+        if layout.focus_paged then motion.shift("focus:y",distance); motion.shift("focus:b",distance) end
+        for seat in pairs(seats) do if seat:find("^seat:y:") then motion.shift(seat,distance) end end
+        local top=math.max(0,math.min(layout.limit,layout.at))
+        return top<layout.from or top+layout.view_bottom-layout.view_top>layout.to
+    end
+
     local function render()
         if (editing and editing.dialog) or not layout then return end
         local open=motion.get("shell")
         if open<=0 and not motion.active("shell") then return end
+        if follow() and ui.open and not ui.hidden then ui.draw(); return end
         theme=model.theme and model.theme() or default_theme
         draw_shell(open)
         measure_flight()
@@ -719,12 +834,17 @@ return function(model)
         -- What moves right now is left out of the still picture and drawn above it.
         local moving,names={},{}
         for _,group in ipairs({layout.rows,layout.cells,layout.header,layout.footer}) do
+            local paged=group==layout.rows or group==layout.cells
             for _,item in ipairs(group) do
                 local moves
-                if item.cover then moves=false
+                if item.cover or paged and not in_view(item,layout) then moves=false
                 elseif group==layout.rows then moves=not item.cells and row_moves(item)
                 else moves=lifted(item) or item.quick and motion.active("on:"..item.key) end
-                if moves then moving[item]=true; names[#names+1]=item.key end
+                if moves then
+                    moving[item]=true
+                    item.drawn=nil
+                    if not paged then names[#names+1]=item.key end
+                end
             end
         end
         local function draw_item(ass,group,item)
@@ -735,25 +855,20 @@ return function(model)
             elseif group==layout.rows then draw_row(ass,item,content*seen,offset)
             else draw_button(ass,item,(group==layout.cells and content or shell)*seen) end
         end
-        local state=table.concat(names,"\1")..":"..string.format("%.3f:%.3f:%.2f",shell,content,offset)
+        local state=string.format("%.3f:%.3f:%.2f",shell,content,offset)
         if stale or state~=body_state then
+            generation=generation+1
+            body_state,fixed_state,stale=state,nil,false
+        end
+        local m=layout.m
+        -- Title, buttons and everything else that stays where it is when the page scrolls.
+        names=table.concat(names,"\1")
+        if names~=fixed_state then
             local ass=assdraw.ass_new()
-            local m=layout.m
             if layout.small then draw_small(ass,layout.small,shell) end
             label(ass,layout.title_x+offset,layout.top+m.top/2-12,layout.title,20,theme.text,content,nil,true)
-            for _,card in ipairs(layout.cards) do
-                box(ass,card.x,card.y,card.r,card.b,theme.contrast and theme.row or theme.text,(theme.contrast and .95 or .065)*content,m.radius,
-                    theme.contrast and .5*content or nil,theme.contrast and theme.text)
-            end
-            for _,group in ipairs({layout.rows,layout.cells,layout.header,layout.footer}) do
-                for _,item in ipairs(group) do
-                    if item.lines then draw_card(ass,item,content)
-                    elseif item.cover then
-                        cover_box(ass,item.cover,content)
-                        label(ass,item.x,item.cover.y+item.cover.h+3,fit(item.title,12,item.r-item.x),12,theme.text,content)
-                        progress_bar(ass,item.x,item.cover.y+item.cover.h+22,item.r,item.progress,item.total,content)
-                    elseif not moving[item] and not item.cells then draw_item(ass,group,item) end
-                end
+            for _,group in ipairs({layout.header,layout.footer}) do
+                for _,item in ipairs(group) do if not moving[item] then draw_item(ass,group,item) end end
             end
             if layout.hints then
                 local x=layout.left+m.edge+4
@@ -765,43 +880,78 @@ return function(model)
                     x=x+width+16+measure(hint[2],12)
                 end
             end
-            if layout.scroll then
-                local bar=layout.scroll
-                box(ass,layout.right-7,bar.start,layout.right-4,bar.finish,theme.text,.12*shell,2)
-                box(ass,layout.right-7,bar.first,layout.right-4,bar.last,theme.accent,(drag and 1 or .8)*shell,2)
-            end
             local place=layout.card
             if place then
                 place.large_loaded=model.card_images and model.card_images.large_ready and model.card_images.large_ready(place.card.large_image)
                 place.small_loaded=model.card_images and model.card_images.small_ready and model.card_images.small_ready(place.card.small_image)
                 D.draw_card(ass,place,shell)
             end
-            body_text=ass.text
-            body_state,stale=state,false
+            fixed_text,fixed_state=ass.text,names
         end
-        paint("body",body_text)
+        -- The rows. Each is drawn the first time it is seen and then only moved.
+        local parts={}
+        local function part(item,draw)
+            if not in_view(item,layout) then return end
+            if item.made~=generation or not item.drawn then
+                local ass=assdraw.ass_new()
+                draw(ass)
+                item.drawn,item.made,item.drawn_y=ass.text,generation,item.y
+            end
+            if item.drawn~="" then parts[#parts+1]=moved(item.drawn,item.y-item.drawn_y) end
+        end
+        for _,card in ipairs(layout.cards) do
+            part(card,function(ass)
+                box(ass,card.x,card.y,card.r,card.b,theme.contrast and theme.row or theme.text,(theme.contrast and .95 or .065)*content,m.radius,
+                    theme.contrast and .5*content or nil,theme.contrast and theme.text)
+            end)
+        end
+        for _,group in ipairs({layout.rows,layout.cells}) do
+            for _,item in ipairs(group) do
+                if not moving[item] and not item.cells then
+                    part(item,function(ass)
+                        if item.lines then draw_card(ass,item,content)
+                        elseif item.cover then
+                            cover_box(ass,item.cover,content)
+                            label(ass,item.x,item.cover.y+item.cover.h+3,fit(item.title,12,item.r-item.x),12,theme.text,content)
+                            progress_bar(ass,item.x,item.cover.y+item.cover.h+22,item.r,item.progress,item.total,content)
+                        else draw_item(ass,group,item) end
+                    end)
+                end
+            end
+        end
+        local text={fixed_text}
+        if #parts>0 then text[#text+1]=cut(table.concat(parts,"\n"),layout) end
+        if layout.scroll then
+            local ass=assdraw.ass_new()
+            draw_bar(ass,layout.scroll,layout.right-4,.13,(drag and 1 or .8)*shell)
+            text[#text+1]=ass.text
+        end
+        paint("body",table.concat(text,"\n"))
 
         local ass=assdraw.ass_new()
         for _,item in ipairs(layout.rows) do
             local hot=motion.get("hover:"..item.key)
-            if hot>0 and not item.button and not item.cells and item.fn then
+            if hot>0 and not item.button and not item.cells and item.fn and in_view(item,layout) then
                 box(ass,item.x+3,item.y+2,item.r-3,item.b-2,theme.text,.075*hot*content,layout.m.radius-3)
             end
         end
         for _,item in ipairs(layout.cells) do
             local hot=item.cover and motion.get("hover:"..item.key) or 0
-            if hot>0 then local out=item.lines and 1 or 4
+            if hot>0 and in_view(item,layout) then local out=item.lines and 1 or 4
                 box(ass,item.x-out,item.y-out,item.r+out,item.b+(item.lines and 1 or 2),theme.text,.07*hot*content,item.flat and (item.b-item.y)/2+1 or item.lines and 13 or 9,.35*hot*content,theme.text) end
         end
+        local still=assdraw.ass_new()
         local ringed=motion.get("focus")
         if ringed>0 then
             local x,y,r,b=motion.get("focus:x"),motion.get("focus:y"),motion.get("focus:r"),motion.get("focus:b")
-            box(ass,x,y,r,b,theme.accent,.10*ringed*content,layout.focus_round,.95*ringed*content,theme.accent)
+            box(layout.focus_paged and ass or still,x,y,r,b,theme.accent,.10*ringed*content,layout.focus_round,.95*ringed*content,theme.accent)
         end
         for _,group in ipairs({layout.rows,layout.cells,layout.header,layout.footer}) do
-            for _,item in ipairs(group) do if moving[item] then draw_item(ass,group,item) end end
+            local on=(group==layout.rows or group==layout.cells) and ass or still
+            for _,item in ipairs(group) do if moving[item] then draw_item(on,group,item) end end
         end
-        paint("glow",ass.text)
+        local inside=cut(ass.text,layout)
+        paint("glow",inside..(inside~="" and still.text~="" and "\n" or "")..still.text)
         ass=assdraw.ass_new()
         for _,group in ipairs(carry and carry.moving and {layout.rows,layout.cells} or {}) do
             for _,item in ipairs(group) do
@@ -832,8 +982,10 @@ return function(model)
 
     local function stop_animation()
         if animation_timer then animation_timer:kill(); animation_timer=nil end
+        late=nil
     end
 
+    local animate
     local function tick()
         local now = mp.get_time()
         motion.step(math.max(0,now-(last_tick or now)))
@@ -865,13 +1017,30 @@ return function(model)
         else
             render()
         end
-        if not motion.any() and not (marquee and not marquee.done) then stop_animation() end
+        -- The row that stopped under the pointer lights up.
+        if ui.settling and not motion.active("scroll") and not motion.active("choices") then
+            ui.settling=nil
+            if layout and ui.open and not ui.hidden and not hovered then ui.mouse_moved(nil,{}) end
+        end
     end
 
-    local function animate()
+    local beat
+    function animate(going)
         if animation_timer or not (leaning or motion.any() or marquee and not marquee.done) then return end
-        last_tick=mp.get_time()
-        animation_timer=mp.add_periodic_timer(1/60,tick)
+        -- One picture for every refresh of the display. A late one does not push the next ones back.
+        local now=mp.get_time()
+        local period=1/(model.pace and model.pace.rate() or 60)
+        if not going then last_tick=now; beat=math.max(beat or 0,now-period) end
+        beat=math.max(beat+period,now)
+        local function frame_due()
+            animation_timer=nil
+            tick()
+            animate(true)
+        end
+        animation_timer=mp.add_timeout(beat-now,function()
+            -- mpv still has the last picture to take, so this one waits for that.
+            if sending>0 then late=frame_due else frame_due() end
+        end)
     end
     -- Sends one value somewhere. The first time it starts from the given place.
     local function go(key,to,kind,from,precision)
@@ -1006,13 +1175,14 @@ return function(model)
             from_y=y>=target.y and y or y+height
         end
         return {x=x,y=y,width=width,height=height,beside=beside,from_x=from_x,from_y=from_y,
-            key=target.key,lines=lines,max_scroll=max_scroll,scroll=0}
+            key=target.key,lines=lines,max_scroll=max_scroll}
     end
 
     -- The first tooltip grows out of its row. While one is still there, it glides over to the next row instead.
     local function show_tip(target)
         local there=tooltip and motion.get("hint")>.08
         tooltip=make_tip(target)
+        motion.set("tip:scroll",0)
         for key,value in pairs({x=tooltip.x,y=tooltip.y,r=tooltip.x+tooltip.width,b=tooltip.y+tooltip.height}) do
             if there then go("tip:"..key,value,"glide",value,.1) else motion.set("tip:"..key,value) end
         end
@@ -1050,7 +1220,7 @@ return function(model)
         if editing and editing.dialog and input.terminate then input.terminate() end
         forget_pointer()
         if refresh_timer then refresh_timer:kill(); refresh_timer=nil end
-        mp.unobserve_property(ui.draw)
+        mp.unobserve_property(ui.resized)
         mp.unobserve_property(ui.mouse_moved)
         unbind()
         -- The panel opens on its first page again, or on the last section if that is what was chosen.
@@ -1103,7 +1273,7 @@ return function(model)
         ui.hidden=true
         forget_pointer()
         if refresh_timer then refresh_timer:kill(); refresh_timer=nil end
-        mp.unobserve_property(ui.draw)
+        mp.unobserve_property(ui.resized)
         mp.unobserve_property(ui.mouse_moved)
         unbind()
         stop_animation()
@@ -1163,9 +1333,16 @@ return function(model)
         for i,entry in ipairs(entries) do
             if not entry.disabled and (not focus or entry.selected) then focus=i end
         end
-        dropdown={id=id,entries=entries,on_select=on_select,focus=focus or 1,top=1,reveal=true,mouse=pointer_action==true}
+        dropdown={id=id,entries=entries,on_select=on_select,focus=focus or 1,offset=0,reveal=true,mouse=pointer_action==true}
         pressed,drag=nil,nil
         clear_hover(true)
+        -- The page stops where it is, so the list stays next to its row.
+        local mem=ui.memory[ui.page]
+        if layout and mem then
+            if motion.active("scroll") then mem.offset=math.max(0,math.min(layout.limit,layout.at)) end
+            if not pointer_action then mem.reveal=true end
+        end
+        motion.set("choices",0)
         motion.set("dropdown",.1)
         go("dropdown",1,"tip")
         ui.draw()
@@ -1185,7 +1362,10 @@ return function(model)
         local target
         for _,group in ipairs({layout.rows,layout.header,layout.footer}) do
             for _,item in ipairs(group) do
-                if item.focused then target=item.cells and item.cells[item.cell] or item end
+                if item.focused then
+                    target=item.cells and item.cells[item.cell] or item
+                    layout.focus_paged=group==layout.rows
+                end
             end
         end
         -- Where things are arranged, the buttons at the bottom work on the selected one, so it always shows.
@@ -1229,7 +1409,7 @@ return function(model)
             end
             if not found then rows[#rows+1]={id=editing.id,label=editing.prompt,editor=true} end
         end
-        local mem = ui.memory[ui.page] or {focus=1,top=1}
+        local mem = ui.memory[ui.page] or {focus=1}
         ui.memory[ui.page]=mem
         if mem.id then
             for i,row in ipairs(rows) do
@@ -1346,24 +1526,42 @@ return function(model)
                     or in_card(row) and in_card(before) and 0 or row.plain and before.plain and 0 or m.gap
             end
         end
-        local function last_row(top)
-            local used,i=0,top
-            while rows[i] do
-                used=used+tall[i]+(i>top and gaps[i] or 0)
-                if i>top and used>available then break end
-                i=i+1
-            end
-            return i-1
+        -- Where each row starts when the page is not scrolled.
+        local total,starts=0,{}
+        for i=1,#rows do
+            starts[i]=total+(i>1 and gaps[i] or 0)
+            total=starts[i]+tall[i]
         end
-        local total,limit=0,math.max(1,#rows)
-        for i=1,#rows do total=total+tall[i]+(i>1 and gaps[i] or 0) end
-        while limit>1 and last_row(limit-1)==#rows do limit=limit-1 end
-        mem.top=math.max(1,math.min(mem.top,limit))
+        local limit=small and 0 or math.max(0,total-available)
+        mem.offset=math.max(0,math.min(limit,mem.offset or 0))
         if mem.reveal then
-            mem.top=math.min(mem.top,math.max(1,mem.focus))
-            while last_row(mem.top)<mem.focus do mem.top=mem.top+1 end
+            -- As little as needed to see the whole row, with the label above it.
+            local first=mem.focus
+            if rows[first-1] and rows[first-1].heading then first=first-1 end
+            if starts[first] then
+                mem.offset=math.min(starts[first],math.max(mem.offset,starts[mem.focus]+tall[mem.focus]-available))
+            end
+            mem.offset=math.max(0,math.min(limit,mem.offset))
             mem.reveal=nil
         end
+        local unit=math.floor(h)/(h*factor)
+        local same=layout and layout.page==ui.page
+        if not same or limit<=0 or dropdown or not motion.has("scroll") then motion.set("scroll",mem.offset)
+        elseif motion.target("scroll")~=mem.offset then
+            -- Something far away is not passed in full. The page arrives from close by.
+            local from,far=motion.get("scroll"),available*1.5
+            if math.abs(mem.offset-from)>far then motion.set("scroll",mem.offset+(from<mem.offset and -far or far)) end
+            go("scroll",mem.offset,"scroll",nil,.3)
+        end
+        local at=limit>0 and math.floor(math.max(-26,math.min(limit+26,motion.get("scroll")))/unit+.5)*unit or 0
+        if same and layout.at and layout.at~=at then
+            local distance=layout.at-at
+            if layout.focus_paged then motion.shift("focus:y",distance); motion.shift("focus:b",distance) end
+            for seat in pairs(seats) do if seat:find("^seat:y:") then motion.shift(seat,distance) end end
+        end
+        -- Rows outside of the view are laid out too, so there is something to scroll to.
+        local from=limit>0 and math.max(0,math.min(at,mem.offset)-available) or 0
+        local to=limit>0 and math.min(total,math.max(at,mem.offset)+available*2) or total
         local shown=small and 42 or fixed and available or total>available and available or math.max(m.step,total)
         local height=m.top+shown+foot
         local top = position:match("^bottom%-") and math.max(min_top,max_bottom-height) or min_top
@@ -1404,21 +1602,26 @@ return function(model)
             page=ui.page,direction=previous and previous.direction or 1,focus_round=m.radius,
             -- The blur shader draws the shadow too, softer and for less.
             glass=model.backdrop and theme.blur and theme.method=="frosted" and (not model.blur_works or model.blur_works()),
-            bounds=bounds_key,focus=mem.id,rows={},header={},footer={},cells={},covers={},cards={}}
+            bounds=bounds_key,focus=mem.id,rows={},header={},footer={},cells={},covers={},cards={},
+            unit=unit,at=at,limit=limit,total=total,from=from,to=to,view_top=top+m.top,view_bottom=top+m.top+shown,paged={}}
         layout.title=small and "" or fit(editing and not editing.live and editing.prompt or (home and "Rich Presence" or named(ui.page)),20,right-layout.title_x-(model.compact and 42 or 50),true)
         ui.hits={}
+        local paging
+        -- Everything that scrolls with the page is in one list.
+        local function paged(part) layout.paged[#layout.paged+1]=part; return part end
         local function hit(group,x,y,r,b,id,key,fn,title,tip)
             local item={x=x,y=y,r=r,b=b,id=id,key=key,fn=fn,title=title,tip=tip}
             group[#group+1]=item
             ui.hits[#ui.hits+1]=item
+            if paging then item.paged=true; layout.paged[#layout.paged+1]=item end
             return item
         end
         local pane=left+m.edge
         local edge=right-m.edge
-        local y=top+m.top
-        local last=last_row(mem.top)
-        -- A label whose rows start further down would only be a loose word at the edge.
-        while last>mem.top and rows[last].heading and rows[last+1] do last=last-1 end
+        local y
+        local first,last=1,#rows
+        while first<last and starts[first]+tall[first]<=from do first=first+1 end
+        while last>first and starts[last]>=to do last=last-1 end
         local card
         if small then
             local x=right-(small.close and 40 or 12)
@@ -1432,14 +1635,15 @@ return function(model)
             layout.small={x=left,y=top,b=bottom,text=text,text_x=left+(small.glyph and 42 or 18),glyph=small.glyph,tone=small.tone}
             last=0
         end
-        for i=mem.top,last do
+        paging=true
+        for i=first,last do
             local row=rows[i]
-            if i>mem.top then y=y+gaps[i] end
+            y=top+m.top+starts[i]-at
             local base=y+tall[i]
             local mid=(y+base)/2
             if in_card(row) then
-                if card and i>mem.top and gaps[i]==0 and in_card(rows[i-1]) then card.b=base
-                else card={x=pane,y=y,r=edge,b=base}; layout.cards[#layout.cards+1]=card end
+                if card and i>first and gaps[i]==0 and in_card(rows[i-1]) then card.b=base
+                else card=paged({x=pane,y=y,r=edge,b=base}); layout.cards[#layout.cards+1]=card end
             end
             local key="row:"..(row.id or i)
             local item,step
@@ -1493,7 +1697,7 @@ return function(model)
                                 {text=fit(table.concat(cell.details or {}," · "),12,room),size=12}}
                         else for _,detail in ipairs(cell.details or {}) do
                             if #part.lines<(cell.badge and 4 or 5) then part.lines[#part.lines+1]={text=fit(detail,12,space),size=12} end end end
-                        layout.covers[#layout.covers+1]=part.cover
+                        layout.covers[#layout.covers+1]=paged(part.cover)
                     end
                     if row.quick then
                         part.quick,part.glyph,part.sub,part.on=true,cell.glyph,cell.sub,cell.on
@@ -1503,11 +1707,12 @@ return function(model)
                         part.cover={url=cell.cover,x=x,y=part.y,w=place.w,h=place.w*1.5}
                         part.progress,part.total=cell.progress,cell.total
                         part.value_text=cell.detail
-                        layout.covers[#layout.covers+1]=part.cover
+                        layout.covers[#layout.covers+1]=paged(part.cover)
                     end
                     cells[n]=part
                 end
                 item={x=pane,y=y,r=edge,b=base,id=i,key=key,title=row.label,tip=row.tip,cells=cells,cell=ui.cell(row)}
+                paged(item)
                 layout.rows[#layout.rows+1]=item
             else
                 if row.media and row.media.step then
@@ -1521,6 +1726,7 @@ return function(model)
                     segment.x=segment.r-part.total
                     segment.y,segment.b=mid-m.chip/2+1,mid+m.chip/2-1
                     if part.below then segment.y,segment.b=base-m.chip-6,base-8 end
+                    paged(segment)
                     local extra,x=0,segment.x+3
                     for _,width in ipairs(part.widths) do extra=extra+width end
                     extra=(part.total-6-extra)/#part.widths
@@ -1559,7 +1765,7 @@ return function(model)
                 local size=tall[i]-14
                 item.media={cover={url=media.cover,kind=media.kind,x=item.x+8,y=y+7,w=media.kind=="square" and size or size/1.5,h=size},step=step,detail=media.detail,extra=media.extra,
                     extra_state=media.extra_state,progress=media.progress,total=media.total,large=media.large}
-                layout.covers[#layout.covers+1]=item.media.cover
+                layout.covers[#layout.covers+1]=paged(item.media.cover)
             end
             local title,value=row.label:match("^(.-)   (.+)$")
             if row.heading then title,value=nil,nil end
@@ -1594,9 +1800,9 @@ return function(model)
                 item.display=display(row.media.title,media.large and 18 or 15,(step and step.x-10 or item.r-12)-(media.cover.x+media.cover.w+12),true)
                 item.icon,item.tip_title=nil,row.media.title
             end
-            if row.avatar then layout.avatar={url=row.avatar,x=item.r-57,y=mid-12,size=24} end
-            y=base
+            if row.avatar then layout.avatar=paged({url=row.avatar,x=item.r-57,y=mid-12,size=24}) end
         end
+        paging=nil
 
         local function round(key,cx,glyph,fn,title,tip)
             local button=hit(layout.header,cx-14,top+m.top/2-15,cx+14,top+m.top/2+13,key,key,fn,title,tip)
@@ -1642,7 +1848,7 @@ return function(model)
         elseif hints then layout.hints,layout.hint_y=hints,bottom-27 end
 
         if arrange then
-            local still=not previous or previous.bounds~=bounds_key or previous.first~=mem.top or previous.page~=ui.page
+            local still=not previous or previous.bounds~=bounds_key or previous.page~=ui.page
             for _,group in ipairs({layout.rows,layout.cells}) do
                 for _,item in ipairs(group) do
                     if item.grab then
@@ -1657,24 +1863,21 @@ return function(model)
                     end
                 end
             end
-            layout.first=mem.top
         elseif next(seats) then
             for seat in pairs(seats) do motion.clear(seat) end
             seats,carry={},nil
         end
 
-        if total>available then
-            local size=shown-8
-            local before=0
-            for i=2,mem.top do before=before+tall[i-1]+gaps[i] end
-            local first=top+m.top+4+size*before/total
-            layout.scroll={first=first,last=math.min(top+m.top+4+size,first+math.max(18,size*shown/total)),
-                start=top+m.top+4, finish=top+m.top+4+size, limit=limit, page_size=math.max(1,last_row(mem.top)-mem.top+1)}
+        if limit>0 then
+            layout.scroll={start=top+m.top+4,finish=top+m.top+shown-4}
+            place_bar(layout)
         end
         if dropdown then
             local anchor
             for _,group in ipairs({layout.rows,layout.cells}) do
-                for _,item in ipairs(group) do if item.key=="row:"..dropdown.id then anchor=item end end
+                for _,item in ipairs(group) do
+                    if item.key=="row:"..dropdown.id and ui.seen(item) then anchor=item end
+                end
             end
             if anchor then
                 local step, pad, gap = 30, 6, 4
@@ -1693,16 +1896,19 @@ return function(model)
                 y=math.max(min_top,math.min(y,max_bottom-size))
                 local popup={x=finish-width,y=y,r=finish,b=y+size,above=upward,rows={},anchor=anchor}
                 layout.dropdown=popup
-                dropdown.limit=#dropdown.entries-visible+1
+                popup.view_top,popup.view_bottom=y+pad,y+pad+visible*step
+                popup.total=#dropdown.entries*step
+                popup.limit=popup.total-visible*step
                 if dropdown.reveal then
-                    dropdown.top=math.max(dropdown.focus-visible+1,math.min(dropdown.top,dropdown.focus))
+                    dropdown.offset=math.min((dropdown.focus-1)*step,math.max(dropdown.offset,(dropdown.focus-visible)*step))
                     dropdown.reveal=nil
                 end
-                dropdown.top=math.min(dropdown.top,dropdown.limit)
-                for i=dropdown.top,dropdown.top+visible-1 do
-                    local entry=dropdown.entries[i]
-                    local at=y+pad+(i-dropdown.top)*step
-                    local item=hit(popup.rows,popup.x+5,at,finish-(dropdown.limit>1 and 11 or 5),at+step-1,
+                dropdown.offset=math.max(0,math.min(popup.limit,dropdown.offset))
+                if motion.get("dropdown")<.2 then motion.set("choices",dropdown.offset) else go("choices",dropdown.offset,"scroll",dropdown.offset,.3) end
+                popup.at=popup.limit>0 and math.floor(motion.get("choices")/unit+.5)*unit or 0
+                for i,entry in ipairs(dropdown.entries) do
+                    local at=y+pad+(i-1)*step-popup.at
+                    local item=hit(popup.rows,popup.x+5,at,finish-(popup.limit>0 and 11 or 5),at+step-1,
                         i,"choice:"..i,not entry.disabled and function() choose_entry(i) end or nil,entry.label,entry.detail)
                     item.display=display(entry.label,15,width-55,entry.selected)
                     item.focused,item.selected,item.disabled=i==dropdown.focus,entry.selected,entry.disabled
@@ -1711,11 +1917,9 @@ return function(model)
                         go("option",1,"fade",1)
                     end
                 end
-                if dropdown.limit>1 then
-                    local length=visible*step
-                    local first=y+pad+length*(dropdown.top-1)/#dropdown.entries
-                    popup.scroll={start=y+pad,finish=y+pad+length,first=first,
-                        last=first+length*visible/#dropdown.entries,limit=dropdown.limit,page_size=visible}
+                if popup.limit>0 then
+                    popup.scroll={start=y+pad,finish=y+pad+visible*step}
+                    place_bar(popup)
                 end
             else ui.dismiss_choices(false) end
         end
@@ -1755,7 +1959,6 @@ return function(model)
             for _,target in ipairs(ui.hits) do
                 if target.key==tooltip.key and target.tip then updated=make_tip(target); break end
             end
-            if updated then updated.scroll=math.min(tooltip.scroll,updated.max_scroll) end
             tooltip=updated
             if updated then for key,value in pairs({x=updated.x,y=updated.y,r=updated.x+updated.width,b=updated.y+updated.height}) do go("tip:"..key,value,"glide",value,.1) end end
         end
@@ -1787,8 +1990,8 @@ return function(model)
         while rows[i] and not selectable(rows[i]) do i=i+direction end
         if not rows[i] and math.abs(delta)==1 then
             -- Nothing usable further on: scroll instead, so read-only rows can still be read.
-            mem.top=math.max(1,(mem.top or 1)+delta)
-            mem.reveal=false
+            mem.offset=(mem.offset or 0)+delta*57
+            mem.reveal=nil
             ui.draw()
             return
         end
@@ -1796,7 +1999,7 @@ return function(model)
         -- With nothing usable above, show the page from the top, labels and status included.
         local above=false
         for k=1,mem.focus-1 do if selectable(rows[k]) then above=true; break end end
-        if not above then mem.top=1 end
+        if not above then mem.offset=0 end
         mem.id=nil
         mem.reveal=true
         ui.draw()
@@ -1906,17 +2109,26 @@ return function(model)
         end
     end
 
-    local function scroll_to(value, popup)
+    -- Sends a page or a dropdown somewhere. Held means it stays with the pointer that drags its bar.
+    local function scroll_to(value,popup,held)
         local mem=popup and dropdown or ui.memory[ui.page]
-        local bar=popup and layout.dropdown.scroll or layout.scroll
-        local top=math.max(1,math.min(bar.limit,value))
-        if top==mem.top then return end
-        mem.top=top
-        clear_hover(true)
-        ui.draw()
+        local area=popup and layout.dropdown or layout
+        local key=popup and "choices" or "scroll"
+        local to=math.max(0,math.min(area.limit,value))
+        if tooltip or hovered then clear_hover(true) end
+        if held then motion.set(key,to); leaning=true
+        elseif to==mem.offset then
+            -- At its end the page gives a little and comes back.
+            if value~=to and not motion.active(key) then motion.kick(key,value<to and -420 or 420,"bounce") end
+        else go(key,to,(to==0 or to==area.limit) and "bounce" or "scroll",nil,.3) end
+        mem.offset=to
+        ui.settling=not held or nil
+        animate()
+        if not animation_timer or not held and not motion.active(key) then render() end
     end
 
     local function inside(item,x,y)
+        if item and item.paged and layout.limit>0 and (y<layout.view_top or y>=layout.view_bottom) then return false end
         return item and x>=item.x and x<item.r and y>=item.y and y<item.b
     end
 
@@ -1961,12 +2173,13 @@ return function(model)
                 if other and other~=carry.grab.name then carry.grab.over(other) end
             end
             -- Near the top or bottom the page moves along.
-            local bar,mem=layout.scroll,ui.memory[ui.page]
             local now=mp.get_time()
-            if bar and now-(carry.scrolled or 0)>.12 then
+            if layout.limit>0 and now-(carry.scrolled or 0)>.1 then
                 local step=y<layout.top+layout.m.top+16 and -1 or y>layout.bottom-60 and 1 or 0
-                local top=math.max(1,math.min(bar.limit,mem.top+step))
-                if top~=mem.top then mem.top,carry.scrolled=top,now end
+                if step~=0 then
+                    local mem=ui.memory[ui.page]
+                    mem.offset,carry.scrolled=math.max(0,math.min(layout.limit,mem.offset+step*44)),now
+                end
             end
             ui.draw()
             return true
@@ -1991,7 +2204,8 @@ return function(model)
 
     local function pointer(event)
         if not ui.open or not layout or (editing and editing.dialog) then return end
-        local x,y=mp.get_mouse_pos()
+        local x,y=ui.at_x,ui.at_y
+        if not x then x,y=mp.get_mouse_pos() end
         x,y=x/scale,y/scale
         pointer_x,pointer_y=x,y
         if carry and carry.page~=ui.page then carry=nil end
@@ -2063,8 +2277,7 @@ return function(model)
                 drag=nil
                 redraw()
             elseif event=="hover" then
-                local travel=bar.finish-bar.start-(bar.last-bar.first)
-                if travel>0 then scroll_to(1+math.floor((y-bar.start-drag.offset)/travel*(bar.limit-1)+.5),drag.popup) end
+                if bar.travel>0 then scroll_to((y-bar.start-drag.offset)/bar.travel*(drag.popup and popup or layout).limit,drag.popup,true) end
             end
             return
         end
@@ -2081,7 +2294,8 @@ return function(model)
                     redraw()
                 else
                     local mem=popup_bar and dropdown or ui.memory[ui.page]
-                    scroll_to(mem.top+(y<bar.first and -bar.page_size or bar.page_size),popup_bar)
+                    local area=popup_bar and popup or layout
+                    scroll_to(mem.offset+(y<bar.first and -1 or 1)*(area.view_bottom-area.view_top)*.9,popup_bar)
                 end
             elseif event=="hover" and hovered then
                 clear_hover(true)
@@ -2091,7 +2305,7 @@ return function(model)
         end
         local target
         for _,item in ipairs(in_popup and popup.rows or ui.hits) do
-            if inside(item,x,y) and (in_popup or not item.key:match("^choice:")) then target=item; break end
+            if inside(item,x,y) and (in_popup and y>=popup.view_top and y<popup.view_bottom or not in_popup and not item.key:match("^choice:")) then target=item; break end
         end
         if editing and editing.live then
             -- Pressing a result ends the typing. The results stay where they are.
@@ -2179,6 +2393,7 @@ return function(model)
     end
 
     ui.mouse_moved=function(_,position)
+        if position and position.x then ui.at_x,ui.at_y=position.x,position.y end
         if frame.dragging() or carry and carry.moving then pointer("hover")
         elseif position and position.hover==false then go("grip",0,"fade",0); drag,pressed,slider_drag=nil,nil,nil; watch_dropdown_pointer(false); clear_hover(false); go("near",0,"rise",0); go("push",0,"press",0); render()
         else pointer("hover") end
@@ -2187,25 +2402,17 @@ return function(model)
         if editing then return end
         local popup=layout and layout.dropdown
         if popup then
-            local x,y=mp.get_mouse_pos()
+            local x,y=ui.at_x,ui.at_y
+            if not x then x,y=mp.get_mouse_pos() end
             if not inside(popup,x/scale,y/scale) and dropdown.mouse then ui.dismiss_choices(); return end
             if not popup.scroll then return end
-            local accumulated=(dropdown.wheel or 0)+delta*3
-            local steps=accumulated>=0 and math.floor(accumulated) or math.ceil(accumulated)
-            dropdown.wheel=accumulated-steps
-            if steps~=0 then scroll_to(dropdown.top+steps,true) end
+            scroll_to(dropdown.offset+delta*90,true)
             return
         end
         if tooltip and tooltip.key==hovered and tooltip.max_scroll>0 then
-            tooltip.scroll=math.max(0,math.min(tooltip.max_scroll,tooltip.scroll+delta*72))
+            go("tip:scroll",math.max(0,math.min(tooltip.max_scroll,motion.target("tip:scroll")+delta*72)),"scroll",0,.3)
             render()
-        elseif layout and layout.scroll then
-            local mem=ui.memory[ui.page]
-            mem.wheel=(mem.wheel or 0)+delta*3
-            local steps=mem.wheel>=0 and math.floor(mem.wheel) or math.ceil(mem.wheel)
-            mem.wheel=mem.wheel-steps
-            if steps~=0 then scroll_to(mem.top+steps) end
-        end
+        elseif layout and layout.scroll then scroll_to(ui.memory[ui.page].offset+delta*layout.m.step*3) end
     end
     local bindings={
         {"wheel_up",function() scroll(-1) end},
@@ -2407,7 +2614,7 @@ return function(model)
         local res=math.floor(w*720/h)
         -- Top right, clear of the bottom OSC and the subtitles, and below a top bar if one is shown.
         D.update_font()
-        local margins=mp.get_property_native("user-data/osc/margins",{})
+        local margins=ask("user-data/osc/margins",{})
         local right=res-16-res*(margins.r or 0)
         local left=math.max(8,right-460)
         local top=math.max(16,16+720*(margins.t or 0))
@@ -2423,6 +2630,8 @@ return function(model)
     end
 
     ui.measure=measure
+    -- The same page in new colors.
+    function ui.repaint() if ui.open and not ui.hidden then redraw() end end
     -- From is where the prompt before it was, to grow out of that place.
     function ui.show(page,from)
         local back=ui.open and ui.hidden
@@ -2441,6 +2650,7 @@ return function(model)
         if not back then frame.forget() end
         if not back then ui.stack=page and page~="Menu" and not model.quiet and {"Menu"} or {} end
         ui.keyed=not model.quiet or nil
+        if model.pace then model.pace.show(ui,true) end
         motion.set("page",1); motion.set("hint",0)
         if not motion.has("shell") then motion.set("shell",0) end
         if from and from.left or model.compact then motion.set("shell",1) end
@@ -2450,10 +2660,10 @@ return function(model)
         go("shell",1,"panel")
         controls()
         D.update_font()
-        mp.observe_property("osd-dimensions","native",ui.draw)
-        mp.observe_property("osd-scale-by-window","native",ui.draw)
-        mp.observe_property("display-hidpi-scale","native",ui.draw)
-        mp.observe_property("user-data/osc/margins","native",ui.draw)
+        mp.observe_property("osd-dimensions","native",ui.resized)
+        mp.observe_property("osd-scale-by-window","native",ui.resized)
+        mp.observe_property("display-hidpi-scale","native",ui.resized)
+        mp.observe_property("user-data/osc/margins","native",ui.resized)
         mp.observe_property("mouse-pos","native",ui.mouse_moved)
         model.refresh()
         refresh_timer=mp.add_periodic_timer(1,model.refresh)

@@ -52,7 +52,12 @@ mp={
         timers[#timers+1]=timer; return timer
     end,
 }
-mp.add_timeout=mp.add_periodic_timer
+-- A one-shot timer is over once it has run.
+mp.add_timeout=function(seconds,fn)
+    local timer
+    timer=mp.add_periodic_timer(seconds,function() timer.killed=true; fn() end)
+    return timer
+end
 local rows={{id="a",label="First",tip="Description for the first option.",run=function() end},{id="b",label="Second",run=function() end}}
 local function verify()
     local modules=os.getenv("MPVRP_MODULES")
@@ -82,26 +87,27 @@ local function verify()
     for i=4,40 do rows[i]={id=tostring(i),label="Row "..i} end
     ui.draw()
     mouse_bindings[2][2]()
-    assert(ui.memory.Test.top==4 and ui.memory.Test.focus==3,"Wheel moved focus instead of the viewport")
+    local scrolled=ui.memory.Test.offset
+    assert(scrolled>60 and ui.memory.Test.focus==3,"Wheel moved focus instead of the viewport")
     ui.draw()
-    assert(ui.memory.Test.top==4,"Refresh reset the scroll offset")
+    assert(ui.memory.Test.offset==scrolled,"Refresh reset the scroll offset")
     bindings.UP()
     -- Only a read-only row sits above, so the page scrolls to the top and shows it too.
-    assert(ui.memory.Test.top==1 and ui.memory.Test.focus==2,"Keyboard did not reveal the focused row")
+    assert(ui.memory.Test.offset==0 and ui.memory.Test.focus==2,"Keyboard did not reveal the focused row")
     for i=1,30 do table.insert(rows,1,{id="above"..i,label="Inserted "..i}) end
     ui.draw()
-    assert(ui.memory.Test.focus==32 and ui.memory.Test.top>2 and ui.memory.Test.top<=32,
+    assert(ui.memory.Test.focus==32 and ui.memory.Test.offset>600 and ui.memory.Test.offset<=32*50,
         "Rows added above pushed the focused row out of view")
     for _=1,30 do table.remove(rows,1) end
     ui.draw()
-    assert(ui.memory.Test.focus==2 and ui.memory.Test.top<=2,"Rows removed above hid the focused row")
+    assert(ui.memory.Test.focus==2 and ui.memory.Test.offset<60,"Rows removed above hid the focused row")
     local _,top,right,bottom=unpack(bounds)
     x,y=right-4*height/paint_height,top+90*height/paint_height
     mouse_bindings[3][3]()
     y=bottom-16*height/paint_height
     ui.mouse_moved(nil,{hover=true})
     mouse_bindings[3][4]()
-    assert(ui.memory.Test.top>20 and ui.memory.Test.focus==2,"Dragging the scrollbar did not move the viewport")
+    assert(ui.memory.Test.offset>20*38 and ui.memory.Test.focus==2,"Dragging the scrollbar did not move the viewport")
     local pasted
     ui.text("ID","",function(value) pasted=value end)
     assert(not bindings.DOWN and paint:find("Done",1,true),"Inline editor did not retain the panel")
@@ -128,7 +134,7 @@ local function verify()
     ui.show("Test")
     bindings.HOME()
     local function find_hit(key)
-        for _,hit in ipairs(ui.hits) do if hit.key==key then return hit end end
+        for _,hit in ipairs(ui.hits) do if hit.key==key and ui.seen(hit) then return hit end end
     end
     local function at(hit)
         local factor=math.min(math.max(.76,math.min(height/740,2.4)),width/300,height/380)
@@ -261,7 +267,7 @@ local function verify()
     local function animation()
         local active
         for _,timer in ipairs(timers) do
-            if not timer.killed and timer.seconds<=1/60 then
+            if not timer.killed and timer.seconds<=1/60+1e-9 then
                 assert(not active,"More than one animation ticker")
                 active=timer
             end
@@ -325,6 +331,52 @@ local function verify()
     settle()
     assert(next(observed)==nil and #overlays==0,"Closing left an observer or a picture behind")
 
+    -- A long page glides by pixels: nothing is laid out again on the way, and rows are cut at the edges.
+    local long_rows,laid={},0
+    for i=1,40 do long_rows[i]={id="l"..i,label="Long row "..i,run=function() end} end
+    local long=sheet({sections={},animate=true,rows=function() laid=laid+1; return long_rows end,refresh=function() end,closed=function() end})
+    long.show("Long"); settle()
+    local function row_y(name)
+        for _,item in ipairs(long.hits) do if item.key=="row:"..name then return item.y end end
+    end
+    local resting=row_y("l5")
+    x,y=(bounds[1]+bounds[3])/2,(bounds[2]+bounds[4])/2
+    long.mouse_moved(nil,{hover=true}); settle()
+    local before_scroll=laid
+    mouse_bindings[2][2]()
+    local last,places=row_y("l5"),0
+    for _=1,120 do
+        local active=animation(); if not active then break end
+        clock=clock+1/60; active.fn()
+        local now=row_y("l5")
+        assert(now<=last+.01,"The page went back while it was scrolling down")
+        if now<last-.01 then places=places+1 end
+        last=now
+    end
+    assert(places>8 and laid==before_scroll,"Scrolling jumped or laid the page out again")
+    assert(math.abs(resting-last-long.memory.Long.offset)<1,"The page did not stop where it was sent")
+    assert(paint:find("\\clip(",1,true),"Rows were not cut at the edge of the page")
+    for _=1,200 do mouse_bindings[2][2]() end
+    settle()
+    local bottom_row; for _,item in ipairs(long.hits) do if item.key=="row:l40" then bottom_row=item end end
+    assert(bottom_row and long.seen(bottom_row) and paint:find("Long row 40",1,true) and not paint:find("Long row 1\n",1,true),"The end of the page was not reached")
+    mouse_bindings[2][2](); settle()
+    assert(math.abs(bottom_row.y-row_y("l40"))<.01,"The page did not come back from its end")
+    -- The bar stays under the pointer.
+    local px=height/paint_height
+    x,y=bounds[3]-4*px,bounds[2]+80*px
+    for _=1,40 do mouse_bindings[1][2]() end; settle()
+    mouse_bindings[3][3]()
+    local offsets={}
+    for i=1,5 do
+        y=y+20*px; long.mouse_moved(nil,{hover=true})
+        offsets[i]=long.memory.Long.offset
+        assert(i==1 or offsets[i]>offsets[i-1],"The page did not follow the scroll bar")
+    end
+    assert(math.abs((offsets[5]-offsets[4])-(offsets[3]-offsets[2]))<1,"The page did not move evenly with the scroll bar")
+    mouse_bindings[3][4](); settle()
+    long.close(); settle()
+
     local full_value = "[SubsPlease] Youjo Senki S2 - 07 (1080p).mkv"
     local long_url = "https://example.com/"..string.rep("longsegment",300).."/end-of-link"
     local text_panel=sheet({sections={},animate=true,rows=function() return {
@@ -346,6 +398,7 @@ local function verify()
     assert(paint:find("Scroll to read the full tooltip",1,true),"Long tooltip did not offer scrolling")
     assert(not paint:find("TooltipEndMarker.",1,true))
     for _=1,25 do mouse_bindings[2][2]() end
+    for _=1,60 do local active=animation(); if not active then break end; clock=clock+1/60; active.fn() end
     assert(paint:find("TooltipEndMarker.",1,true),"The end of the tooltip could not be reached")
     text_panel.close()
     settle()
@@ -398,7 +451,7 @@ local function verify()
     assert(shown.large and shown.small,"Card images were not shown")
     local lowest
     for _,hit in ipairs(card_ui.hits) do
-        if hit.key:match("^row:c") and (not lowest or hit.y>lowest.y) then lowest=hit end
+        if hit.key:match("^row:c") and card_ui.seen(hit) and (not lowest or hit.y>lowest.y) then lowest=hit end
     end
     hover_tip(lowest.key:sub(5))
     assert(shown.large and shown.small,"A tooltip clear of the card hid its images")
@@ -1644,9 +1697,9 @@ local function verify()
     for i=6,60 do kinds[i]={id="ro"..i,label="Value "..i.."   "..i,disabled=true} end
     nav.show("Alpha")
     bindings.END()
-    local top=nav.memory.Alpha.top or 1
+    local top=nav.memory.Alpha.offset or 0
     bindings.DOWN()
-    assert((nav.memory.Alpha.top or 1)>top and nav.memory.Alpha.focus==5,"Down did not scroll past the last usable row")
+    assert((nav.memory.Alpha.offset or 0)>top and nav.memory.Alpha.focus==5,"Down did not scroll past the last usable row")
     nav.close()
     for i=60,6,-1 do kinds[i]=nil end
     -- The ask prompt keeps the arrow keys for mpv until Tab.

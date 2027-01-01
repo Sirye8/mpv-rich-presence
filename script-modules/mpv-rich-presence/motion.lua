@@ -15,6 +15,8 @@ local kinds={
     press={42,.60},     -- giving way to a click, and coming back
     slide={30,.72},     -- switches and segmented choices
     fade={30,1},        -- opacity
+    scroll={21,1},      -- a page under the wheel
+    bounce={24,.62},    -- the same page where it ends
 }
 local speeds={relaxed=.72,normal=1,fast=1.35}
 
@@ -36,6 +38,12 @@ return function(settings)
     function M.set(key,value)
         springs[key]=nil
         values[key]=value
+    end
+    -- Moves a value and where it is going by the same distance, when everything around it moved.
+    function M.shift(key,distance)
+        if values[key]==nil then return end
+        values[key]=values[key]+distance
+        if springs[key] then springs[key].to=springs[key].to+distance end
     end
     function M.clear(key) springs[key],values[key]=nil,nil end
     function M.active(key) return springs[key]~=nil end
