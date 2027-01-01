@@ -6,10 +6,11 @@ Every change, version by version. The [release notes](https://github.com/Sirye8/
 
 ### Panel
 
-- The panel, prompts and messages move at the refresh rate of your screen while a video plays. Before, mpv drew them only with a new video frame, which is 24 times a second for most films. While one of them is open, mpv now repeats each video frame to match the screen, whatever its rate, and stops shortly after the last one closes. The video keeps its speed and stays in sync, and hardware decoding stays on. If the graphics card can't keep up, the rate is lowered.
+- The panel, prompts and messages move at the refresh rate of your screen while a video plays. Before, mpv drew them only with a new video frame, which is 24 times a second for most films. While one of them is open, mpv now repeats each video frame to match the screen, whatever its rate, and stops shortly after the last one closes. The video keeps its speed and stays in sync, and hardware decoding stays on. If the computer can't keep up, or the video falls behind its sound, the rate is lowered.
 - The wheel, touchpad and scrollbar move the page smoothly instead of jumping from row to row. The same goes for dropdowns and long tooltips.
 - Pages with many covers scroll smoothly. Covers just outside the view are loaded before you reach them.
-- The panel opens faster after the first time. mpv used to load every font in your `fonts` folder again on each opening.
+- The panel opens faster, above all the first time after mpv starts. mpv used to load every font in your `fonts` folder again on each opening, and the panel waited for the video many times before it could move.
+- The blur moves, grows and fades together with the panel. Before, the blurred area could show by itself for a moment before the panel appeared and after it closed. What is inside the panel is now cut off at its edge while it grows.
 - After a short wait, an animation goes on from where it was instead of skipping ahead.
 
 ## v3.0
