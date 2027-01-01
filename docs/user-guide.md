@@ -159,6 +159,7 @@ If [mpv-aura-osd](https://github.com/Sirye8/mpv-aura-osd) runs in the same mpv, 
 
 - The panel and the prompts take mpv-aura-osd's colors, glass, font and motion, and change along with it. To keep your own theme, turn off **Follow mpv-aura-osd's look** under **Panel look**. The size of the panel always stays yours.
 - mpv-aura-osd gets the title, episode and cover of what's playing, so it doesn't have to look them up again. In a private session, and for a file or folder you hide or exclude, it only learns that the file is private. With Discord sharing off and no tracking either, nothing is looked up, so mpv-aura-osd gets no title.
+- A video you play from a torrent there is matched by its file name, like a file on your disk.
 - When you open a page from mpv-aura-osd's menu, going back from it returns there.
 
 Without mpv-aura-osd, the **Updates** page has **Get mpv-aura-osd**. It first shows the version, the size and where it comes from, and downloads it only after you confirm. Files you already have stay as they are, including an `aura.conf`. The page then lists what is left for you to do: mpv-aura-osd needs `osc=no` in `mpv.conf`, and other controls such as uosc have to be taken out of `scripts`.

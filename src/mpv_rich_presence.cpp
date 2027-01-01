@@ -217,6 +217,7 @@ static void describe_file(rich_presence_state& state, const std::string& disk)
     job->remote = state.scope_path.starts_with("stream-");
     job->seconds = get_mpv_double(state.mpv, "duration");
     job->name = get_mpv_string(state.mpv, "filename");
+    bool torrent = false;
     if (!job->remote)
     {
         job->path = state.scope_path;
@@ -231,9 +232,11 @@ static void describe_file(rich_presence_state& state, const std::string& disk)
         if (state.current_file_path.size() < 200 && std::regex_match(state.current_file_path, page)) job->page = state.current_file_path;
         job->channel = state.channel;
         job->live = job->seconds <= 0;
-        job->local_stream = is_loopback_url(state.current_file_path);
+        // mpv-aura-osd plays a file of a torrent under torrent://<hash>/<number>/<file name>.
+        torrent = state.current_file_path.starts_with("torrent://");
+        job->local_stream = torrent || is_loopback_url(state.current_file_path);
     }
-    if (job->remote || !job->video) job->title = state.media_title;
+    if (job->remote || !job->video) job->title = torrent && job->video ? job->name : state.media_title;
     if (!job->video)
     {
         job->track_title = state.track_title;
