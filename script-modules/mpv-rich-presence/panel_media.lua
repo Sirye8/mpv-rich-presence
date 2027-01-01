@@ -67,11 +67,22 @@ return function(options, modules, utils)
                     aside=true
                     send_film()
                     -- The glass is gone with the next picture on the screen. The screenshot is then taken on another
-                    -- thread of mpv, which needs a moment to begin.
-                    mp.add_timeout(.03,function()
-                        mp.add_timeout(.06,function() aside=false; send_film() end)
-                        mp.command(command)
-                    end)
+                    -- thread of mpv, and mpv-aura-osd waits a little first. The log of mpv says when it is done.
+                    local limit
+                    local function told(event)
+                        local text=event and event.text or ""
+                        if event and not text:match("^Screenshot: ") and not text:match("^Error writing screenshot") then return end
+                        if not aside then return end
+                        aside=false
+                        limit:kill()
+                        mp.unregister_event(told)
+                        mp.enable_messages("no")
+                        send_film()
+                    end
+                    mp.register_event("log-message",told)
+                    mp.enable_messages("info")
+                    limit=mp.add_timeout(2,function() told() end)
+                    mp.add_timeout(.07,function() mp.command(command) end)
                 end
             end
         end
