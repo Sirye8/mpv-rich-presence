@@ -168,6 +168,10 @@ ok, menu = pcall(function()
     options.pace=dofile(utils.join_path(modules,"pace.lua"))(options)
     dofile(utils.join_path(modules,"panel_media.lua"))(options,modules,utils)
     options.link=dofile(utils.join_path(modules,"link.lua"))(options)
+    local windowless=bundled and utils.join_path(directory,"runtime/pythonw.exe")
+    options.updates=dofile(utils.join_path(modules,"updates.lua"))(options,utils,
+        {interpreter,"-I",utils.join_path(modules,"updates.py")},directory,
+        windowless and interpreter==bundled and utils.file_info(windowless) and windowless or nil)
     local sheet = dofile(utils.join_path(modules,"sheet.lua"))
     local help = dofile(utils.join_path(modules,"menu_help.lua"))
     options.save_look=function(values)

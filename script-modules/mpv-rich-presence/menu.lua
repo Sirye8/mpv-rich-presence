@@ -3,7 +3,7 @@ local here=debug.getinfo(1,"S").source:match("^@(.*[/\\])") or ""
 local make_home,make_theme=dofile(here.."home.lua"),dofile(here.."theme.lua")
 
 return function(make_sheet, send, options, help)
-    local sections={"AniList","Last.fm","Appearance","Recognition & folders","Privacy & windows","Panel look","Saved data","Diagnostics"}
+    local sections={"AniList","Last.fm","Appearance","Recognition & folders","Privacy & windows","Panel look","Saved data","Updates","Diagnostics"}
     local home
     -- The page holds both sites. Its key stays "AniList", because saved settings and older releases use it.
     local function page_name(page) return page=="AniList" and "Anime lists" or page=="Match evidence" and "Why this match" or page end
@@ -2298,6 +2298,72 @@ return function(make_sheet, send, options, help)
                     end)
                 end
             end
+        elseif page=="Updates" then
+            local updates,look=options.updates,snap.panel_options or {}
+            local info,build=updates and updates.info or {},options.build_info or {}
+            local newer,ready=info.latest or "",info.ready or ""
+            local function megabytes(size) return (size or 0)>0 and string.format("%.0f MB",math.max(1,size/1048576)) or nil end
+            row("Installed version   "..(build.version and "v"..build.version or "Built from source"),nil,false,nil,"Installed version")
+            if updates then
+                -- A row keeps its place while it works, so that a second Enter doesn't land on the next one.
+                local busy,doing=updates.busy,updates.doing or ""
+                local function when_free(fn) return function() if not updates.busy then fn() end end end
+                if ready~="" then
+                    state_row("Update","v"..ready.." is installed when mpv closes","ok")
+                    row("Don't install it",when_free(function() updates.run("cancel") end))
+                elseif newer~="" then
+                    state_row("Update","v"..newer.." is out","warn")
+                    row(doing=="install" and "Downloading v"..newer.."…"
+                        or "Install v"..newer..(megabytes(info.size) and " ("..megabytes(info.size)..")" or ""),
+                        when_free(function() updates.install() end),true,nil,"Install update")
+                end
+                if newer~="" then link("What's new","https://github.com/Sirye8/mpv-rich-presence/releases/tag/v"..newer,"The release notes.","Release notes") end
+                local checked=(info.checked or 0)>0 and os.date("%d %b, %H:%M",math.floor(info.checked)) or "Not yet"
+                row("Check now   "..((doing=="check" or doing=="auto") and busy or checked=="Not yet" and "Not checked yet" or "Last "..checked),
+                    build.version and when_free(function() updates.run("check") end) or nil,false,nil,"Check now")
+                if info.error then row(info.error,nil,false,nil,"Update error") end
+                if (info.failed or "")~="" then
+                    state_row("Last update","v"..info.failed.." failed, your version was kept","warn")
+                end
+                heading("By itself")
+                switch("Check for updates",look.update_check~=false,function()
+                    keep_look({update_check=look.update_check==false}); refresh()
+                end)
+                if look.update_check~=false then
+                    switch("Install updates by itself",look.update_auto==true,function()
+                        keep_look({update_auto=look.update_auto~=true}); refresh()
+                        if look.update_auto and newer~="" and ready=="" then updates.install() end
+                    end)
+                end
+                if updates.added then
+                    heading("More for mpv")
+                    state_row("mpv-aura-osd","Installed","ok")
+                    for _,name in ipairs(updates.added.others or {}) do row("Then take "..name.." out of scripts",nil,false,nil,"Left to do") end
+                    if mp.get_property("osc")~="no" then row("Then add osc=no to mpv.conf",nil,false,nil,"Left to do osc") end
+                    row("It starts the next time you open mpv",nil,false,nil,"Starts later")
+                elseif updates.companion_missing() then
+                    heading("More for mpv")
+                    row("Get mpv-aura-osd"..(doing:find("companion",1,true) and "   "..busy or ""),when_free(function()
+                        updates.run("companion",function(found)
+                            local other=found.companion
+                            if found.error or not other then return end
+                            if not other.available then return notice("mpv-aura-osd has no release yet.") end
+                            if not ui.open or ui.page~="Updates" then return end
+                            confirm("Download mpv-aura-osd v"..other.version..(megabytes(other.size) and " ("..megabytes(other.size)..")" or "")
+                                .." from github.com/Sirye8/mpv-aura-osd into your mpv folder? It is another look for mpv's controls and"
+                                .." starts the next time you open mpv. It needs osc=no in mpv.conf and no other controls such as uosc."
+                                .." You change those yourself. Files you already have stay as they are.",function()
+                                updates.run("get-companion",function(done)
+                                    local now=done.companion
+                                    if not now or not now.installed then return notice(done.error or "mpv-aura-osd could not be installed.") end
+                                    updates.added=now
+                                    refresh()
+                                end)
+                            end)
+                        end)
+                    end),false,nil,"Get mpv-aura-osd")
+                end
+            else row("Updates aren't available here",nil,false) end
         elseif page=="Diagnostics" then
             local build=options.build_info or {}
             local release="v"..(build.version or snap.version or "dev")
@@ -2354,6 +2420,11 @@ return function(make_sheet, send, options, help)
         ui=function() return ui end,snap=function() return snap end,save_options=save_options,
         keep_look=function(values) keep_look(values) end,reset_look=function(...) reset_look(...) end,
         theme_name=function() return options.link and options.link.look(snap.panel_options) and "mpv-aura-osd" or theme_names[themes.settings(snap.panel_theme).preset] end,
+        update_state=function()
+            local info=options.updates and options.updates.info or {}
+            return (info.ready or "")~="" and "v"..info.ready.." ready" or (info.latest or "")~="" and "v"..info.latest.." is out"
+                or (options.build_info or {}).version and "v"..options.build_info.version or nil
+        end,
         request=function(action,fields) request(action,fields); refresh() end,
         apply=function(category,values) request("apply",{category=category,values=values,scope="global"}); refresh() end})
     -- What a new place, size or zoom changes at once, before the plugin has answered.

@@ -615,6 +615,54 @@ local function verify()
     find("Panel look","Magnetic").run()
     assert(applied.values.magnetic==false)
     assert(not find("Panel look","Follow mpv-aura-osd's look"),"mpv-aura-osd was offered without running")
+    -- Updates: what is out, the two switches, and mpv-aura-osd only while it is missing.
+    assert(find("Updates","Updates aren't available here") and not find("Updates","Get mpv-aura-osd"))
+    local asked,missing,answers,pages={},true,{},{}
+    local updates={info={version="3.2",latest="3.3",size=36*1048576,ready="",checked=1000},
+        install=function() asked[#asked+1]="install" end,companion_missing=function() return missing end}
+    updates.run=function(command,done) asked[#asked+1]=command; if done then done(answers[command]) end end
+    local with_updates
+    dofile(modules.."/menu.lua")(function(value)
+        with_updates=value
+        local panel={open=true,page="Updates",memory={},draw=function() end,text_columns=function() return 38 end,
+            tile_columns=function() return 2 end,toast=function(text) pages.said=text end}
+        panel.push=function(page) pages[#pages+1]=page; panel.page=page end
+        panel.back=function() panel.page="Updates" end
+        return panel
+    end,function(req) if req.action=="apply" then applied=req end end,
+        {tmdb_key="",acoustid_key="",updates=updates,build_info={version="3.2"},open_url=function() end},help).update({session=8,panel_options={}})
+    local function at(id,page) for _,row in ipairs(with_updates.rows(page or "Updates")) do if row.id==id then return row end end end
+    for _,row in ipairs(with_updates.rows("Updates")) do
+        assert(row.heading or type(row.tip)=="string" or type(row.tip)=="table" and row.tip.options,"No usable help for "..tostring(row.id))
+    end
+    assert(at("Install update").label=="Install v3.3 (36 MB)")
+    at("Install update").run(); assert(asked[1]=="install")
+    assert(at("Check for updates").toggle and not at("Install updates by itself").toggle)
+    at("Install updates by itself").run()
+    assert(applied.category=="panel-options" and applied.values.update_auto==true and asked[2]=="install")
+    updates.info.ready="3.3"
+    assert(not at("Install update") and at("Don't install it"))
+    -- Busy rows stay where they are, so a second Enter can't reach the next one, and nothing runs twice.
+    updates.busy,updates.doing="Checking…","check"
+    local before=#asked
+    at("Don't install it").run(); at("Check now").run(); at("Get mpv-aura-osd").run()
+    assert(#asked==before and at("Check now").label=="Check now   Checking…")
+    updates.busy,updates.doing=nil,nil
+    at("Check for updates").run()
+    assert(applied.values.update_check==false and not at("Install updates by itself"))
+    -- Nothing is downloaded before it was confirmed.
+    answers.companion={companion={available=false}}
+    asked={}; at("Get mpv-aura-osd").run()
+    assert(#asked==1 and #pages==0)
+    answers.companion={companion={available=true,version="1.0",size=3*1048576}}
+    answers["get-companion"]={companion={installed=true,others={"uosc"}}}
+    at("Get mpv-aura-osd").run()
+    assert(pages[1]=="Confirm" and asked[#asked]=="companion","It was installed without asking")
+    at("Confirm","Confirm").run()
+    assert(asked[#asked]=="get-companion")
+    assert(at("mpv-aura-osd").label=="mpv-aura-osd   Installed" and at("Left to do").label=="Then take uosc out of scripts")
+    missing,updates.added=false,nil
+    assert(not at("Get mpv-aura-osd") and not at("mpv-aura-osd"))
     -- Card edits are saved as they are made, and shown at once without waiting for the plugin.
     find("Card text","Release group").run()
     assert(applied.category=="appearance" and applied.scope=="global" and applied.values.group==false and not applied.replace)
@@ -1380,7 +1428,7 @@ local function verify()
         local first=item("row:Sharing")
         drag("row:Scrobbling","row:Sharing")
         assert(math.abs(item("row:Scrobbling").x-first.x)<1 and item("row:Sharing").x>first.x,"The tile did not take the place it was dropped on")
-        assert(#values.home_order==17,"The whole order was not saved")
+        assert(#values.home_order==18,"The whole order was not saved")
         drag("row:Block Quick switches","row:Block Now playing")
         assert(item("row:Block Quick switches").y<item("row:Block Now playing").y,"The block did not move")
         -- What was dragged stays selected, and the keys and buttons work on it.

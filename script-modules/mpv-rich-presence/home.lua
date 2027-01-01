@@ -2,7 +2,7 @@
 -- The panel's first page: search, the current file, quick switches and the sections.
 return function(menu)
     local glyphs={AniList="list",["Last.fm"]="music",Appearance="look",["Recognition & folders"]="search",
-        ["Privacy & windows"]="shield",["Panel look"]="sliders",["Saved data"]="data",Diagnostics="pulse"}
+        ["Privacy & windows"]="shield",["Panel look"]="sliders",["Saved data"]="data",Updates="update",Diagnostics="pulse"}
     -- Pages search looks through, besides the sections. The path is opened on the way, so Back works as usual.
     local inner={Accounts={"AniList"},["Pending updates"]={"AniList"},["Recent scrobbles"]={"Last.fm"},
         ["Card text"]={"Appearance"},["Artwork & badge"]={"Appearance"},["Card buttons"]={"Appearance"},
@@ -210,6 +210,7 @@ return function(menu)
             return names[1]==names[2] and names[1] or #names>0 and table.concat(names," · ") or "Not connected"
         elseif page=="Last.fm" then return lastfm.expired and "Needs reconnecting" or lastfm.name or "Not connected"
         elseif page=="Panel look" then return menu.theme_name()
+        elseif page=="Updates" then return menu.update_state()
         elseif page=="Privacy & windows" then return snap.private and "Private session" or nil end
     end
 
