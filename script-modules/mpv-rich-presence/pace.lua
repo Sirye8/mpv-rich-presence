@@ -35,7 +35,8 @@ return function(options)
         end)
     end
 
-    local function number(name) return tonumber(mp.get_property_number(name,0)) or 0 end
+    -- Only the first answer: mpv adds an error text when there is none, such as the sound of a silent video.
+    local function number(name) return tonumber((mp.get_property_number(name,0))) or 0 end
     local function value(name) return tonumber((M.get(name))) or 0 end
     -- Seconds the graphics card needs for a video frame. mpv takes a while to tell, so it is asked before
     -- something opens.

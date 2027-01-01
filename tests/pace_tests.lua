@@ -10,7 +10,7 @@ local function verify()
     end
     mp={
         get_property=function(name) return props[name] end,
-        get_property_number=function(name,default) return props[name] or default end,
+        get_property_number=function(name,default) if props[name]==nil then return default,"property unavailable" end return props[name] end,
         -- mpv answers with nothing and an error text for a value it doesn't have.
         get_property_native=function(name) if props[name]==nil or props[name]=="missing" then return nil,"property unavailable" end return props[name] end,
         observe_property=function(name,_,fn) observers[name]=observers[name] or {}; table.insert(observers[name],fn) end,
