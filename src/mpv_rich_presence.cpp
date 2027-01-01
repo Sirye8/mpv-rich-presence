@@ -1145,7 +1145,12 @@ static void handle_client_message(rich_presence_state& state, mpv_event_client_m
     }
 
     if (is_enabled_prev.has_value() && state.is_enabled.has_value() && state.is_enabled != is_enabled_prev)
-        mpv_show(state.mpv, std::format("Rich presence {}", *state.is_enabled ? "enabled" : "disabled"));
+    {
+        const auto text = std::format("Rich presence {}", *state.is_enabled ? "enabled" : "disabled");
+        // mpv-aura-osd shows messages in its own style. Without it, or if it doesn't take this one, mpv does.
+        const char* say[] { "script-message-to", "aura", "say", text.c_str(), "", nullptr };
+        if (!state.linked || mpv_command(state.mpv, say) < 0) mpv_show(state.mpv, text);
+    }
 }
 
 static std::string get_audio_artist(mpv_handle* mpv)
