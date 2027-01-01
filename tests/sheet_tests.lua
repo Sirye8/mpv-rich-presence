@@ -614,7 +614,7 @@ local function verify()
     assert(applied.values.lift==false)
     find("Panel look","Magnetic").run()
     assert(applied.values.magnetic==false)
-    assert(not find("Panel look","Follow Aura's look"),"Aura was offered without running")
+    assert(not find("Panel look","Follow mpv-aura-osd's look"),"mpv-aura-osd was offered without running")
     -- Card edits are saved as they are made, and shown at once without waiting for the plugin.
     find("Card text","Release group").run()
     assert(applied.category=="appearance" and applied.scope=="global" and applied.values.group==false and not applied.replace)

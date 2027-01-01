@@ -135,11 +135,11 @@ mpv normally draws the panel only when the video has a new frame. To keep it smo
 
 If [mpv-aura-osd](https://github.com/Sirye8/mpv-aura-osd) runs in the same mpv, the two work together without any setup. Each works the same as before without the other, and nothing about the link shows then.
 
-- The panel and the prompts take Aura's colors, glass, font and motion, and change along with it. To keep your own theme, turn off **Follow Aura's look** under **Panel look**. The size of the panel always stays yours.
-- Aura gets the title, episode and cover of what's playing, so it doesn't have to look them up again. In a private session, and for a file or folder you hide or exclude, it only learns that the file is private. With Discord sharing off and no tracking either, nothing is looked up, so Aura gets no title.
-- When you open a page from Aura's menu, going back from it returns there.
+- The panel and the prompts take mpv-aura-osd's colors, glass, font and motion, and change along with it. To keep your own theme, turn off **Follow mpv-aura-osd's look** under **Panel look**. The size of the panel always stays yours.
+- mpv-aura-osd gets the title, episode and cover of what's playing, so it doesn't have to look them up again. In a private session, and for a file or folder you hide or exclude, it only learns that the file is private. With Discord sharing off and no tracking either, nothing is looked up, so mpv-aura-osd gets no title.
+- When you open a page from mpv-aura-osd's menu, going back from it returns there.
 
-The covers Aura shows are saved in `scripts/mpv-rich-presence/covers`. The newest 200 are kept, and clearing all caches or **Reset everything** removes them.
+The covers mpv-aura-osd shows are saved in `scripts/mpv-rich-presence/covers`. The newest 200 are kept, and clearing all caches or **Reset everything** removes them.
 
 ## Recognize media
 

@@ -50,6 +50,7 @@ return function(make_sheet, options)
         for key,value in pairs({compact=true,sections={},layer=layer,scale=options.menu_scale,
             animate=options.menu_animations,covers=options.covers and {show=function(list) options.covers.show(list,model.name) end},
             blur_works=options.blur_works,glass=options.glass,pace=options.pace,moved=function() if options.link then options.link.moved() end end,
+        above=function() return options.link and options.link.layer() or 0 end,
             theme=function() return options.panel_theme and options.panel_theme(theme,look,around) end,
             motion=function() return options.motion_of and options.motion_of(look) end,
             avoid=function() return options.panel_bounds and options.panel_bounds() end,

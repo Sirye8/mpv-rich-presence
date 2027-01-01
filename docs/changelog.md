@@ -4,8 +4,8 @@ Every change, version by version. The [release notes](https://github.com/Sirye8/
 
 ## Unreleased
 
-- Works together with [mpv-aura-osd](https://github.com/Sirye8/mpv-aura-osd) when both run. The panel and prompts follow its colors, glass, font and motion, and Aura shows the title and cover found here. **Follow Aura's look** under **Panel look** turns the first part off. It only shows while Aura runs. See [Together with mpv-aura-osd](user-guide.md#together-with-mpv-aura-osd).
-- Private sessions and hidden or excluded files stay private from Aura too.
+- Works together with [mpv-aura-osd](https://github.com/Sirye8/mpv-aura-osd) when both run. The panel and prompts follow its colors, glass, font and motion, and mpv-aura-osd shows the title and cover found here. **Follow mpv-aura-osd's look** under **Panel look** turns the first part off. It only shows while mpv-aura-osd runs. See [Together with mpv-aura-osd](user-guide.md#together-with-mpv-aura-osd).
+- Private sessions and hidden or excluded files stay private from mpv-aura-osd too.
 - With no file open, or in a song without a cover, the panel is less transparent, because mpv can't blur anything behind it then.
 
 ## v3.1

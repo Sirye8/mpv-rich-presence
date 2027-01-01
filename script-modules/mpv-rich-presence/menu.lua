@@ -1050,7 +1050,7 @@ return function(make_sheet, send, options, help)
             -- Only there while mpv-aura-osd runs as well.
             local following=options.link and options.link.look(look)
             if options.link and options.link.present() then
-                switch("Follow Aura's look",following~=nil,function() keep_look({follow_aura=following==nil}); refresh() end)
+                switch("Follow mpv-aura-osd's look",following~=nil,function() keep_look({follow_aura=following==nil}); refresh() end)
             end
             if not following then
                 local config=themes.settings(snap.panel_theme)
@@ -2353,7 +2353,7 @@ return function(make_sheet, send, options, help)
     home=make_home({sections=sections,page_name=page_name,rows=rows,pick=pick,pick_title=options.pick_title,help=function(key) return help(key) end,notice=notice,
         ui=function() return ui end,snap=function() return snap end,save_options=save_options,
         keep_look=function(values) keep_look(values) end,reset_look=function(...) reset_look(...) end,
-        theme_name=function() return options.link and options.link.look(snap.panel_options) and "Aura" or theme_names[themes.settings(snap.panel_theme).preset] end,
+        theme_name=function() return options.link and options.link.look(snap.panel_options) and "mpv-aura-osd" or theme_names[themes.settings(snap.panel_theme).preset] end,
         request=function(action,fields) request(action,fields); refresh() end,
         apply=function(category,values) request("apply",{category=category,values=values,scope="global"}); refresh() end})
     -- What a new place, size or zoom changes at once, before the plugin has answered.
@@ -2383,7 +2383,8 @@ return function(make_sheet, send, options, help)
         end,
         density=function() return (snap.panel_options or {}).density end,motion=function() return options.motion_of(snap.panel_options or {}) end,above=options.prompt_bounds,
         resume=function() return (snap.panel_options or {}).resume==true end,rows=rows,refresh=refresh,notice=notice,scale=options.menu_scale,
-        avatar=options.avatar,backdrop=options.backdrop,glass=options.glass,pace=options.pace,moved=function() if options.link then options.link.moved() end end,blur_works=options.blur_works,theme=panel_theme,card_images=options.card_images,covers=options.covers,
+        avatar=options.avatar,backdrop=options.backdrop,glass=options.glass,pace=options.pace,moved=function() if options.link then options.link.moved() end end,
+        above=function() return options.link and options.link.layer() or 0 end,blur_works=options.blur_works,theme=panel_theme,card_images=options.card_images,covers=options.covers,
         -- Now playing and the card editing pages show the outgoing card.
         card_preview=function(page)
             local card=snap.card or {}

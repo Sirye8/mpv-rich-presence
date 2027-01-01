@@ -121,7 +121,10 @@ return function(options)
         local given=options.link and options.link.look(look)
         if not given then return end
         local start=seen[who] or {}
-        return {preset="aura",method="frosted",blur=given.blur,strength=given.strength,opacity=given.opacity,
+        -- Its glass holds down a bright video, which the one here does less. So a low opacity is raised to where text
+        -- stays readable, but a lower one still gives a clearer panel.
+        local opacity=given.blur and given.opacity<68 and 58+given.opacity*10/68 or given.opacity
+        return {preset="aura",method="frosted",blur=given.blur,strength=given.strength,opacity=opacity,
             background=background_fade(given.background,start[1]),accent=accent_fade(given.accent,start[2])},given
     end
 

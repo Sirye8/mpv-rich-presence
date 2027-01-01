@@ -225,7 +225,7 @@ return function(model)
             local frame,last=frames[name],groups[#groups]
             if frame and frame.text~="" then
                 if last and last.w==frame.w and last.h==frame.h then last[#last+1]=frame.text
-                else groups[#groups+1]={w=frame.w,h=frame.h,z=i+(model.compact and (model.layer or 10) or 0),frame.text} end
+                else groups[#groups+1]={w=frame.w,h=frame.h,z=i+(model.compact and (model.layer or 10) or 0)+(model.above and model.above() or 0),frame.text} end
             end
         end
         if model.glass and mp.command_native_async then

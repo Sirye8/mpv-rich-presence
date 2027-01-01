@@ -25,11 +25,12 @@ local function verify()
     end
 
     -- Alone there is nothing to follow, and a look without the link doesn't count.
-    assert(not link.present() and not link.look({}))
+    assert(not link.present() and not link.look({}) and link.layer()==0)
     look(given())
     assert(not link.present(),"A look was followed without mpv-aura-osd")
     here({version=1,name="aura"})
     assert(link.present() and redrawn>0)
+    assert(link.layer()>=2000,"The panel stayed behind mpv-aura-osd")
     local now_look=link.look({})
     assert(now_look.accent=="7CE0A0" and now_look.motion=="calm" and now_look.speed==1.5)
     assert(not link.look({follow_aura=false}) and link.present(),"The switch did not stop it")
@@ -51,6 +52,9 @@ local function verify()
     local colors=themes.colors(nil,{accent="theme"},{})
     assert(colors.accent=="A0E07C" and colors.ink=="0C1408","The colors of the look were not used: "..tostring(colors.accent))
     assert(colors.radius==12 and colors.shadow==.5 and colors.font=="Aura Inter")
+    assert(colors.opacity==.72)
+    look(given({opacity=34}))
+    assert(math.abs(themes.colors(nil,{accent="theme"},{}).opacity-.63)<.001,"Clear glass was not kept readable")
     look(given({accent="FF9EC8"}))
     themes.colors(nil,{accent="theme"},{})
     now=now+.15
