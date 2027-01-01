@@ -400,10 +400,18 @@ local function line(ass,x,y,r,b,color,opacity,radius,thick,tags)
 end
 
 -- The same as a shape with a hole. libass takes away a part of a border that lies on its own shape.
-local function ring(ass,x,y,r,b,color,opacity,radius,tags)
+-- Each part of a panel has the same outlines, so they are made once.
+local function outlines(x,y,r,b,radius)
+    local body,ring=assdraw.ass_new(),assdraw.ass_new()
+    for _,ass in ipairs({body,ring}) do ass:draw_start(); ass:round_rect_cw(x,y,r,b,radius) end
+    ring:round_rect_ccw(x+1,y+1,r-1,b-1,math.max(0,radius-1))
+    body:draw_stop(); ring:draw_stop()
+    return body.text,ring.text
+end
+local function fill(ass,shape,color,opacity,tags)
     ass:new_event(); ass:an(7); ass:pos(0,0)
-    ass:append(string.format("{\\shad0\\bord0\\1c&H%s&\\1a&H%s&%s}",color,alpha(opacity),tags or ""))
-    ass:draw_start(); ass:round_rect_cw(x,y,r,b,radius); ass:round_rect_ccw(x+1,y+1,r-1,b-1,math.max(0,radius-1)); ass:draw_stop()
+    ass:append(string.format("{\\shad0\\bord0\\1c&H%s&\\1a&H%s&%s}",color,alpha(opacity),tags))
+    ass:append(shape)
 end
 
 -- A panel in the glass of mpv-aura-osd: its tint, the line along its edge, and a flat layer that keeps text calm,
@@ -412,12 +420,13 @@ end
 local function glass(ass,x,y,r,b,radius,g,opacity,flat,live,cover)
     if opacity<=.002 or r-x<1 or b-y<1 then return end
     radius=math.max(0,math.min(radius,(r-x)/2,(b-y)/2))
-    local solid=g.mode=="solid"
-    if not live and g.shadow>0 then
-        box(ass,x-1,y+3,r+1,b+5,"000000",.3*g.shadow*opacity,radius+1,nil,nil,"\\blur7")
+    -- On the way to clear glass the shadow of the shader turns into this one.
+    local drop=live and not cover and g.drop or g.shadow
+    if drop>0 then
+        box(ass,x-1,y+3,r+1,b+5,"000000",.3*drop*opacity,radius+1,nil,nil,"\\blur7")
     end
     if not live or cover then
-        box(ass,x,y,r,b,solid and g.solid or g.flat,(solid and 1 or math.max(cover or .62,g.body_bottom))*opacity,radius)
+        box(ass,x,y,r,b,g.flat,math.max(cover or 0,g.dense)*opacity,radius)
         line(ass,x,y,r,b,"FFFFFF",(g.rim_top+g.rim_bottom)/2*opacity,radius,1)
         return
     end
@@ -432,6 +441,7 @@ local function glass(ass,x,y,r,b,radius,g,opacity,flat,live,cover)
     local steps=math.max(2,math.min(12,math.floor((b-y)/14)))
     local rim=mix(g.flat_parts,{255,255,255},1-flat)
     local from=math.floor(y)-2
+    local inside,edge=outlines(x,y,r,b,radius)
     for i=1,steps do
         local part=(i-.5)/steps
         local to=i==steps and math.ceil(b)+2 or math.floor(y+(b-y)*i/steps+.5)
@@ -440,8 +450,8 @@ local function glass(ass,x,y,r,b,radius,g,opacity,flat,live,cover)
         local whole=1-(1-body)*(1-flat)
         local tint=mix(g.top_parts,g.bottom_parts,part)
         if whole>0 then tint=mix(tint,g.flat_parts,flat/whole) end
-        box(ass,x,y,r,b,hex(tint),whole*opacity,radius,nil,nil,clip)
-        ring(ass,x,y,r,b,hex(rim),(g.rim_top+(g.rim_bottom-g.rim_top)*part)*opacity,radius,clip)
+        fill(ass,inside,hex(tint),whole*opacity,clip)
+        fill(ass,edge,hex(rim),(g.rim_top+(g.rim_bottom-g.rim_top)*part)*opacity,clip)
         from=to
     end
 end

@@ -4,6 +4,7 @@ local ok_input, input = pcall(require, "mp.input")
 local here = debug.getinfo(1,"S").source:match("^@(.*[/\\])") or ""
 local D = dofile(here.."draw.lua")
 local make_motion = dofile(here.."motion.lua")
+local make_morph = dofile(here.."morph.lua")
 local make_frame = dofile(here.."frame.lua")
 local make_typing = dofile(here.."typing.lua")
 local default_theme,utf8_char,escape,advance,measure,display,fit=D.theme,D.char,D.escape,D.advance,D.measure,D.display,D.fit
@@ -70,8 +71,15 @@ return function(model)
         local base = ask("osd-scale-by-window",true)==false
             and (tonumber(ask("display-hidpi-scale",1)) or 1) or h/740
         -- With the look of mpv-aura-osd everything is as large as there.
-        local look=model.theme and model.theme()
-        local factor = (look and look.twin and look.scale or math.max(.76, math.min(base, 2.4))) * (model.scale or 1) * frame.zoom()
+        ui.dress()
+        base = theme.twin and theme.scale or math.max(.76, math.min(base, 2.4))
+        if ui.turned then
+            -- The other look can have another size in this window.
+            ui.turned=nil
+            motion.set("grow",(ui.base or base)/base); motion.to("grow",1,"morph",.001)
+        end
+        ui.base=base
+        local factor = base * motion.get("grow",1) * (model.scale or 1) * frame.zoom()
         factor = math.min(factor, w/300, h/380)
         return w/factor,h/factor,factor
     end
@@ -86,7 +94,7 @@ return function(model)
     end
 
     -- Another look can bring its own corners. What is inside gets smaller ones.
-    local function metrics()
+    local function metrics(theme)
         local m=plain_metrics()
         if theme.twin then
             local s,small=theme.sizes,model.compact or model.density and model.density()=="compact"
@@ -97,6 +105,93 @@ return function(model)
         end
         if theme.radius then m.shell,m.radius=theme.radius,math.min(m.radius,theme.radius*.7) end
         return m
+    end
+
+    -- The look on the screen. A change of it, and of the density, the zoom or the size of the card, moves there from
+    -- what is shown at that moment. What has no way in between changes while it can't be seen: the font and the whole
+    -- kind of look while the words are faded out, and another blur while the panel is dense.
+    local look,worn=make_morph(motion.advance),{}
+    function ui.undress() look.forget(); worn={} end
+    function ui.dress()
+        local goal=model.theme and model.theme() or default_theme
+        local pull=motion.spring("morph")
+        local density,zoom=model.density and model.density() or "",frame.wanted_zoom()
+        local card=model.card_scale and model.card_scale() or 1
+        local seed
+        local function wear() worn.font,worn.method,worn.blur,worn.strength=goal.font,goal.method,goal.blur,goal.strength end
+        local function bring(key,to,from) if not motion.has(key) then motion.set(key,from) end; motion.to(key,to,"fade",.01) end
+        local function gone()
+            if motion.target("words",1)~=0 then bring("words",0,1) end
+            return motion.get("words",1)<=.12
+        end
+        if not worn.goal or not layout or not pull then
+            if worn.goal and worn.goal~=goal then ui.again=true end
+            wear(); pull=nil
+            motion.clear("words"); motion.clear("veil"); motion.clear("grow")
+        elseif (worn.goal.twin or false)~=(goal.twin or false) then
+            if gone() then
+                local was=look.value().theme
+                if goal.twin then
+                    local color=was.black
+                    local parts={tonumber(color:sub(1,2),16),tonumber(color:sub(3,4),16),tonumber(color:sub(5,6),16)}
+                    seed={theme={glass={top_parts=parts,bottom_parts=parts,flat_parts=parts,flat=color,
+                        body_top=was.opacity,body_bottom=was.opacity,dense=was.opacity,menu=0},strength={soft=was.blur and 1 or 0}}}
+                else
+                    local glass=was.glass
+                    seed={theme={black=glass.flat,opacity=1-(1-(glass.body_top+glass.body_bottom)/2)*(1-glass.menu)}}
+                end
+                wear(); ui.turned,ui.again=true,true
+                bring("words",1,0)
+            else goal=worn.goal end
+        else
+            if goal.font~=worn.font then
+                if gone() then worn.font,ui.again=goal.font,true end
+            elseif motion.target("words",1)~=1 then bring("words",1,0) end
+            if goal.twin then worn.method,worn.blur=goal.method,goal.blur
+            elseif goal.method~=worn.method or goal.blur~=worn.blur then
+                if motion.target("veil")~=1 then bring("veil",1,0) end
+                if motion.get("veil")>=.9 then worn.method,worn.blur,ui.again=goal.method,goal.blur,true end
+            elseif motion.target("veil")~=0 then bring("veil",0,0) end
+            if goal.method==worn.method then worn.strength=goal.strength end
+        end
+        if goal~=worn.goal or density~=worn.density or zoom~=worn.zoom or card~=worn.card or not pull then
+            -- Another window size is followed at once, and only that.
+            local sized=worn.goal and worn.goal.sized==goal.sized and worn.goal.scale~=goal.scale
+            look.aim({theme=goal,m=metrics(goal),zoom=zoom,card=card},pull,seed,
+                function(name) return sized and (name=="theme.scale" or name=="theme.strength.scale") end)
+            worn.goal,worn.density,worn.zoom,worn.card=goal,density,zoom,card
+        end
+        local now=look.value()
+        theme,ui.card_scale,frame.shown=now.theme,now.card,now.zoom
+        local veil=motion.get("veil")
+        if look.moving() or veil>0 or worn.font~=goal.font or worn.method~=goal.method or worn.blur~=goal.blur then
+            local own={}
+            for key,value in pairs(theme) do own[key]=value end
+            theme=own
+            theme.font,theme.method,theme.blur=worn.font,worn.method,worn.blur
+            if theme.twin then theme.blur=theme.strength.soft>.002
+            else
+                if worn.method~=goal.method then theme.strength=worn.strength end
+                theme.opacity=theme.opacity+(math.max(theme.opacity,.97)-theme.opacity)*veil
+            end
+            if theme.blur~=ui.blurred then ui.again=true end
+        elseif theme.blur~=ui.blurred then ui.again=true end
+        D.update_font(theme.font,theme.twin and theme.sizes or nil)
+        if motion.any() or look.moving() then ui.wake() end
+    end
+    -- Moves the look by the time that passed, and lays everything out again when a size moved.
+    local function morph(dt)
+        if motion.active("grow") then ui.again=true end
+        if not look.moving() then return end
+        local pull,damping=motion.spring("morph")
+        if not pull then worn.goal=nil; ui.again=true; return end
+        local _,sizes=look.step(dt,pull,damping,function(name)
+            return name:find("^m%.") or name:find("^theme%.sizes") or name=="theme.scale" or name=="zoom" or name=="card"
+        end)
+        stale=true
+        if sizes then ui.again=true end
+        -- What is under the pointer can be something else now.
+        if not look.moving() then ui.settling,ui.again=true,true end
     end
 
     local function columns(w,h)
@@ -134,13 +229,13 @@ return function(model)
         local w,h = dimensions()
         if not w then return end
         local left,right = columns(w,h)
-        return math.max(3,math.min(8,math.floor((right-left-2*metrics().edge+8)/88)))
+        return math.max(3,math.min(8,math.floor((right-left-2*metrics(theme).edge+8)/88)))
     end
     function ui.text_columns(size)
         local w,h = dimensions()
         if not w then return 72 end
         local left,right = columns(w,h)
-        return math.max(3,math.floor((right-left-2*metrics().edge-16)/((size or 15)*.44)))
+        return math.max(3,math.floor((right-left-2*metrics(theme).edge-16)/((size or 15)*.44)))
     end
 
     -- Where the parts of a row with several controls go, and how tall they are together.
@@ -983,8 +1078,8 @@ return function(model)
         if (editing and editing.dialog) or not layout then return end
         local open=motion.get("shell")
         if open<=0 and not motion.active("shell") then return end
-        if follow() and ui.open and not ui.hidden then ui.draw(); return end
-        theme=model.theme and model.theme() or default_theme
+        ui.dress()
+        if (follow() or ui.again) and ui.open and not ui.hidden then ui.draw(ui.again); return end
         draw_shell(open)
         measure_flight()
         local shell=math.max(0,math.min(1,(open-.45)/.5))
@@ -1001,6 +1096,7 @@ return function(model)
             images=shell*math.max(0,math.min(1,(filled-.70)/.26))
             if open<1 or model.compact then shell=images end
         end
+        shell=shell*math.max(0,math.min(1,motion.get("words",1)))
         local content=shell*math.max(0,math.min(1,motion.get("page",1)))
         local offset=layout.direction*(1-motion.get("page",1))*(theme.twin and 46 or 14)
         seat_all()
@@ -1184,7 +1280,9 @@ return function(model)
     local function tick()
         local now = mp.get_time()
         -- After a wait, things go on from where they were instead of jumping ahead.
-        motion.step(math.max(0,math.min(now-(last_tick or now),starting and 1/60 or .05)))
+        local dt=math.max(0,math.min(now-(last_tick or now),starting and 1/60 or .05))
+        morph(dt)
+        motion.step(dt)
         starting=false
         leaning=false
         last_tick=now
@@ -1224,7 +1322,7 @@ return function(model)
 
     local beat
     function animate(going)
-        if animation_timer or not (leaning or motion.any() or marquee and not marquee.done) then return end
+        if animation_timer or not (leaning or motion.any() or look.moving() or marquee and not marquee.done) then return end
         -- One picture for every refresh of the display. A late one does not push the next ones back.
         local now=mp.get_time()
         local period=1/(model.pace and model.pace.rate() or 60)
@@ -1600,10 +1698,12 @@ return function(model)
         go("focus",shown,"fade",shown)
     end
 
-    function ui.draw()
+    -- Again is for the same rows in another size.
+    function ui.draw(again)
         if not ui.open or ui.hidden or (editing and editing.dialog) then return end
         local small=model.small and model.small(ui.page)
-        local rows=small and {} or model.rows(ui.page)
+        local rows=small and {} or again and layout and layout.page==ui.page and ui.laid_rows or model.rows(ui.page)
+        ui.laid_rows=rows
         -- Rows can share an id, such as search results with the same title. Number the repeats
         -- so focus returns to the row that was picked after the page is rebuilt.
         local seen={}
@@ -1685,11 +1785,10 @@ return function(model)
             mp.set_property("term-status-msg",ui.old_term)
             ui.terminal,last_terminal=false,nil
         end
-        theme=model.theme and model.theme() or default_theme
-        D.update_font(theme.font,theme.twin and theme.sizes or nil)
         scale=factor
-        stale=true
-        local m=metrics()
+        stale,ui.again,ui.blurred=true,nil,theme.blur
+        local m={}
+        for key,value in pairs(look.value().m) do m[key]=value end
         local left,right,position,min_top,max_bottom,place_now,room = columns(w,h)
         local text
         -- A line in a prompt has the size of the text in those of mpv-aura-osd.
@@ -1705,7 +1804,7 @@ return function(model)
             if position:match("%-right$") then left=right-width
             elseif position:match("%-left$") then right=left+width
             else left=math.max(12,math.min(middle_x-width/2,w-12-width)); right=left+width end
-            m=metrics(); m.top,m.shell=0,theme.twin and m.shell*22/18 or theme.radius and theme.radius<8 and theme.radius or 21
+            m.top,m.shell=0,theme.twin and m.shell*22/18 or theme.radius and theme.radius<8 and theme.radius or 21
         end
         local inner=right-left-2*m.edge
         local foot_text=not small and model.compact and model.footer and model.footer()
@@ -1720,7 +1819,7 @@ return function(model)
         local preview
         local shown_card=not small and not model.compact and not editing and model.card_preview and model.card_preview(ui.page)
         if shown_card then
-            local wanted=model.card_scale and model.card_scale() or 1
+            local wanted=ui.card_scale or 1
             local function try(k,inside)
                 local width,art=D.card_size(shown_card,k)
                 local tall_card=D.card_height(shown_card,k)
@@ -1831,14 +1930,14 @@ return function(model)
                 for key,value in pairs(seed) do motion.set(key,value) end
                 previous={w=math.floor(w),h=math.floor(h),position=position,page=ui.page,direction=1}
             end
-            local jump=not previous or frame.dragging() or previous.w~=math.floor(w) or previous.h~=math.floor(h) or previous.position~=position
+            local jump=not previous or frame.dragging() or previous.w~=math.floor(w) or previous.h~=math.floor(h)
             for key,value in pairs({left=left,top=top,right=right,bottom=bottom}) do
                 if jump then motion.set(key,value) else go(key,value,kinds and kinds[key] or "panel",value,.1) end
             end
-            if jump then motion.set("round",m.shell) else go("round",m.shell,"glide",m.shell,.1) end
+            if jump or look.moving() then motion.set("round",m.shell) else go("round",m.shell,"glide",m.shell,.1) end
             if not (motion.active("left") or motion.active("top") or motion.active("right") or motion.active("bottom")) then ui.flying=nil end
-            clear_hover(true)
-            pressed=nil
+            -- While only the look changes, a button that is held stays held.
+            if not look.moving() then clear_hover(true); pressed=nil end
         end
         local home=ui.page=="Menu"
         local back=not model.compact and (#ui.stack>0 or ui.caller~=nil)
@@ -2676,7 +2775,7 @@ return function(model)
     if model.sizable then
         local function zoom(step)
             return function()
-                local now=math.floor(frame.zoom()*100+.5)
+                local now=math.floor(frame.wanted_zoom()*100+.5)
                 local to=math.max(60,math.min(200,now+step))
                 if to~=now and not frame.place().lock_size then frame.change({zoom=to}); ui.draw() end
             end
@@ -2878,8 +2977,6 @@ return function(model)
     end
 
     ui.measure=measure
-    -- The same page in new colors.
-    function ui.repaint() if ui.open and not ui.hidden then redraw() end end
     -- From is where the prompt before it was, to grow out of that place.
     -- Caller is for who opened it from a menu of its own. Going back from the first page returns there.
     function ui.show(page,from,caller)
@@ -2893,6 +2990,7 @@ return function(model)
         if toast_timer then toast_timer:kill(); toast_timer=nil; remove_overlay() end
         ui.terminal,last_terminal=false,nil
         ui.open,ui.hidden,ui.from=true,nil,from
+        ui.undress()
         page=page or back and ui.page or model.resume and model.resume() and ui.resume or nil
         ui.page=page or "Menu"
         if not back then frame.forget() end

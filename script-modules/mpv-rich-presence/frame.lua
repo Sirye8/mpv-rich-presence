@@ -29,7 +29,9 @@ return function(model)
         if live and held and mp.get_time()>held then live,held=nil,nil end
         return live and with(saved(),live) or saved()
     end
-    function M.zoom() return (model.sizable and tonumber(M.place().zoom) or 100)/100 end
+    function M.wanted_zoom() return (model.sizable and tonumber(M.place().zoom) or 100)/100 end
+    -- On the way to another zoom, it is the one on the screen.
+    function M.zoom() return M.shown or M.wanted_zoom() end
     local function share(h) return h*M.zoom()/740 end
     function M.width(place,h) return place.width and math.max(280,place.width*share(h)) end
     function M.height(place,h) return place.height and math.max(200,place.height*share(h)) end

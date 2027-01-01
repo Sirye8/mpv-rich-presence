@@ -1617,16 +1617,12 @@ local function verify()
         assert(rgb(themes.colors({preset="glass"},follow,{system={light=false}}).black)=="030405","A dark theme was replaced on dark Windows")
         assert(themes.colors({preset="light"},follow,{system={light=false}}).text=="F7F3EF")
         assert(themes.colors({preset="contrast"},follow,playing).text=="FFFFFF","High contrast followed Windows")
-        -- A new cover fades in.
-        cover="3060F0"; themes.colors({}, {}, playing); clock=clock+1
-        local before=themes.colors({}, {}, playing).accent
+        -- Nothing new gives the same table, so a panel knows when it has to change.
+        cover="3060F0"
+        local before=themes.colors({}, {}, playing)
+        assert(themes.colors({}, {}, playing)==before)
         cover="30C040"
-        assert(themes.colors({}, {}, playing).accent==before,"The color of a new cover jumped")
-        clock=clock+.17
-        local middle=themes.colors({}, {}, playing).accent
-        clock=clock+1
-        local after=themes.colors({}, {}, playing).accent
-        assert(middle~=before and middle~=after and after~=before)
+        assert(themes.colors({}, {}, playing)~=before)
         cover=nil
         assert(themes.colors({}, {}, playing).wash==0)
     end
@@ -1658,6 +1654,76 @@ local function verify()
         assert(tip[2]>full[2]+5,"The tooltip did not follow")
         helped.close(); settle()
         assert(tip==nil,"The tooltip's glass stayed behind")
+    end
+
+    -- A new look morphs in, whatever changes and however many at once, and the panel rests afterwards.
+    do
+        local function look(values)
+            local all={accent="FFFFFF",text="FFFFFF",muted="CCCCCC",black="101010",row="202020",hint="101010",ink="000000",rim="FFFFFF",
+                opacity=.6,blur=false,font="Arial",strength=20}
+            for key,value in pairs(values or {}) do all[key]=value end
+            return all
+        end
+        local theme,density,card,asked=look(),"comfortable",1,0
+        local worn=sheet({sections={},closed=function() end,refresh=function() end,theme=function() return theme end,density=function() return density end,
+            card_scale=function() return card end,
+            rows=function() asked=asked+1; return {{label="One",run=function() end},{label="Two",run=function() end}} end})
+        worn.show("Test"); settle()
+        local function frame()
+            clock=clock+1/60
+            local active=animation()
+            if active then active.fn() end
+        end
+        local function top() return worn.hits[1].b-worn.hits[1].y end
+        local tall,calls=top(),asked
+        theme,density=look({text="00FF00",black="F0F0F0",font="Courier"}),"compact"
+        worn.draw(); calls=asked
+        assert(top()==tall and paint:find("FFFFFF",1,true),"A new look was there at once")
+        for _=1,5 do frame() end
+        local between=top()
+        assert(between<tall and not paint:find("&H00FF00&",1,true),"The size did not move")
+        -- Back before it arrived: it goes on from where it is.
+        density="comfortable"; worn.draw()
+        assert(math.abs(top()-between)<.01,"A change on the way jumped")
+        calls=asked
+        for _=1,120 do frame() end
+        assert(math.abs(top()-tall)<.01 and paint:find("00FF00",1,true) and paint:find("fnCourier",1,true),"The new look did not arrive")
+        assert(asked-calls<=1,"The rows were asked for again on each step")
+        settle()
+        local before=updates
+        for _=1,10 do frame() end
+        assert(updates==before,"The panel kept drawing after the change")
+        -- A linked look has its own size. Only a new window size is there at once, also with another change on the way.
+        local whole
+        local themes=dofile(modules.."/theme.lua")({blur_works=function() return true end,link={look=function() return whole and {whole=whole,font="Arial"} end}})
+        local function linked(scale,option,ink)
+            whole={colors={top="1A1B22",bottom="0E0F14",solid="17181E",ink=ink or "F2F3F7",wash="FFFFFF",accent="8F7BFF",on_accent="0B0B10",good="6FD08C",warn="F2C14E",bad="FF6B6B"},
+                alphas={dim=.68,faint=.42,track=.16,hover=.12,press=.18,menu=.28},
+                glass={mode="live",body_top=.3,body_bottom=.4,rim_top=.16,rim_bottom=.048,saturation=1.4,fit=.2,shadow=1,blur=1,bend=0,fringe=.3},
+                sizes={panel_radius=12,row_radius=10,row=36,heading=30,head=46,pad=6,text=14,small=12.5,note=12,title=15},
+                scale=scale,pointer="full",options={scale=option}}
+            return themes.colors({},{},{})
+        end
+        theme=linked(1,"1"); worn.draw(); settle()
+        local function wide() return paint_height end
+        local small=wide()
+        theme=linked(1.4,"1.4"); worn.draw()
+        assert(wide()==small,"A new size jumped")
+        for _=1,4 do frame() end
+        local moving=wide()
+        theme=linked(1.4,"1.4","00FF00"); worn.draw()
+        assert(math.abs(wide()-moving)<.01,"Another change on the way made the size jump")
+        settle()
+        assert(math.abs(wide()-small/1.4)<1)
+        theme=linked(1,"1.4","00FF00"); worn.draw()
+        assert(math.abs(wide()-small)<1,"The size did not follow the window")
+        -- From a linked look to one of our own and back, which are made in different ways.
+        for _,other in ipairs({look(),linked(1.2,"1.2"),look({blur=true,method="frosted"}),linked(1,"1")}) do
+            theme=other; worn.draw()
+            settle()
+            assert(paint:find("One",1,true))
+        end
+        worn.close(); settle()
     end
 
     -- Resizing, moving and zooming the panel, with the mouse.

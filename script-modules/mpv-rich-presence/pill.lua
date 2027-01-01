@@ -6,6 +6,7 @@ return function(make_sheet, options)
     local theme,look,around={},{},{}
     local places={}
     local layer=0
+    local worn
     local regroup
 
     -- The saved look of the panel. It comes with each offer and snapshot, since the panel may never have been open.
@@ -15,13 +16,9 @@ return function(make_sheet, options)
         if type(new_look)=="table" then look=new_look end
         if type(new_around)=="table" then around=new_around end
         if shared~=M.shared() then regroup() end
-    end
-    -- For a colour that changes while something is on screen.
-    function M.repaint()
-        for _,list in pairs(places) do
-            local top=list[#list]
-            if top then top.ui.repaint() end
-        end
+        -- A prompt on the screen changes its look together with the panel.
+        local now=options.panel_theme and options.panel_theme(theme,look,around)
+        if now~=worn then worn=now; M.redraw() end
     end
     function M.redraw()
         for _,list in pairs(places) do

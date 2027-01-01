@@ -64,9 +64,13 @@ function M.source(saved,look) return look.accent or (next(saved or {}) and "them
 -- The colours and the glass of mpv-aura-osd, as they are. A colour can carry how much of it shows after an @.
 function M.twin(look)
     local c,a,g,s=look.colors,look.alphas,look.glass,look.sizes
-    g.scale=look.scale
     local function ink(share) return bgr(c.ink).."@"..share end
-    local flat=mix(c.top,c.bottom,.5)
+    -- Clear and solid glass have one color and no blur. They still have every value of blurred glass, so that one can
+    -- turn into the other. Dense is how much it covers when nothing is blurred behind it.
+    local live,solid=g.mode=="live",g.mode=="solid"
+    local flat=solid and c.solid or mix(c.top,c.bottom,.5)
+    local dense=solid and 1 or math.max(.62,g.body_bottom)
+    local rim=(g.rim_top+g.rim_bottom)/2
     -- The fills of this panel are made for white at a tenth under the pointer.
     local veil=bgr(c.wash).."@"..a.hover/.1
     -- Colours as three numbers, blue first as in ASS.
@@ -74,14 +78,18 @@ function M.twin(look)
         color=bgr(color)
         return {tonumber(color:sub(1,2),16),tonumber(color:sub(3,4),16),tonumber(color:sub(5,6),16)}
     end
-    return {twin=true,black=bgr(flat),rail=bgr(flat),hint=bgr(g.mode=="solid" and c.solid or flat),
+    return {twin=true,black=bgr(flat),rail=bgr(flat),hint=bgr(flat),
         text=bgr(c.ink),muted=ink(a.dim),faint=ink(a.faint),icon=ink(.85),value=ink(a.faint),act=bgr(c.ink),
         veil=veil,switch=bgr(c.wash).."@"..a.track,track=bgr(c.wash).."@"..(a.track+.06),line=bgr(c.wash),
         row=veil,hover=veil,focus=veil,rim="FFFFFF",knob="FFFFFF",
         accent=bgr(c.accent),card=bgr(c.accent),ink=bgr(c.on_accent),ok=bgr(c.good),warn=bgr(c.warn),error=bgr(c.bad),
-        wash=0,opacity=1,blur=g.mode=="live",strength=g,method="aura",pointer=look.pointer,alphas=a,sizes=s,scale=look.scale,
-        glass={mode=g.mode,top_parts=parts(c.top),bottom_parts=parts(c.bottom),flat_parts=parts(flat),flat=bgr(flat),solid=bgr(c.solid),body_top=g.body_top,body_bottom=g.body_bottom,
-            rim_top=g.rim_top,rim_bottom=g.rim_bottom,shadow=g.shadow,menu=a.menu}}
+        wash=0,opacity=1,blur=live,method="aura",
+        strength={scale=look.scale,blur=g.blur,saturation=g.saturation,fit=g.fit,shadow=live and g.shadow or 0,bend=g.bend,fringe=g.fringe,soft=live and 1 or 0},
+        -- A new size in the window comes with the window, and only a changed option moves to it.
+        sized=tostring((look.options or {}).scale)..":"..tostring((look.options or {}).scale_fullscreen),pointer=look.pointer,alphas=a,sizes=s,scale=look.scale,
+        glass={top_parts=parts(live and c.top or flat),bottom_parts=parts(live and c.bottom or flat),flat_parts=parts(flat),flat=bgr(flat),
+            body_top=live and g.body_top or dense,body_bottom=live and g.body_bottom or dense,dense=dense,
+            rim_top=live and g.rim_top or rim,rim_bottom=live and g.rim_bottom or rim,shadow=g.shadow,drop=live and 0 or g.shadow,menu=live and a.menu or 0}}
 end
 M.mix,M.bgr=mix,bgr
 
@@ -112,44 +120,15 @@ return function(options)
         return other
     end
 
-    -- A new colour fades in instead of jumping. The first one can fade from another.
-    local function fader()
-        local shown,from,goal,began,timer
-        return function(color,start)
-            if not goal and start then shown,goal=start,start end
-            if not color or not goal or options.menu_animations==false then shown,goal,began=color,color,nil
-            elseif color~=goal then
-                from,goal,began=shown,color,mp.get_time()
-                if not timer then
-                    timer=mp.add_periodic_timer(1/(options.pace and options.pace.rate() or 30),function()
-                        local done=not began
-                        if done then timer:kill(); timer=nil end
-                        -- On the way only the colors change, so nothing is laid out again.
-                        local again=not done and options.repaint or options.redraw
-                        if again then again() end
-                    end)
-                end
-            end
-            if began then
-                local part=(mp.get_time()-began)/.35
-                if part>=1 then shown,began=goal,nil else shown=mix(from,goal,part*part*(3-2*part)) end
-            end
-            return shown
-        end
-    end
-    local eased,background_fade,accent_fade=fader(),fader(),fader()
-
     -- The look of mpv-aura-osd in the place of the saved theme.
-    local seen={}
-    local function linked(look,who)
+    local function linked(look)
         local given=options.link and options.link.look(look)
         if not given then return end
-        local start=seen[who] or {}
         -- Its glass holds down a bright video, which the one here does less. So a low opacity is raised to where text
         -- stays readable, but a lower one still gives a clearer panel.
         local opacity=given.blur and given.opacity<68 and 58+given.opacity*10/68 or given.opacity
         return {preset="aura",method="frosted",blur=given.blur,strength=given.strength,opacity=opacity,
-            background=background_fade(given.background,start[1]),accent=accent_fade(given.accent,start[2])},given
+            background=given.background,accent=given.accent},given
     end
 
     -- The panel and the prompts can have different data for a moment, so each keeps its own copy.
@@ -165,7 +144,7 @@ return function(options)
             made[who]={key=twin,colors=colors}
             return colors
         end
-        local config,given=linked(look,who)
+        local config,given=linked(look)
         config=config or follow(T.settings(saved),look,around)
         local bright=light(config.background)
         if given and type(given.dark)=="boolean" then bright=not given.dark end
@@ -174,7 +153,7 @@ return function(options)
             config.opacity=math.max(config.opacity,bright and 94 or 88)
         end
         local source=(given or config.contrast) and "theme" or M.source(saved,look)
-        local cover=(source=="cover" or source=="card") and options.cover_colour and eased(options.cover_colour(around.cover)) or nil
+        local cover=(source=="cover" or source=="card") and options.cover_colour and options.cover_colour(around.cover) or nil
         local background,accent=config.background,config.accent
         if source=="cover" and cover then
             accent=readable(cover,background,bright and 4.8 or 7.5)
@@ -184,10 +163,6 @@ return function(options)
         local card=cover and readable(cover,background,bright and 4.8 or 7.5) or accent
         local key=table.concat({background,accent,card,config.opacity,tostring(config.blur),config.strength,config.method or "classic",tostring(config.contrast),
             given and table.concat({given.ink,given.shadow,given.radius or "",given.font or "",tostring(bright)},":") or ""},":")
-        if not given then
-            seen[who]={background,accent}
-            background_fade(nil); accent_fade(nil)
-        end
         local old=made[who]
         if old and old.key==key then return old.colors end
         local function tint(second,fraction) return bgr(mix(background,second,fraction)) end

@@ -192,10 +192,6 @@ ok, menu = pcall(function()
         all[#all+1]=panel_sheet.box()
         return all
     end
-    options.repaint=function()
-        panel_sheet.repaint()
-        stage.repaint()
-    end
     options.redraw=function()
         if panel_sheet.open then panel_sheet.draw() end
         stage.redraw()

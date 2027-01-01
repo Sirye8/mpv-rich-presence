@@ -19,6 +19,9 @@
 //!PARAM rp_fringe
 //!TYPE float
 0.0
+//!PARAM rp_soft
+//!TYPE float
+1.0
 //!PARAM rp_film_w
 //!TYPE float
 0.0
@@ -216,7 +219,8 @@ vec3 glass(vec3 under, vec2 p, vec4 box, float radius, float shown) {
     } else {
         film = behind(RPG_SOFT_tex(RPG_SOFT_pos).rgb);
     }
-    return mix(under, film, cover * shown);
+    // On the way between blurred and clear glass it is a part of each.
+    return mix(under, film, cover * shown * rp_soft);
 }
 
 vec4 hook() {

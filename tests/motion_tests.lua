@@ -54,6 +54,38 @@ local ok,err=pcall(function()
     for _,kind in ipairs({"panel","pop","spread","trail","sink","tip","leave","grow","away","back","let","turn","glide","rise","press","slide","fade","scroll","bounce"}) do
         motion.set("f",0); assert(motion.to("f",1,kind),kind); motion.finish()
     end
+
+    -- One look turns into another, with every part of it on the way at the same time.
+    local function look() return dofile(os.getenv("MPVRP_MODULES").."/morph.lua")(motion.advance) end
+    local dark={color="000000",rim="FFFFFF@0.2",size=10,glass={parts={0,0,0},share=.4},font="Arial",name="dark"}
+    local light={color="C8C8C8",rim="FFFFFF@0.6",size=20,glass={parts={200,200,200},share=1},font="Inter",name="light"}
+    local morph=look()
+    assert(not morph.aim(dark,{22,.82}) and morph.value()==dark,"The first look moved")
+    assert(not morph.aim({color="000000",rim="FFFFFF@0.2",size=10,glass={parts={0,0,0},share=.4}},{22,.82}),"An equal look moved")
+    assert(morph.aim(light,{22,.82}))
+    morph.step(.05,22,.82)
+    local halfway=morph.value()
+    local part=(halfway.size-10)/10
+    assert(part>.1 and part<.9 and math.abs(halfway.glass.parts[1]/200-part)<1e-6 and math.abs(tonumber(halfway.color:sub(1,2),16)/200-part)<.01
+        and math.abs(tonumber(halfway.rim:match("@(.*)"))-(.2+.4*part))<.001,"The parts of a look did not move together")
+    -- Turning around on the way goes on from there, without a jump.
+    morph.aim(dark,{22,.82})
+    assert(math.abs(morph.value().size-halfway.size)<1e-9)
+    morph.step(1/144,22,.82)
+    assert(math.abs(morph.value().size-halfway.size)<1,"A change on the way jumped")
+    morph.aim(light,{22,.82})
+    local steps=0
+    while morph.step(1/144,22,.82) and steps<400 do
+        steps=steps+1
+        local now=morph.value()
+        assert(now.glass.share<=1 and now.color:match("^%x%x%x%x%x%x$") and now.size<20.5,"A color or a share left its range")
+    end
+    assert(steps<100 and not morph.moving() and morph.value()==light,"The look did not arrive")
+    -- Some names can jump, what goes is forgotten, and without a spring all of it is there at once.
+    morph.aim({size=30,other=5},{22,.82},{other=1},function(name) return name=="size" end)
+    assert(morph.value().size==30 and morph.value().other==1 and morph.value().color==nil)
+    morph.aim(dark,nil)
+    assert(not morph.moving() and morph.value()==dark)
 end)
 if not ok then io.stderr:write("motion_tests: "..tostring(err).."\n") end
 -- Some mpv versions never leave when a script quits while it is still loading.

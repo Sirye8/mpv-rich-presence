@@ -50,7 +50,6 @@ local function verify()
     here(nil)
     local own=themes.colors(nil,{accent="theme"},{})
     look(given()); here({version=1,name="aura"})
-    for _=1,3 do now=now+1; themes.colors(nil,{accent="theme"},{}) end
     local colors=themes.colors(nil,{accent="theme"},{})
     assert(colors.accent=="A0E07C" and colors.ink=="0C1408","The colors of the look were not used: "..tostring(colors.accent))
     assert(colors.radius==12 and colors.shadow==.5 and colors.font=="Aura Inter")
@@ -58,11 +57,7 @@ local function verify()
     look(given({opacity=34}))
     assert(math.abs(themes.colors(nil,{accent="theme"},{}).opacity-.63)<.001,"Clear glass was not kept readable")
     look(given({accent="FF9EC8"}))
-    themes.colors(nil,{accent="theme"},{})
-    now=now+.15
-    local halfway=themes.colors(nil,{accent="theme"},{}).accent
-    assert(halfway~="A0E07C" and halfway~="C89EFF","A new accent did not fade in")
-    now=now+1
+    -- The new colors are known at once. The panel itself moves there.
     assert(themes.colors(nil,{accent="theme"},{}).accent=="C89EFF")
     assert(themes.colors(nil,{accent="theme",follow_aura=false},{}).accent==own.accent,"Turned off, the saved theme did not come back")
     options.blur_works=function() return false end

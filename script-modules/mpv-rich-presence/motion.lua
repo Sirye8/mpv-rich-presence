@@ -23,11 +23,25 @@ local kinds={
     scroll={21,1},      -- a page under the wheel
     breathe={6,1},      -- the caret of a text box while nothing is typed
     bounce={24,.62},    -- the same page where it ends
+    morph={22,.82},     -- one look turning into another
 }
 -- The springs of mpv-aura-osd that move the same kind of thing.
 local twins={panel="panel",pop="near",spread="near",trail="near",sink="sink",tip="near",leave="fade",grow="near",away="retreat",
-    back="retreat",let="bounce",turn="follow",glide="follow",rise="rise",press="press",slide="near",fade="fade",scroll="follow",bounce="follow"}
+    back="retreat",let="bounce",turn="follow",glide="follow",rise="rise",press="press",slide="near",fade="fade",scroll="follow",bounce="follow",morph="morph"}
 local speeds={relaxed=.72,normal=1,fast=1.35}
+
+-- Where a spring is after some time: how far from its end, and its speed. It is the exact solution, so a late frame
+-- lands where it should instead of flying past.
+local function advance(d,v,w,z,dt)
+    if z<1 then
+        local wd=w*math.sqrt(1-z*z)
+        local decay,c,n=math.exp(-z*w*dt),math.cos(wd*dt),math.sin(wd*dt)
+        local b=(v+z*w*d)/wd
+        return decay*(d*c+b*n),decay*((b*wd-z*w*d)*c-(d*wd+z*w*b)*n)
+    end
+    local decay,b=math.exp(-w*dt),v+w*d
+    return (d+b*dt)*decay,(v-w*b*dt)*decay
+end
 
 return function(settings)
     local springs,values={},{}
@@ -57,6 +71,14 @@ return function(settings)
     function M.clear(key) springs[key],values[key]=nil,nil end
     function M.active(key) return springs[key]~=nil end
     function M.still() return (config())=="off" end
+    M.advance=advance
+    -- The pull and the damping of a kind, or nil when nothing should move.
+    function M.spring(kind)
+        local style,speed,theirs=config()
+        if style=="off" then return end
+        local pull=theirs and theirs[twins[kind]] or kinds[kind]
+        return pull[1]*speed,style=="calm" and 1 or pull[2]
+    end
     function M.any() return next(springs)~=nil end
     -- Where a value is going, which is where it is once it stops.
     function M.target(key,default) return springs[key] and springs[key].to or M.get(key,default) end
@@ -91,24 +113,11 @@ return function(settings)
         return true
     end
 
-    -- Moves everything by the time that passed. The exact solution is used, so a late frame lands
-    -- where it should instead of flying past.
+    -- Moves everything by the time that passed.
     function M.step(dt)
         for key,s in pairs(springs) do
-            local d,w=values[key]-s.to,s.w
-            local x,v
-            if s.z<1 then
-                local wd=w*math.sqrt(1-s.z*s.z)
-                local decay,c,n=math.exp(-s.z*w*dt),math.cos(wd*dt),math.sin(wd*dt)
-                local b=(s.v+s.z*w*d)/wd
-                x=decay*(d*c+b*n)
-                v=decay*((b*wd-s.z*w*d)*c-(d*wd+s.z*w*b)*n)
-            else
-                local decay,b=math.exp(-w*dt),s.v+w*d
-                x=(d+b*dt)*decay
-                v=(s.v-w*b*dt)*decay
-            end
-            if math.abs(x)<s.eps and math.abs(v)<s.eps*w then
+            local x,v=advance(values[key]-s.to,s.v,s.w,s.z,dt)
+            if math.abs(x)<s.eps and math.abs(v)<s.eps*s.w then
                 values[key]=s.to
                 springs[key]=nil
             else
