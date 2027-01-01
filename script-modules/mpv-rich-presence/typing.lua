@@ -213,7 +213,7 @@ return function(D,motion)
         end
         local marked=motion.get(key("selected"))
         if marked>.01 then
-            D.box(ass,math.max(first-5,at-3),mid-10,math.min(last+3,at+(session.marked or 0)+3),mid+10,theme.accent,.35*marked*opacity,5)
+            D.box(ass,math.max(first-3,at-.5),mid-8,math.min(last+3,at+(session.marked or 0)+.5),mid+8.5,theme.accent,.4*marked*opacity,2)
         end
         -- The line itself, with gaps for the letters that are still on their way.
         local value,parts,done=session.value,{},0
@@ -248,7 +248,8 @@ return function(D,motion)
         -- The caret glides after the text, and is a little shorter on the way.
         if not session.selected or value=="" then
             local away=motion.get(key("caret"))-width(session,session.cursor)
-            D.caret(ass,at+away,mid,18-4*math.min(1,math.abs(away)/14),hidden..text(value:sub(1,session.cursor)),size,
+            -- Thin, but never thinner than a pixel of the window.
+            D.caret(ass,at+away,mid+.7,math.max(1.1,1/(session.scale or 1)),16-4*math.min(1,math.abs(away)/14),hidden..text(value:sub(1,session.cursor)),size,
                 theme.accent,motion.get(key("caret:seen"),1)*opacity,clip)
         end
         local clear=motion.get(key("clear"))

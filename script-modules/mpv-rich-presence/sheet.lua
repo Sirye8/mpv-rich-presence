@@ -478,6 +478,7 @@ return function(model)
         if item.glyph and glyphs[item.glyph] then glyphs[item.glyph](ass,x+22+offset,mid,theme.accent,content) end
         local color=item.disabled and not item.value and theme.muted or item.accented and theme.accent or item.search and item.empty and theme.muted or theme.text
         if item.editor and editing then
+            editing.scale=scale
             typing.draw(ass,item,editing,theme,content,offset)
         elseif item.stepper then
             -- One small pill holds minus, the number and plus, at the edge where other rows have their value.
