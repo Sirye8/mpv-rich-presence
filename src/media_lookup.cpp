@@ -153,7 +153,13 @@ namespace mpvrp
             // A number that fits no entry is still what the file says.
             if (!out.film) out.episode = r.episode ? std::to_string(*r.episode) : out.episode_label.empty() ? out.raw_episode : out.episode_label;
             out.group = group_in(file);
-            if (out.watch && retells(r, file)) { out.watch = false; out.review = "Recap or special"; }
+            const bool retold = retells(r, file);
+            if (out.watch && retold) { out.watch = false; out.review = "Recap or special"; }
+            if (!out.film && !retold)
+            {
+                out.numbered = !n.half && n.episode.value_or(0) > 0;
+                if (!n.half) out.entry_episode = r.episode.value_or(0);
+            }
             if (out.watch || !out.review.empty()) return;
             if (n.last.value_or(0)) out.review = "Several episodes in one file";
             else if (r.why == "matched" && r.episode) out.review = "This episode isn't on AniList yet";

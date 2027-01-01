@@ -6,11 +6,13 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <format>
 #include <fstream>
 #include <memory>
+#include <thread>
 
 #define STB_IMAGE_IMPLEMENTATION
 #define STB_IMAGE_STATIC
@@ -42,6 +44,7 @@ namespace mpvrp
             {"poster-small", {80, 120, 2 * 1024 * 1024, true}}, // the same three in half the size, for rows
             {"film-small", {80, 120, 4 * 1024 * 1024, false}},
             {"square-small", {96, 96, 4 * 1024 * 1024, false}},
+            {"original", {160, 240, 4 * 1024 * 1024, false}},   // the size is only for finding its colour
         };
         constexpr std::array account_sites{"s4.anilist.co"sv, "lastfm-img.freetls.fastly.net"sv, "cdn.myanimelist.net"sv, "api-cdn.myanimelist.net"sv};
 
@@ -49,6 +52,39 @@ namespace mpvrp
         {
             if (!url.starts_with("https://")) return {};
             return url.substr(8, url.find_first_of("/?#", 8) - 8);
+        }
+
+        constexpr size_t most_originals = 200;
+        std::filesystem::path path_of(const std::string& file) { return std::u8string(file.begin(), file.end()); }
+
+        std::string read_file(const std::filesystem::path& path)
+        {
+            std::ifstream file(path, std::ios::binary);
+            return {std::istreambuf_iterator<char>(file), {}};
+        }
+
+        // Another window may be reading the same picture, so it appears all at once. The oldest ones make room.
+        bool keep_original(const std::filesystem::path& path, const std::string& data)
+        {
+            std::filesystem::create_directories(path.parent_path());
+            auto part = path;
+            part += std::format(".{:x}.part", std::hash<std::thread::id>{}(std::this_thread::get_id()) ^ std::chrono::steady_clock::now().time_since_epoch().count());
+            {
+                std::ofstream file(part, std::ios::binary);
+                file.write(data.data(), static_cast<std::streamsize>(data.size()));
+                file.close();
+                if (file.fail()) return false;
+            }
+            std::error_code error;
+            std::filesystem::rename(part, path, error);
+            if (error) { std::filesystem::remove(part, error); return false; }
+            std::vector<std::pair<std::filesystem::file_time_type, std::filesystem::path>> all;
+            for (const auto& item : std::filesystem::directory_iterator(path.parent_path(), error))
+                if (const auto time = item.last_write_time(error); !error) all.emplace_back(time, item.path());
+            if (all.size() <= most_originals) return true;
+            std::ranges::sort(all);
+            for (size_t i = 0; i + most_originals < all.size(); ++i) std::filesystem::remove(all[i].second, error);
+            return true;
         }
 
         struct picture { std::unique_ptr<uint8_t, void (*)(void*)> pixels; int width = 0, height = 0; };
@@ -223,10 +259,19 @@ namespace mpvrp
 
             const auto replaced = [&, ticket = ticket] { std::lock_guard guard(lock); return stop || current[asked.file] != ticket; };
             std::optional<std::vector<uint8_t>> pixels;
+            std::string original;
             try
             {
-                if (!send) send = connect();
-                if (const auto data = fetch(send, asked, replaced)) pixels = decode_image(*data, asked.mode);
+                if (asked.mode == "original") pixels = decode_image(read_file(path_of(asked.file)), asked.mode);
+                if (!pixels)
+                {
+                    if (!send) send = connect();
+                    if (auto data = fetch(send, asked, replaced))
+                    {
+                        pixels = decode_image(*data, asked.mode);
+                        if (pixels && asked.mode == "original") original = std::move(*data);
+                    }
+                }
             }
             catch (const std::exception&) {}
 
@@ -235,9 +280,10 @@ namespace mpvrp
             if (current[asked.file] != ticket) continue;
             bool written = false;
             const auto colour = pixels ? cover_colour(*pixels) : std::string{};
-            if (pixels) try
+            if (pixels && asked.mode == "original") try { written = original.empty() || keep_original(path_of(asked.file), original); } catch (const std::exception&) {}
+            else if (pixels) try
             {
-                std::ofstream file(std::filesystem::path(std::u8string(asked.file.begin(), asked.file.end())), std::ios::binary);
+                std::ofstream file(path_of(asked.file), std::ios::binary);
                 file.write(reinterpret_cast<const char*>(pixels->data()), static_cast<std::streamsize>(pixels->size()));
                 file.close();
                 written = !file.fail();

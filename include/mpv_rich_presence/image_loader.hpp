@@ -13,7 +13,7 @@
 namespace mpvrp
 {
     struct image_kind { int width, height; size_t limit; bool account_sites_only; };
-    // avatar, badge, cover, poster, film or square. Null for anything else.
+    // avatar, badge, cover, poster, film, square or original. Null for anything else.
     const image_kind* find_image_kind(const std::string& mode);
 
     // A PNG, JPEG, GIF or WebP file, filling the frame without stretching, with the kind's shape cut out.
@@ -35,6 +35,7 @@ namespace mpvrp
         image_loader(const image_loader&) = delete;
         image_loader& operator=(const image_loader&) = delete;
 
+        // Original keeps the downloaded picture itself, and uses the one in the file when there is one already.
         // The newest request goes first. A second one for the same file replaces the first, which gets no answer.
         void load(request next);
 

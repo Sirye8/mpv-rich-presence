@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shutil
 import sqlite3
 import sys
 import threading
@@ -225,6 +226,7 @@ class Worker(ListTools):
     def __init__(self, db_path, window, settings):
         self.db_path = db_path
         self.db = sqlite3.connect(db_path, isolation_level=None, timeout=4)
+        self.covers = Path(db_path).parent / "covers"
         account.shared_limit = account.SharedLimit(db_path)
         mal.shared_limit = account.SharedLimit(db_path, "MyAnimeList")
         self.mal_site = mal.Site(self.mal_id)
@@ -1188,6 +1190,7 @@ class Worker(ListTools):
                         if mal_account.get("generation"):
                             self.vault.forget("mal-" + mal_account["generation"], mal_account.get("persistent"))
                         self.db.execute("DELETE FROM records WHERE category!='player'")
+                        shutil.rmtree(self.covers, ignore_errors=True)
                         self.put("generation", "cache", {"id": secrets.token_hex(16)})
                         self.put("generation", "data", {"id": secrets.token_hex(12)})
             self.reply(
@@ -1436,6 +1439,7 @@ class Worker(ListTools):
                         self.delete("cache", job["scope"])
                     else:
                         self.db.execute("DELETE FROM records WHERE category='cache'")
+                        shutil.rmtree(self.covers, ignore_errors=True)
                 else:
                     raise AccountError("Nothing to clear for this account.")
                 self.put("generation", "data", {"id": secrets.token_hex(12)})

@@ -18,6 +18,7 @@
 #pragma once
 
 #include <mpv/client.h>
+#include <nlohmann/json_fwd.hpp>
 #include <string>
 #include <vector>
 
@@ -34,6 +35,9 @@ namespace mpvrp
     int get_mpv_int(mpv_handle* ctx, const char* name);
 
     double get_mpv_double(mpv_handle* ctx, const char* name);
+
+    // Sets a property to a value with its own types. mpv gets to it when it can.
+    void set_mpv_native(mpv_handle* ctx, const char* name, const nlohmann::json& value);
 
     // Runs a program until it ends or playback stops, and returns what it wrote. Not for the main loop.
     std::string run_program(mpv_handle* ctx, std::vector<std::string> arguments);

@@ -187,6 +187,25 @@ namespace
 
             loader.load({"https://image.example/other/slow", "cover", path("last"), "test"});
             CHECK(settle([&] { return count("https://image.example/other/slow") == 1; }));
+
+            // The whole picture is kept as it came, and asked for once.
+            const auto kept = path("covers/a.png");
+            loader.load({"https://image.example/whole", "original", kept, "test"});
+            CHECK(settle([&] { return answered("https://image.example/whole"); }) && ready("https://image.example/whole"));
+            CHECK(std::filesystem::file_size(kept) == png(100, 100).size());
+            loader.load({"https://image.example/whole-again", "original", kept, "test"});
+            CHECK(settle([&] { return answered("https://image.example/whole-again"); }) && ready("https://image.example/whole-again"));
+            CHECK(count("https://image.example/whole-again") == 0);
+            loader.load({"https://image.example/page", "original", path("covers/b.png"), "test"});
+            loader.load({"https://image.example/after", "original", path("covers/c.png"), "test"});
+            CHECK(settle([&] { return answered("https://image.example/after"); }));
+            CHECK(!std::filesystem::exists(path("covers/b.png")));
+            for (int i = 0; i < 210; ++i) { std::ofstream old(path("covers/old" + std::to_string(i))); }
+            std::filesystem::last_write_time(path("covers/old7"), std::filesystem::file_time_type::clock::now() - 24h);
+            loader.load({"https://image.example/newest", "original", path("covers/d.png"), "test"});
+            CHECK(settle([&] { return answered("https://image.example/newest"); }));
+            CHECK(std::distance(std::filesystem::directory_iterator(folder / "covers"), {}) == 200);
+            CHECK(std::filesystem::exists(path("covers/d.png")) && !std::filesystem::exists(path("covers/old7")));
         }       // closing while a download is still running does not wait for it
         CHECK(!answered("https://image.example/other/slow"));
         std::filesystem::remove_all(folder);

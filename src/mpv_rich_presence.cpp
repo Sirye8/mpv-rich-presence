@@ -65,6 +65,7 @@
 #include "mpv_rich_presence/json_fields.hpp"
 #include "mpv_rich_presence/lease_manager.hpp"
 #include "mpv_rich_presence/image_loader.hpp"
+#include "mpv_rich_presence/link.hpp"
 #include "mpv_rich_presence/lookup_worker.hpp"
 #include "mpv_rich_presence/mpv_utils.hpp"
 #include "mpv_rich_presence/profiles.hpp"
@@ -323,6 +324,35 @@ static bool update_lookup(rich_presence_state& state)
     }
     state.found = state.lookup->found();
     return before != state.found;
+}
+
+// Tells other scripts what the open file is and what they may do with it.
+static void tell_link(rich_presence_state& state)
+{
+    link_state now;
+    now.path = state.current_file_path;
+    now.hidden = !state.config_received || state.store_failed || state.private_session || state.profiles_unread || state.hard_block
+        || state.privacy.value("block_lookup", false) || sharing_hidden(state)
+        || (!folder_exception_active(state) && !passes_configured_folders(state));
+    now.allowed = !now.hidden && (state.media_has_audio || state.media_has_video);
+    now.looking = state.asked && !(state.found && state.found->done);
+    now.saved = state.provider;
+    now.found = state.found ? &state.found->result : nullptr;
+    auto playing = playing_info(now);
+    if (const auto url = state.linked && state.store ? playing_cover(now) : std::string{}; url != state.link_cover)
+    {
+        state.link_cover = url;
+        state.link_cover_file.clear();
+        if (!url.empty()) state.images->load({url, "original", path_utf8(state.database_path.parent_path() / "covers" / cover_name(url)), mpv_client_name(state.mpv)});
+    }
+    if (!state.link_cover_file.empty())
+    {
+        playing["cover"] = state.link_cover_file;
+        if (!state.link_cover_colour.empty()) playing["cover_color"] = state.link_cover_colour;
+    }
+    if (playing == state.told_playing) return;
+    set_mpv_native(state.mpv, "user-data/mpv-rich-presence/playing", playing);
+    state.told_playing = std::move(playing);
 }
 
 static void tell_panel(const rich_presence_state& state, const char* message, const nlohmann::json& data)
@@ -675,6 +705,22 @@ static void handle_client_message(rich_presence_state& state, mpv_event_client_m
     if (msg->args[0] == "image"s && msg->num_args == 5)
     {
         state.images->load({msg->args[4], msg->args[2], msg->args[3], msg->args[1]});
+        return;
+    }
+
+    // Where the panel and the prompts are, for scripts that want to stay out of their way.
+    if (msg->args[0] == "boxes"s && msg->num_args == 2)
+    {
+        const auto boxes = nlohmann::json::parse(msg->args[1], nullptr, false);
+        if (boxes.is_array()) set_mpv_native(state.mpv, "user-data/mpv-rich-presence/boxes", boxes);
+        return;
+    }
+
+    if (msg->args[0] == "panel-image"s && msg->num_args == 5)
+    {
+        if (msg->args[1] != state.link_cover || msg->args[3] != "yes"s) return;
+        state.link_cover_file = msg->args[2];
+        state.link_cover_colour = msg->args[4];
         return;
     }
 
@@ -1391,6 +1437,9 @@ auto mpv_open_cplugin_impl(mpv_handle* ctx) -> int
     // Observe properties
     mpv_observe_property(state.mpv, 1, "metadata", MPV_FORMAT_NONE);
     mpv_observe_property(state.mpv, 1, "media-title", MPV_FORMAT_NONE);
+    mpv_observe_property(state.mpv, 2, "user-data/mpv-aura-osd/link", MPV_FORMAT_NODE);
+    set_mpv_native(state.mpv, "user-data/mpv-rich-presence/link", {{"version", 1}});
+    set_mpv_native(state.mpv, "user-data/mpv-rich-presence/boxes", nlohmann::json::array());
     mpv_observe_property(state.mpv, 0, "pause", MPV_FORMAT_FLAG);
     mpv_observe_property(state.mpv, 0, "seeking", MPV_FORMAT_FLAG);
     mpv_observe_property(state.mpv, 0, "speed", MPV_FORMAT_DOUBLE);
@@ -1477,6 +1526,7 @@ auto mpv_open_cplugin_impl(mpv_handle* ctx) -> int
                 if (change && change->name)
                 {
                     std::string_view name(change->name);
+                    if (event->reply_userdata == 2) state.linked = change->format == MPV_FORMAT_NODE && static_cast<mpv_node*>(change->data)->format == MPV_FORMAT_NODE_MAP;
                     if (name=="speed" || name=="pause" || name=="paused-for-cache" || name=="seeking") ++last_seek;
                 }
             }
@@ -1585,6 +1635,7 @@ auto mpv_open_cplugin_impl(mpv_handle* ctx) -> int
         media.session_start = state.session_start;
         if (update_lookup(state)) state.force_update = true;
         update_pick(state);
+        tell_link(state);
         const auto found = state.found;         // kept for the whole pass
         const auto* result = found ? &found->result : nullptr;
         const auto* anime = result && result->anime ? result : nullptr;

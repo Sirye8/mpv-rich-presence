@@ -38,6 +38,8 @@ namespace mpvrp
         recognition::anime_ref anime;
         std::string episode, raw_episode, episode_label, group, review;
         int progress = 0;                       // what the list would be set to
+        int entry_episode = 0;                  // which episode of that entry it is, 0 when that is not certain
+        bool numbered = false;                  // raw_episode is a plain episode number of the series
         bool film = false, watch = false;
         // Anything else.
         nlohmann::json hit = nlohmann::json::object();

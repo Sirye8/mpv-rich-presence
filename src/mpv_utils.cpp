@@ -17,7 +17,10 @@
 
 #include "mpv_rich_presence/mpv_utils.hpp"
 
+#include <nlohmann/json.hpp>
+
 #include <array>
+#include <deque>
 #include <format>
 #include <string>
 
@@ -72,6 +75,47 @@ double mpvrp::get_mpv_double(mpv_handle* ctx, const char* name)
     double value = 0;
     mpv_get_property(ctx, name, MPV_FORMAT_DOUBLE, &value);
     return value;
+}
+
+namespace
+{
+    // mpv's own form of a JSON value. Everything it points to lives in here.
+    struct native_value
+    {
+        std::deque<std::string> texts;
+        std::deque<std::vector<char*>> keys;
+        std::deque<std::vector<mpv_node>> values;
+        std::deque<mpv_node_list> lists;
+
+        mpv_node make(const nlohmann::json& from)
+        {
+            mpv_node out{};
+            if (from.is_boolean()) { out.format = MPV_FORMAT_FLAG; out.u.flag = from.get<bool>(); }
+            else if (from.is_number_integer()) { out.format = MPV_FORMAT_INT64; out.u.int64 = from.get<int64_t>(); }
+            else if (from.is_number()) { out.format = MPV_FORMAT_DOUBLE; out.u.double_ = from.get<double>(); }
+            else if (from.is_string()) { out.format = MPV_FORMAT_STRING; out.u.string = texts.emplace_back(from.get<std::string>()).data(); }
+            else if (from.is_structured())
+            {
+                auto& names = keys.emplace_back();
+                auto& items = values.emplace_back();
+                for (const auto& [name, value] : from.items())
+                {
+                    if (from.is_object()) names.push_back(texts.emplace_back(name).data());
+                    items.push_back(make(value));
+                }
+                out.format = from.is_object() ? MPV_FORMAT_NODE_MAP : MPV_FORMAT_NODE_ARRAY;
+                out.u.list = &lists.emplace_back(mpv_node_list{static_cast<int>(items.size()), items.data(), from.is_object() ? names.data() : nullptr});
+            }
+            return out;
+        }
+    };
+}
+
+void mpvrp::set_mpv_native(mpv_handle* ctx, const char* name, const nlohmann::json& value)
+{
+    native_value holder;
+    auto node = holder.make(value);
+    mpv_set_property_async(ctx, 0, name, MPV_FORMAT_NODE, &node);
 }
 
 std::string mpvrp::run_program(mpv_handle* ctx, std::vector<std::string> arguments)

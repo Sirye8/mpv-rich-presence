@@ -80,6 +80,10 @@ namespace mpvrp
         std::string snapshot_request, panel_page, panel_records, last_notice;
         std::string ask_offer, ask_payload, dismissed_ask;
         std::string card_image; // the artwork the prompts know about
+        // What other scripts in this player were told. The cover is only loaded while one of them asks for it.
+        nlohmann::json told_playing;
+        bool linked = false;
+        std::string link_cover, link_cover_file, link_cover_colour;
         // Settings changed from the panel, newest last, as they were before.
         struct settings_change { std::string category, scope; nlohmann::json before; std::chrono::steady_clock::time_point time; };
         std::vector<settings_change> undo;

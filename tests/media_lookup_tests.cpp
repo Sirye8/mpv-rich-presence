@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // From a played file to what the card shows, with made-up services and real files in a temporary folder.
 #include "fixture_web.hpp"
+#include "mpv_rich_presence/link.hpp"
 #include "mpv_rich_presence/media_lookup.hpp"
 #include "mpv_rich_presence/sidecars.hpp"
 
@@ -141,7 +142,7 @@ static void by_hand()
     b.net.hidden_anime = json::array({entry(2, "Something Else", 24), entry(3, "A Film", 1, "MOVIE", 100)});
     auto job = video(DRIVE "/x/[Group] Fixture Show - 03 [1080p].mkv");
     auto r = b.run(job);
-    CHECK(r.anime && r.anime->id == 1 && r.episode == "3" && r.progress == 3 && r.watch && r.group == "Group" && r.review.empty());
+    CHECK(r.anime && r.anime->id == 1 && r.episode == "3" && r.progress == 3 && r.watch && r.entry_episode == 3 && r.group == "Group" && r.review.empty());
     CHECK(!r.candidates.empty() && r.candidates[0].value("id", 0) == 1 && r.candidates[0].value("rating", 0) == 80);
     // An extra that has no entry of its own never counts as an episode of the series.
     for (const auto* extra : {"Fixture Show - 03 (Recap).mkv", "Fixture Show Recap - 01.mkv", "Fixture Show - Special 2.mkv", "Fixture_Show_OVA_01.mkv"})
@@ -418,6 +419,61 @@ static void searches()
     CHECK(b.search("musicbrainz", "song artist")[0].value("id", "") == recording);
 }
 
+// What another script in the player is told.
+static void linked()
+{
+    link_state now;
+    CHECK(playing_info(now) == json::object() && playing_cover(now).empty());
+    now.path = "C:/Anime/Show - 03.mkv";
+    now.allowed = now.looking = true;
+    CHECK(playing_info(now) == json({{"path", now.path}, {"allowed", true}, {"private", false}, {"state", "looking"}}));
+
+    lookup_result found;
+    auto anime = std::make_shared<recognition::anime>();
+    anime->id = 7; anime->mal = 8; anime->romaji = "Show"; anime->season_year = 2020; anime->cover = "https://s4.anilist.co/a/b.PNG";
+    found.anime = anime;
+    found.raw_episode = "15"; found.entry_episode = 3; found.numbered = true;
+    now.looking = false; now.found = &found;
+    auto out = playing_info(now);
+    CHECK(out["state"] == "matched" && out["kind"] == "anime" && out["title"] == "Show" && out["year"] == 2020 && out["episode"] == 3);
+    CHECK(out["ids"] == json({{"anilist", 7}, {"mal", 8}}) && !out.contains("absolute") && !out.contains("doubt") && !out.contains("season"));
+    CHECK(playing_cover(now) == anime->cover && cover_name(anime->cover).ends_with(".png") && cover_name(anime->cover).size() == 20);
+    found.entry_episode = 0; found.doubt = 2;
+    out = playing_info(now);
+    CHECK(!out.contains("episode") && out["absolute"] == 15 && out["doubt"] == true);
+    found.chosen_by = "file";
+    CHECK(!playing_info(now).contains("doubt"));
+    found.numbered = false;
+    CHECK(!playing_info(now).contains("absolute"));
+
+    // Nothing about a private file leaves, whatever is known about it.
+    now.hidden = true;
+    CHECK(playing_info(now) == json({{"path", now.path}, {"allowed", false}, {"private", true}, {"state", "none"}}) && playing_cover(now).empty());
+    now.hidden = false; now.allowed = false;
+    CHECK(playing_info(now).size() == 4 && playing_cover(now).empty());
+    now.allowed = true;
+
+    found = {};
+    CHECK(playing_info(now)["state"] == "none");
+    found.hit = {{"provider", "tmdb-tv"}, {"kind", "tv"}, {"id", 5}, {"name", "Series"}, {"year", "2011"}, {"imdb", "tt0944947"}, {"numbering", "S00E02-E03"}, {"episode_title", "Two"}, {"cover", "https://image.tmdb.org/x.jpg"}};
+    out = playing_info(now);
+    CHECK(out["kind"] == "series" && out["season"] == 0 && out["episode"] == 2 && out["episode_title"] == "Two" && out["year"] == 2011);
+    CHECK(out["ids"] == json({{"tmdb", 5}, {"imdb", "tt0944947"}}));
+    found.hit = {{"provider", "tvmaze"}, {"kind", "tv"}, {"id", 6}, {"name", "Daily"}, {"year", ""}, {"numbering", "2020-01-02"}};
+    out = playing_info(now);
+    CHECK(out["ids"] == json({{"tvmaze", 6}}) && !out.contains("year") && !out.contains("season"));
+    found.hit = {{"provider", "wikidata"}, {"kind", "movie"}, {"id", "Q9"}, {"name", "Film"}};
+    out = playing_info(now);
+    CHECK(out["kind"] == "movie" && !out.contains("ids"));
+    found.hit = {{"provider", "acoustid"}, {"kind", "recording"}, {"id", "x"}, {"name", "Song"}, {"artist", "Artist"}, {"album", "Record"}, {"link", "https://musicbrainz.org/recording/" + std::string(recording)}};
+    out = playing_info(now);
+    CHECK(out["kind"] == "song" && out["track"] == "Song" && out["artist"] == "Artist" && out["album"] == "Record" && out["ids"]["musicbrainz"] == recording);
+    found.hit = {{"provider", "stream"}, {"kind", "stream"}, {"name", "Channel"}};
+    CHECK(playing_info(now)["state"] == "none");
+    now.saved = {{"provider", "tmdb-movie"}, {"id", 9}, {"name", "Chosen"}};
+    CHECK(playing_info(now)["title"] == "Chosen" && playing_info(now)["ids"]["tmdb"] == 9);
+}
+
 int main()
 {
     const auto dir = fs::temp_directory_path() / ("mpvrp-media-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -435,6 +491,7 @@ int main()
         streams();
         personal();
         searches();
+        linked();
     }
     catch (const std::exception& error) { ++failed; std::cerr << "stopped: " << error.what() << '\n'; }
     std::error_code ignored;

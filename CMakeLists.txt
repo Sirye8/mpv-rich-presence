@@ -68,6 +68,7 @@ endif()
 
 # Everything recognition does with the internet, the saved data and the folder. Shared with the tests.
 add_library(mpv-rich-presence_lookup STATIC
+    src/link.cpp
     src/live_web.cpp
     src/lookup_worker.cpp
     src/media_lookup.cpp
@@ -103,6 +104,7 @@ set(mpv-rich-presence_HPP
     image_loader
     json_fields
     lease_manager
+    link
     live_web
     lookup_worker
     media_lookup
