@@ -107,6 +107,34 @@ local function run()
     assert(places()[1].alpha==128,"The patches did not fade with the panel")
     signs.place(panel,false,false,false)
 
+    -- The glass of mpv-aura-osd. Every look colours the patches like its shader does, also while it is paused and while
+    -- one look turns into the next.
+    say("pause",true); pass(6); rest(); pass(.3)
+    for _,limit in ipairs({.9,.8,0,-.5}) do
+        signs.place(panel,false,false,false,{saturation=1,limit=limit})
+        local b,g,r=places()[1].colour:match("(%x%x)(%x%x)(%x%x)")
+        local film={40/255,80/255,120/255}
+        local light=.2126*film[1]+.7152*film[2]+.0722*film[3]
+        for i,one in ipairs({r,g,b}) do
+            local wanted
+            if limit>0 then
+                local part=math.max(0,math.min(1,(light-.6*(1-limit))/(1-.6*(1-limit))))
+                part=part*part*(3-2*part)
+                wanted=film[i]*(1-part+(1-limit)/light*part)
+            else
+                local part=math.max(0,math.min(1,(-limit-light)/(1-light)))
+                wanted=film[i]+(1-film[i])*part
+            end
+            assert(math.abs(tonumber(one,16)-255*wanted)<1.01,"A patch differs from the glass with the limit "..limit)
+        end
+    end
+    assert(#asked==0,"Another look needed another picture")
+    -- In a window of the film's own size the picture has the glass in it, so there it needs one.
+    signs.place(panel,false,false,true,{saturation=1,limit=.5}); pass(.1); assert(#asked==0); pass(.15)
+    assert(#asked==2,"The patches kept the old look"); answer({100,100,200,130}); pass(.3)
+    signs.place(panel,false,false,false); say("pause",false); pass(.3); rest()
+
+
     say("sub-text",""); pass(1)
     assert(drawn=="","The patches stayed after the line was gone")
     pass(10)

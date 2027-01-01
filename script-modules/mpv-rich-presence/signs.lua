@@ -40,7 +40,7 @@ return function(options,refresh)
         return (seen["sub-text"] or "")~="" or seen["sub-start"]~=nil or seen.pictures==true
     end
 
-    -- Does to a colour what the frosted shader does after its blur.
+    -- Does to a colour what the shader of the glass does after its blur.
     local function graded(r,g,b)
         local twin=style.twin
         if twin then
@@ -48,12 +48,13 @@ return function(options,refresh)
             local function pulled(c) return max(0,min(1,light+(c-light)*twin.saturation)) end
             r,g,b=pulled(r),pulled(g),pulled(b)
             light=.2126*r+.7152*g+.0722*b
-            if twin.fit>0 then
-                local part=max(0,min(1,(light-.6*twin.fit)/(1-.6*twin.fit)))
-                local k=1+(twin.fit/max(light,.001)-1)*part*part*(3-2*part)
+            if twin.limit>0 then
+                local most=1-twin.limit
+                local part=max(0,min(1,(light-.6*most)/(1-.6*most)))
+                local k=1+(most/max(light,.001)-1)*part*part*(3-2*part)
                 return r*k,g*k,b*k
             end
-            local k=max(0,min(1,(-twin.fit-light)/max(1-light,.001)))
+            local k=max(0,min(1,(-twin.limit-light)/max(1-light,.001)))
             return r+(1-r)*k,g+(1-g)*k,b+(1-b)*k
         end
         if not style.frost then return r,g,b end
@@ -119,10 +120,7 @@ return function(options,refresh)
                             r,g,b,total=r+one[1]*weight,g+one[2]*weight,b+one[3]*weight,total+weight
                         end
                     end
-                    r,g,b=r/total/whole,g/total/whole,b/total/whole
-                    -- A screenshot of a film in its own size already has the glass in it.
-                    if not style.same then r,g,b=graded(r,g,b) end
-                    cells[row*cols+col]={r,g,b,1}
+                    cells[row*cols+col]={r/total/whole,g/total/whole,b/total/whole,1}
                 end
             end
         end
@@ -149,7 +147,7 @@ return function(options,refresh)
             local left,top=d.ml or 0,d.mt or 0
             local w,h=1,1
             if covered then w,h=(d.w-left-(d.mr or 0))/grid.cols,(d.h-top-(d.mb or 0))/grid.rows end
-            local key={d.w,d.h,left,top,shaded and style.depth or 0}
+            local key={d.w,d.h,left,top,shaded and style.depth or 0,style.look}
             for name,area in pairs(areas) do
                 key[#key+1]=name
                 for i=1,6 do key[#key+1]=string.format("%.1f",area[i]) end
@@ -187,6 +185,9 @@ return function(options,refresh)
                             local red,green,blue,alpha
                             if cell then red,green,blue,alpha=mixed(cell); alpha=alpha*strength end
                             if cell and alpha>.004 then
+                                -- Only now, so that the patches change together with the glass when it gets another look.
+                                -- A screenshot of a film in its own size already has the glass in it.
+                                if not style.same then red,green,blue=graded(red,green,blue) end
                                 if line then line[#line+1]=gap
                                 else
                                     local corner=t<y1+radius or t+high>y2-radius
@@ -432,7 +433,15 @@ return function(options,refresh)
         end
         areas,touched=list,mp.get_time()
         style.frost,style.depth,style.light,style.same,style.twin=depth and true,depth or nil,light,same,twin or nil
-        if on then draw(); return shaded and depth end
+        local now=twin and "twin,"..twin.saturation..","..twin.limit or tostring(depth and true)..","..tostring(light)
+        local other=style.look~=now
+        style.look=now
+        if on then
+            -- With the glass in the screenshot only another screenshot has the new look, once it has settled.
+            if other and same and hit and playing_line() then redrawn,last=true,-9; later(.2) end
+            draw()
+            return shaded and depth
+        end
         on,last,seen,fresh,took=true,-9,{},true,0
         -- Known before the panel shows, so that nothing has to change after that.
         shaded=options.pace~=nil and options.pace.get("current-tracks/sub/codec")~=nil
