@@ -42,6 +42,20 @@ return function(options,refresh)
 
     -- Does to a colour what the frosted shader does after its blur.
     local function graded(r,g,b)
+        local twin=style.twin
+        if twin then
+            local light=.2126*r+.7152*g+.0722*b
+            local function pulled(c) return max(0,min(1,light+(c-light)*twin.saturation)) end
+            r,g,b=pulled(r),pulled(g),pulled(b)
+            light=.2126*r+.7152*g+.0722*b
+            if twin.fit>0 then
+                local part=max(0,min(1,(light-.6*twin.fit)/(1-.6*twin.fit)))
+                local k=1+(twin.fit/max(light,.001)-1)*part*part*(3-2*part)
+                return r*k,g*k,b*k
+            end
+            local k=max(0,min(1,(-twin.fit-light)/max(1-light,.001)))
+            return r+(1-r)*k,g+(1-g)*k,b+(1-b)*k
+        end
         if not style.frost then return r,g,b end
         local light=.2126*r+.7152*g+.0722*b
         r,g,b=light+(r-light)*1.35,light+(g-light)*1.35,light+(b-light)*1.35
@@ -399,7 +413,7 @@ return function(options,refresh)
 
     -- Where there is glass now, in pixels of the film area. Nil when there is none. Depth is that of the shadow in
     -- the frosted shader. True when the shadow is drawn here.
-    function M.place(list,depth,light,same)
+    function M.place(list,depth,light,same,twin)
         if not mp.command_native_async or not list or not next(list) then
             if not on then return end
             on,areas,grid,hit,shaded,seeking,film_colours,guessed=false,nil,nil,nil,false,false,nil,false
@@ -415,7 +429,7 @@ return function(options,refresh)
             return
         end
         areas,touched=list,mp.get_time()
-        style.frost,style.depth,style.light,style.same=depth and true,depth or nil,light,same
+        style.frost,style.depth,style.light,style.same,style.twin=depth and true,depth or nil,light,same,twin or nil
         if on then draw(); return shaded and depth end
         on,last,seen,fresh,took=true,-9,{},true,0
         -- Known before the panel shows, so that nothing has to change after that.

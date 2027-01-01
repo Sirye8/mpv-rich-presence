@@ -4,7 +4,7 @@ local assdraw = require("mp.assdraw")
 -- ASS colors are BGR. The video output composites the alpha under the whole sheet.
 local default_theme = {black="050403", rail="050403", row="1B1816", hover="40352B", focus="594636",
     text="F7F3EF", muted="C2B8AD", accent="FFD9AF", ink="1B1008", rim="ABA096",
-    switch="5F5348", hint="18130F", ok="8FD87B", warn="5AC4F2", error="707AFF"}
+    switch="5F5348", hint="18130F", veil="F7F3EF", line="F7F3EF", ok="8FD87B", warn="5AC4F2", error="707AFF"}
 local utf8_char = "[%z\1-\127\194-\244][\128-\191]*"
 local function escape(text)
     return (text:gsub("\\", "\\\239\187\191"):gsub("{", "\\{"):gsub("}", "\\}"))
@@ -48,10 +48,14 @@ local function advance(ch)
 end
 local font_scale=1
 local update_font
+-- Real font sizes for the sizes that are used here, while the look of mpv-aura-osd is followed.
+local sizes
+local function points(size) return sizes and sizes[size] or size end
 local bold_scale=1.08
 local known,count={},0
 local function measure(text,size,bold)
     -- The same words are measured for every picture, so their widths are kept.
+    size=points(size)
     local width=known[text]
     if width then return math.ceil(width*size*font_scale*(bold and bold_scale or 1)) end
     width=0
@@ -68,7 +72,7 @@ end
 local function fit(text,size,space,bold)
     text=tostring(text or ""):gsub("[%c]", " ")
     if measure(text,size,bold)<=space then return escape(text) end
-    local scale=size*font_scale*(bold and bold_scale or 1)
+    local scale=points(size)*font_scale*(bold and bold_scale or 1)
     local chars, remaining={}, math.max(0,space-.7*scale)
     for ch in text:gmatch(utf8_char) do
         remaining=remaining-advance(ch)*scale
@@ -79,23 +83,33 @@ local function fit(text,size,space,bold)
 end
 
 local function alpha(opacity)
-    return string.format("%02X", math.floor(255*(1-opacity)+.5))
+    return string.format("%02X", math.floor(255*(1-math.max(0,math.min(1,opacity)))+.5))
+end
+-- A colour like FFFFFF@0.5 shows half as much as it is asked to.
+local function shade(color,opacity)
+    local at=color:find("@",1,true)
+    if not at then return color,opacity end
+    return color:sub(1,at-1),opacity*tonumber(color:sub(at+1))
 end
 
 local function box(ass, x,y,r,b, color, opacity, radius, rim, rim_color, tags)
     if r<=x or b<=y then return end
     radius=math.min(radius or 8,(r-x)/2,(b-y)/2)
+    color,opacity=shade(color,opacity)
+    if rim then rim_color,rim=shade(rim_color or default_theme.rim,rim) end
     ass:new_event(); ass:an(7); ass:pos(0,0)
     ass:append("{\\shad0\\bord"..(rim and 1 or 0).."\\1c&H"..color.."&\\1a&H"..alpha(opacity).."&"..
-        (rim and "\\3c&H"..(rim_color or default_theme.rim).."&\\3a&H"..alpha(rim).."&" or "")..(tags or "").."}")
+        (rim and "\\3c&H"..rim_color.."&\\3a&H"..alpha(rim).."&" or "")..(tags or "").."}")
     ass:draw_start(); ass:round_rect_cw(x,y,r,b,radius); ass:draw_stop()
 end
 
 -- Icons are drawn in panel coordinates, so they look the same with every font. ASS only fills paths,
 -- so a line is a thin box with round ends, turned around its middle.
-local function stroke(ass, ax,ay,bx,by, color, opacity)
-    local x,y,half=(ax+bx)/2,(ay+by)/2,.9
+local function stroke(ass, ax,ay,bx,by, color, opacity, half)
+    local x,y=(ax+bx)/2,(ay+by)/2
+    half=half or .9
     local length=math.sqrt((bx-ax)^2+(by-ay)^2)/2+half
+    color,opacity=shade(color,opacity)
     ass:new_event(); ass:an(7); ass:pos(x,y)
     ass:append(string.format("{\\org(%.2f,%.2f)\\frz%.1f\\shad0\\bord0\\1c&H%s&\\1a&H%s&}",
         x,y,-math.deg(math.atan2(by-ay,bx-ax)),color,alpha(opacity)))
@@ -171,6 +185,11 @@ function glyphs.close(ass,x,y,c,o) stroke(ass,x-3.4,y-3.4,x+3.4,y+3.4,c,o); stro
 glyphs.right=function(ass,x,y,c,o) stroke(ass,x-1.7,y-3.6,x+1.9,y,c,o); stroke(ass,x+1.9,y,x-1.7,y+3.6,c,o) end
 glyphs.down=function(ass,x,y,c,o) stroke(ass,x-3.6,y-1.7,x,y+1.9,c,o); stroke(ass,x,y+1.9,x+3.6,y-1.7,c,o) end
 glyphs.up=function(ass,x,y,c,o) stroke(ass,x-3.6,y+1.7,x,y-1.9,c,o); stroke(ass,x,y-1.9,x+3.6,y+1.7,c,o) end
+-- The arrows of mpv-aura-osd are larger and thinner.
+local function thin(ax,ay,bx,by,cx,cy)
+    return function(ass,x,y,c,o) stroke(ass,x+ax,y+ay,x+bx,y+by,c,o,.62); stroke(ass,x+bx,y+by,x+cx,y+cy,c,o,.62) end
+end
+glyphs.thin={right=thin(-2.5,-4.9,2.4,0,-2.5,4.9),down=thin(-4.9,-2.5,0,2.4,4.9,-2.5),up=thin(-4.9,2.5,0,-2.4,4.9,2.5),left=thin(2.5,-4.9,-2.4,0,2.5,4.9)}
 glyphs.external=function(ass,x,y,c,o) stroke(ass,x-3,y+3,x+3,y-3,c,o); stroke(ass,x-1.2,y-3,x+3,y-3,c,o); stroke(ass,x+3,y-3,x+3,y+1.2,c,o) end
 
 -- An arrow inside text is drawn as part of the line, so it always sits between its words.
@@ -195,8 +214,10 @@ local chosen
 -- Aura Inter fills its whole line, so at the same size it would be a third larger than the others.
 local shapes={["Aura Inter"]={.76,1.12,.864}}
 local draw_size,above=1,nil
+local real_sizes -- those of the look that is followed
+local exact_size -- while sizes are those of the font, nothing is made to match another one
 -- Wanted is a font to use instead of the user's own.
-function update_font(wanted)
+function update_font(wanted,look)
     -- Asked once: an answer during playback takes as long as a video frame.
     if chosen==nil then
         chosen=mp.get_property("options/osd-font","")
@@ -211,8 +232,13 @@ function update_font(wanted)
     local shape=shapes[name]
     font_scale=shape and shape[2] or name=="Segoe UI" and 1 or 1.25
     draw_size,above=shape and shape[1] or 1,shape and shape[3]
+    sizes=look and {[20]=look.title,[18]=look.title,[15]=look.text,[14]=(look.text+look.small)/2,[13]=look.small,[12]=look.note,[11]=look.note-1}
+    exact_size,real_sizes=sizes~=nil,look
+    if sizes then font_scale,draw_size,above=font_scale/draw_size,1,nil end
 end
 local function label(ass, x,y, text, size, color, opacity, align, bold, clip)
+    size=points(size)
+    color,opacity=shade(color,opacity)
     text=text:gsub("→"," "..text_arrow(size).." ")
     if above then
         -- On the same baseline as Segoe UI, whatever part of the line is held in place.
@@ -230,6 +256,7 @@ end
 -- The answer is about 8 pixels too wide and rounded, so small text is asked for as large as the window has room for.
 local function extent(text,size,guess,ready)
     if not mp.command_native_async or guess<=0 then return end
+    size=points(size)
     local larger=math.max(1,math.min(8,900/guess))
     mp.command_native_async({name="osd-overlay",id=63,format="ass-events",res_x=0,res_y=720,z=0,hidden=true,compute_bounds=true,
         data="{\\an7\\pos(0,0)\\q2\\bord0\\shad0\\fn"..font.."\\fs"..size*draw_size*larger.."}"..text},function(ok,bounds)
@@ -242,14 +269,14 @@ end
 -- real width, so mpv is asked once for each font, without waiting for the answer. Returns what to multiply with.
 local asked={}
 local function exact(ready)
-    local name,scale=font,font_scale
+    local name,scale=font..draw_size,font_scale
     if type(asked[name])=="number" then return asked[name]/scale end
     if not asked[name] then
         asked[name]=true
         local sample="the quick brown fox jumps over the lazy dog THE QUICK BROWN FOX 0123456789"
         local width=0
-        for ch in sample:gmatch(utf8_char) do width=width+advance(ch)*18 end
-        extent(sample,18,width*scale,function(wide)
+        for ch in sample:gmatch(utf8_char) do width=width+advance(ch)*18.5 end
+        extent(sample,18.5,width*scale,function(wide)
             local real=wide and wide/width
             -- Without a window there is no answer. It is asked again the next time.
             asked[name]=real and real>.5 and real<2 and real or nil
@@ -260,6 +287,8 @@ local function exact(ready)
 end
 -- The line where text is typed, after the given start of the text. Only the line itself is visible.
 local function caret(ass,x,mid,width,height,text,size,color,opacity,clip)
+    size=points(size)
+    color,opacity=shade(color,opacity)
     if above then size=size*draw_size end
     ass:new_event(); ass:an(7); ass:pos(x,mid-height/2)
     local w,h=math.floor(width*8+.5),math.floor(height*8+.5)
@@ -302,7 +331,7 @@ local function card_height(card,k)
     return 54*k+math.max(art,card_text_height(card,k))+#(card.buttons or {})*38*k
 end
 
-local function draw_card(ass,place,opacity)
+local function paint_card(ass,place,opacity)
     local card,x,y,w,k=place.card,place.x,place.y,place.w,place.k or 1
     local card_image=place.art
     local round,edge,small,line=12*k,14*k,11*k,19*k
@@ -348,10 +377,76 @@ local function draw_card(ass,place,opacity)
 end
 
 
--- Text sits by its small letters, which are a little below the middle of the line.
-local function middle(y,size) return y-.61*size end
+-- The card looks like Discord, whatever the rest looks like.
+local function draw_card(ass,place,opacity)
+    local look=sizes and real_sizes
+    if look then update_font(font) end
+    paint_card(ass,place,opacity)
+    if look then update_font(font,look) end
+end
+
+-- Text sits by its small letters, which are a little below the middle of the line. With real font sizes it is the
+-- middle of the line, as in mpv-aura-osd.
+local function middle(y,size) return exact_size and y-.5*points(size) or y-.61*size end
+
+-- A line inside the edge, as thick as given.
+local function line(ass,x,y,r,b,color,opacity,radius,thick,tags)
+    local t=thick/2
+    if r-x<=thick or b-y<=thick then return end
+    color,opacity=shade(color,opacity)
+    ass:new_event(); ass:an(7); ass:pos(0,0)
+    ass:append(string.format("{\\shad0\\bord%.2f\\1a&HFF&\\3c&H%s&\\3a&H%s&%s}",t,color,alpha(opacity),tags or ""))
+    ass:draw_start(); ass:round_rect_cw(x+t,y+t,r-t,b-t,math.max(0,math.min(radius,(r-x)/2,(b-y)/2)-t)); ass:draw_stop()
+end
+
+-- The same as a shape with a hole. libass takes away a part of a border that lies on its own shape.
+local function ring(ass,x,y,r,b,color,opacity,radius,tags)
+    ass:new_event(); ass:an(7); ass:pos(0,0)
+    ass:append(string.format("{\\shad0\\bord0\\1c&H%s&\\1a&H%s&%s}",color,alpha(opacity),tags or ""))
+    ass:draw_start(); ass:round_rect_cw(x,y,r,b,radius); ass:round_rect_ccw(x+1,y+1,r-1,b-1,math.max(0,radius-1)); ass:draw_stop()
+end
+
+-- A panel in the glass of mpv-aura-osd: its tint, the line along its edge, and a flat layer that keeps text calm,
+-- all in one. Live is for when the shader blurs behind it. Without that, the tint is denser and the shadow is drawn
+-- too. Cover is how much of what is below may not be seen.
+local function glass(ass,x,y,r,b,radius,g,opacity,flat,live,cover)
+    if opacity<=.002 or r-x<1 or b-y<1 then return end
+    radius=math.max(0,math.min(radius,(r-x)/2,(b-y)/2))
+    local solid=g.mode=="solid"
+    if not live and g.shadow>0 then
+        box(ass,x-1,y+3,r+1,b+5,"000000",.3*g.shadow*opacity,radius+1,nil,nil,"\\blur7")
+    end
+    if not live or cover then
+        box(ass,x,y,r,b,solid and g.solid or g.flat,(solid and 1 or math.max(cover or .62,g.body_bottom))*opacity,radius)
+        line(ass,x,y,r,b,"FFFFFF",(g.rim_top+g.rim_bottom)/2*opacity,radius,1)
+        return
+    end
+    local function mix(from,to,part)
+        local parts={}
+        for i=1,3 do parts[i]=from[i]+(to[i]-from[i])*part end
+        return parts
+    end
+    local function hex(c) return string.format("%02X%02X%02X",math.floor(c[1]+.5),math.floor(c[2]+.5),math.floor(c[3]+.5)) end
+    -- ASS has no gradients, so each part of the height gets its own colour. The space in the clip marks those edges,
+    -- which have to meet.
+    local steps=math.max(2,math.min(12,math.floor((b-y)/14)))
+    local rim=mix(g.flat_parts,{255,255,255},1-flat)
+    local from=math.floor(y)-2
+    for i=1,steps do
+        local part=(i-.5)/steps
+        local to=i==steps and math.ceil(b)+2 or math.floor(y+(b-y)*i/steps+.5)
+        local clip=string.format("\\clip( %d,%d,%d,%d)",math.floor(x)-2,from,math.ceil(r)+2,to)
+        local body=g.body_top+(g.body_bottom-g.body_top)*part
+        local whole=1-(1-body)*(1-flat)
+        local tint=mix(g.top_parts,g.bottom_parts,part)
+        if whole>0 then tint=mix(tint,g.flat_parts,flat/whole) end
+        box(ass,x,y,r,b,hex(tint),whole*opacity,radius,nil,nil,clip)
+        ring(ass,x,y,r,b,hex(rim),(g.rim_top+(g.rim_bottom-g.rim_top)*part)*opacity,radius,clip)
+        from=to
+    end
+end
 
 return {theme=default_theme,char=utf8_char,escape=escape,advance=advance,measure=measure,display=display,fit=fit,
     alpha=alpha,box=box,stroke=stroke,badge=badge,icons=icons,glyphs=glyphs,label=label,caret=caret,exact=exact,extent=extent,middle=middle,
-    update_font=function(wanted) update_font(wanted) end,font_scale=function() return font_scale end,bold_scale=bold_scale,
+    update_font=function(wanted,look) update_font(wanted,look) end,points=points,line=line,glass=glass,font_scale=function() return font_scale end,bold_scale=bold_scale,
     card_size=card_size,card_lines=card_lines,card_height=card_height,draw_card=draw_card}

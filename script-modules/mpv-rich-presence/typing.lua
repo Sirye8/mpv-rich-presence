@@ -190,7 +190,7 @@ return function(D,motion)
         if item.search then x,r=item.x,item.r
         else x=math.max(item.x+1,r-(b-y)-(r-x-(b-y))*open) end
         local seen=math.max(0,math.min(1,open))
-        D.box(ass,x,y,r,b,theme.text,(item.search and 0 or .10)*seen*opacity,(b-y)/2,.85*seen*opacity,theme.accent)
+        D.box(ass,x,y,r,b,(theme.veil or theme.text),(item.search and 0 or .10)*seen*opacity,(b-y)/2,.85*seen*opacity,theme.accent)
         return x
     end
     function M.draw_leaving(ass,item,theme,opacity) outline(ass,item,theme,motion.get(key("left")),opacity) end

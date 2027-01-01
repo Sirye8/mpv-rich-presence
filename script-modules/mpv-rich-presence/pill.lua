@@ -47,7 +47,7 @@ return function(make_sheet, options)
         local view={level=level,small=model.small,page="Menu"}
         layer=layer+10
         local closed=model.closed
-        for key,value in pairs({compact=true,sections={},layer=layer,scale=options.menu_scale,
+        for key,value in pairs({over=options.link and options.link.over,compact=true,sections={},layer=layer,scale=options.menu_scale,
             animate=options.menu_animations,covers=options.covers and {show=function(list) options.covers.show(list,model.name) end},
             blur_works=options.blur_works,glass=options.glass,screenshot_keys=options.screenshot_keys,pace=options.pace,moved=function() if options.link then options.link.moved() end end,
         raised=function() return options.link and options.link.layer() or 0 end,

@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 local here=debug.getinfo(1,"S").source:match("^@(.*[/\\])") or ""
-local make_home,make_theme=dofile(here.."home.lua"),dofile(here.."theme.lua")
+local make_home,make_theme,make_shared=dofile(here.."home.lua"),dofile(here.."theme.lua"),dofile(here.."shared_look.lua")
 
 return function(make_sheet, send, options, help)
     local sections={"AniList","Last.fm","Appearance","Recognition & folders","Privacy & windows","Panel look","Saved data","Updates","Diagnostics"}
@@ -325,6 +325,11 @@ return function(make_sheet, send, options, help)
     -- How the panel and the prompts move, from the saved options.
     options.motion_of=function(saved)
         local given=options.link and options.link.look(saved)
+        local whole=given and given.whole
+        if whole then
+            return {style=given.motion,speed=given.speed,springs=whole.springs,magnetic=saved.magnetic,
+                lift=whole.pointer~="off",lean=whole.pointer=="full"}
+        end
         return {style=given and given.motion or saved.motion,speed=given and given.speed or saved.speed,magnetic=saved.magnetic,lift=saved.lift}
     end
     local function request(action,fields)
@@ -1052,7 +1057,14 @@ return function(make_sheet, send, options, help)
             if options.link and options.link.present() then
                 switch("Follow mpv-aura-osd's look",following~=nil,function() keep_look({follow_aura=following==nil}); refresh() end)
             end
-            if not following then
+            local shared=following and following.whole and make_shared({choice=choice,notice=notice,
+                row=function(label,fn,adjust) return row(label,fn,false,adjust) end,
+                text=function(label,value,fn) ui.text(label,value,function(text) fn(text); ui.draw() end) end},
+                options.link,following,(snap.system or {}).accent)
+            if shared then
+                heading("Shared with mpv-aura-osd")
+                shared.looks()
+            elseif not following then
                 local config=themes.settings(snap.panel_theme)
                 local function save(values,reset)
                     -- Without a saved theme the accent comes from the cover. Changing something else keeps it that way.
@@ -1114,6 +1126,7 @@ return function(make_sheet, send, options, help)
             heading("Motion")
             if options.menu_animations==false then
                 row("Motion   Off in rich-presence.conf",nil,false,nil,"Motion")
+            elseif shared then shared.motion()
             else
                 local style=following and following.motion or look.motion or "springy"
                 if not following then
@@ -2444,7 +2457,7 @@ return function(make_sheet, send, options, help)
         for _,key in ipairs({...}) do if snap.panel_options then snap.panel_options[key]=nil end end
         request("clear",{category="panel-options",fields={...}})
     end
-    ui=make_sheet({sections=sections,sizable=true,place=function()
+    ui=make_sheet({over=options.link and options.link.over,sections=sections,sizable=true,place=function()
             local look=snap.panel_options or {}
             if not look.lock_all then return look end
             local place=copy(look)

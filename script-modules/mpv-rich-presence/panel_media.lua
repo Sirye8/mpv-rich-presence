@@ -8,7 +8,8 @@ return function(options, modules, utils)
     end
     -- mpv names a shader's options after its file, without the extension.
     local shaders={blur={file=utils.join_path(modules,"panel-blur.glsl"),prefix="panel-blur/"},
-        frost={file=utils.join_path(modules,"panel-frost.glsl"),prefix="panel-frost/"}}
+        frost={file=utils.join_path(modules,"panel-frost.glsl"),prefix="panel-frost/"},
+        glass={file=utils.join_path(modules,"panel-glass.glsl"),prefix="panel-glass/"}}
     -- The panel, both prompts and a tooltip can be glass at the same time. They share the look, not the place.
     local shape={"left","top","right","bottom","radius","shadow"}
     local slots={panel="rp_",pill="rp2_",pick="rp3_",tip="rp4_"}
@@ -118,13 +119,18 @@ return function(options, modules, utils)
     refresh=function()
         local lead=areas.panel or areas.pill or areas.pick or areas.tip
         if not lead then signs.place(); stop_blur(); return end
-        local shader=(lead.method=="frosted" or lead.method=="frosted-light") and shaders.frost or shaders.blur
+        local shader=(lead.method=="frosted" or lead.method=="frosted-light") and shaders.frost
+            or lead.method=="aura" and shaders.glass or shaders.blur
         if active and active~=shader then stop_blur() end
-        local values,same={rp_strength=lead.strength,rp_method=methods[lead.method] or 0,rp_depth=lead.depth},nil
+        local g=shader==shaders.glass and lead.strength
+        local values,same=g and {rp_scale=g.scale,rp_blur=g.blur,rp_sat=g.saturation,rp_fit=g.fit,rp_bend=g.bend,rp_fringe=g.fringe,rp_depth=g.shadow}
+            or {rp_strength=lead.strength,rp_method=methods[lead.method] or 0,rp_depth=lead.depth},nil
         values.rp_film_w,values.rp_film_h,same=film()
         -- Over a sign the shadow is drawn with the patches, because that of the shader would be below it.
-        if signs.place(areas,shader==shaders.frost and lead.depth,lead.method=="frosted-light",same) then values.rp_depth=0 end
-        local key={lead.strength,values.rp_method,values.rp_depth,values.rp_film_w,values.rp_film_h}
+        -- mpv-aura-osd leaves it to its shader, so next to it that stays the same here.
+        if signs.place(areas,shader==shaders.frost and lead.depth,lead.method=="frosted-light",same,g) then values.rp_depth=0 end
+        local key=g and {"glass",g.scale,g.blur,g.saturation,g.fit,g.bend,g.fringe,g.shadow,values.rp_film_w,values.rp_film_h}
+            or {lead.strength,values.rp_method,values.rp_depth,values.rp_film_w,values.rp_film_h}
         for name,prefix in pairs(slots) do
             for i,part in ipairs(shape) do
                 local value=string.format("%.2f",areas[name] and areas[name][i] or 0)
@@ -151,7 +157,7 @@ return function(options, modules, utils)
         -- Every place in the shader is empty by default, so nothing shows.
         pace.rehearse=function()
             if active or not options.blur_works() then return end
-            active=shaders.frost
+            active=options.link and options.link.present() and shaders.glass or shaders.frost
             send({"change-list","glsl-shaders","append",active.file},function() active=nil end)
             mp.add_timeout(.3,function() if not next(areas) then stop_blur() end end)
         end

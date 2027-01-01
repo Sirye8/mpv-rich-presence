@@ -576,6 +576,7 @@ local function verify()
     braced.show("Results")
     assert(paint:find("Later \\{",1,true) and not paint:find("Later {",1,true),"Footer text was not escaped")
     braced.close()
+    local shared_look,shared_sent=nil,{}
     local model,job,opened,applied,choices,select_choice,typed,last_request
     local menu=dofile(modules.."/menu.lua")(function(value)
         model=value
@@ -590,7 +591,8 @@ local function verify()
         job=req.job or job
         if req.action~="snapshot" then last_request=req end
         if req.action=="apply" then applied=req end
-    end,{tmdb_key="",acoustid_key="",
+    end,{tmdb_key="",acoustid_key="",link={present=function() return shared_look~=nil end,set=function(name,value) shared_sent[#shared_sent+1]=name.."="..tostring(value) end,
+            look=function(saved) return not (saved and saved.follow_aura==false) and shared_look or nil end},
         open_url=function(url) opened=url end},help)
     local initial={session=8,allowed=true,match=42,title="Fixture anime",episode="2",watch_episode=true,
         tracking={mode="manual"},
@@ -683,6 +685,39 @@ local function verify()
     find("Panel look","Card preview size").run(); select_choice("small")
     assert(applied.values.card_size=="small")
     assert(not find("Panel look","Follow mpv-aura-osd's look"),"mpv-aura-osd was offered without running")
+    -- Following mpv-aura-osd, its options take the place of the ones here and are sent to it.
+    shared_look={accent="8F7BFF",motion="springy",speed=1,whole={options={theme="dark",accent="theme",glass="live",glass_strength=.3,glass_blur=1,
+        glass_bend=0,glass_fringe=.3,glass_highlight=1,glass_color=1,roundness=1,shadow=1,font="Aura Inter",scale=1,scale_fullscreen=1.2,
+        motion="springy",speed="normal",pointer="full",entrance="slide"}}}
+    local real_theme=model.theme; model.theme=function() return nil end
+    local function last() return table.remove(shared_sent) end
+    assert(find("Panel look","Follow mpv-aura-osd's look") and not find("Panel look","Panel theme preset") and not find("Panel look","Rise under the pointer"))
+    find("Panel look","Theme").run(); select_choice("nord")
+    assert(last()=="theme=nord" and not last(),"Nord brings its own accent, which was chosen already")
+    shared_look.whole.options.theme="nord"
+    find("Panel look","Theme").run(); select_choice("light")
+    assert(last()=="theme=light" and last()=="accent=violet","Light has no accent of its own")
+    local tint=find("Panel look","Tint").slider
+    assert(tint.min==.1 and tint.max==.95 and tint.text=="30%")
+    tint.set(.5); assert(last()=="glass_strength=0.5")
+    tint.set(7); assert(last()=="glass_strength=0.95")
+    tint.set(.3); assert(not last(),"The same value was sent again")
+    typed="120"; find("Panel look","Blur").run(); assert(last()=="glass_blur=1.2")
+    typed="900"; find("Panel look","Blur").run(); assert(not last(),"A value out of range was sent")
+    typed="  Inter{\\b1} "; find("Panel look","Font").run(); assert(last()=="font=Interb1")
+    typed=nil
+    shared_look.whole.options.accent="ff00aa"
+    assert(find("Panel look","Accent color"),"A color of your own could not be changed")
+    shared_look.whole.options.glass="solid"
+    assert(not find("Panel look","Blur") and not find("Panel look","Tint"),"Solid glass has nothing to blur")
+    for _,name in ipairs({"Theme","Accent","Glass","Motion","Speed","Pointer effects","Controls come in","Highlight","Shadow","Roundness",
+        "Size in a window","Size in fullscreen","Font"}) do assert(find("Panel look",name),name) end
+    -- An older version without its options: only its motion and theme count, and the switch stays.
+    shared_look.whole=nil
+    assert(find("Panel look","Follow mpv-aura-osd's look") and not find("Panel look","Theme") and not find("Panel look","Panel theme preset"))
+    initial.panel_options={follow_aura=false}; menu.update(initial)
+    assert(find("Panel look","Panel theme preset"),"Not following, the own options did not come back")
+    initial.panel_options=nil; shared_look=nil; menu.update(initial); model.theme=real_theme; model.changed()
     -- Updates: what is out, the two switches, and mpv-aura-osd only while it is missing.
     assert(find("Updates","Updates aren't available here") and not find("Updates","Get mpv-aura-osd"))
     local asked,missing,answers,pages={},true,{},{}

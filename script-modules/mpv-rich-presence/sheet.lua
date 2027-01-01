@@ -69,7 +69,9 @@ return function(model)
         -- osd-scale-by-window is off.
         local base = ask("osd-scale-by-window",true)==false
             and (tonumber(ask("display-hidpi-scale",1)) or 1) or h/740
-        local factor = math.max(.76, math.min(base, 2.4)) * (model.scale or 1) * frame.zoom()
+        -- With the look of mpv-aura-osd everything is as large as there.
+        local look=model.theme and model.theme()
+        local factor = (look and look.twin and look.scale or math.max(.76, math.min(base, 2.4))) * (model.scale or 1) * frame.zoom()
         factor = math.min(factor, w/300, h/380)
         return w/factor,h/factor,factor
     end
@@ -86,6 +88,13 @@ return function(model)
     -- Another look can bring its own corners. What is inside gets smaller ones.
     local function metrics()
         local m=plain_metrics()
+        if theme.twin then
+            local s,small=theme.sizes,model.compact or model.density and model.density()=="compact"
+            m.step,m.head=small and math.min(m.step,s.row) or s.row,small and math.min(m.head,s.heading) or s.heading
+            m.top,m.edge,m.gap=model.compact and m.top or s.head+s.pad,s.pad,9
+            m.shell,m.radius,m.indent=s.panel_radius,s.row_radius,12
+            return m
+        end
         if theme.radius then m.shell,m.radius=theme.radius,math.min(m.radius,theme.radius*.7) end
         return m
     end
@@ -93,7 +102,7 @@ return function(model)
     local function columns(w,h)
         local margins = ask("user-data/osc/margins",{})
         local min_left,max_right = 12+w*(margins.l or 0),w-12-w*(margins.r or 0)
-        local min_top = math.max(model.compact and model.name and 14 or 48,12+h*(margins.t or 0))
+        local min_top = math.max(model.compact and model.name and (theme.twin and 18 or 14) or 48,12+h*(margins.t or 0))
         local max_bottom = math.min(h*.86,h-12-h*(margins.b or 0))
         local place=frame.place()
         local width = math.min(max_right-min_left,model.width and model.width() or model.sizable and frame.width(place,h) or model.compact and 360 or 430)
@@ -270,6 +279,13 @@ return function(model)
     local flight
     local function measure_flight()
         flight=nil
+        if theme.twin and not (ui.flying or ui.leaving) and (motion.active("shell") or motion.get("shell")<1) then
+            local pose=ui.entrance()
+            local h=math.floor(layout.h/pose.size+.5)
+            local size=layout.h/h
+            flight={size=size,w=math.floor(layout.w/size+.5),h=h,x=pose.x/size-pose.x,y=(pose.y+pose.shift)/size-pose.y}
+            return
+        end
         if not model.compact or not (ui.flying or ui.leaving) then return end
         local left,top,right,bottom=motion.get("left"),motion.get("top"),motion.get("right"),motion.get("bottom")
         local size=math.max(.04,math.min((right-left)/(layout.right-layout.left),(bottom-top)/(layout.bottom-layout.top),1.04))
@@ -278,6 +294,20 @@ return function(model)
         size=layout.h/h
         flight={size=size,w=math.floor(layout.w/size+.5),h=h,
             x=(left+right)/2/size-(layout.left+layout.right)/2,y=(top+bottom)/2/size-(layout.top+layout.bottom)/2}
+    end
+
+    -- How mpv-aura-osd opens the same kind of thing. A panel grows out of the middle of its edge, a prompt comes from
+    -- behind the edge of the window.
+    function ui.entrance()
+        local open=motion.get("shell")
+        local low=layout.position:match("^bottom%-")
+        local x=(layout.left+layout.right)/2
+        if model.compact then
+            local away=low and layout.h-layout.top or layout.bottom
+            return {size=math.max(.04,open<1 and .4+.6*open or 1+.5*(open-1)),x=x,y=(layout.top+layout.bottom)/2,
+                shift=(1-open)*(away+14)*(low and 1 or -1),seen=1}
+        end
+        return {size=open<1 and .35+.65*open or 1+.25*(open-1),x=x,y=low and layout.bottom or layout.top,shift=0,seen=math.min(1,open*1.7)}
     end
 
     -- Something small that grows out of the place it belongs to.
@@ -296,6 +326,8 @@ return function(model)
             local function move(tag,x,y) return string.format("\\%s(%.2f,%.2f)",tag,x+flight.x,y+flight.y) end
             text=text:gsub("\\(pos)%((%-?[%d%.]+),(%-?[%d%.]+)%)",move):gsub("\\(org)%((%-?[%d%.]+),(%-?[%d%.]+)%)",move):gsub("\\clip%((%-?%d+),(%-?%d+),(%-?%d+),(%-?%d+)%)",function(x,y,r,b)
                 return string.format("\\clip(%d,%d,%d,%d)",math.floor(x+flight.x),math.floor(y+flight.y),math.ceil(r+flight.x),math.ceil(b+flight.y))
+            end):gsub("\\clip%( (%-?%d+),(%-?%d+),(%-?%d+),(%-?%d+)%)",function(x,y,r,b)
+                return string.format("\\clip( %d,%d,%d,%d)",math.floor(x+flight.x),math.floor(y+flight.y),math.ceil(r+flight.x),math.floor(b+flight.y))
             end)
         end
         frames[name]={w=w,h=h,text=text}
@@ -318,11 +350,12 @@ return function(model)
         local hover,press=motion.get("hover:"..item.key),motion.get("press:"..item.key)
         if hover==0 and press==0 then return item.x,item.y,item.r,item.b,0,0 end
         local lean_x,lean_y=0,0
-        if hovered==item.key and (model.motion and model.motion() or {}).magnetic~=false then
+        local moves=model.motion and model.motion() or {}
+        if hovered==item.key and moves.magnetic~=false and moves.lean~=false then
             lean_x=math.max(-1,math.min(1,(pointer_x-(item.x+item.r)/2)/((item.r-item.x)/2)))
             lean_y=math.max(-1,math.min(1,(pointer_y-(item.y+item.b)/2)/((item.b-item.y)/2)))
         end
-        local rises=(model.motion and model.motion() or {}).lift~=false and 1 or 0
+        local rises=moves.lift~=false and 1 or 0
         local grow=(1.6*hover-2.4*press)*rises
         lean_x,lean_y=lean_x*rises,lean_y*rises
         local dx,dy=1.6*lean_x*hover,(1.1*lean_y-1.4)*hover+.6*press
@@ -357,7 +390,7 @@ return function(model)
     local function progress_bar(ass,x,y,r,progress,total,opacity,tall,color)
         if not total or total<=0 then return end
         tall=tall or 3
-        box(ass,x,y,r,y+tall,theme.text,.17*opacity,tall/2)
+        box(ass,x,y,r,y+tall,(theme.veil or theme.text),.17*opacity,tall/2)
         local done=math.min(1,(progress or 0)/total)
         if done>0 then box(ass,x,y,x+math.max(tall,(r-x)*done),y+tall,color or theme.accent,opacity,tall/2) end
     end
@@ -372,32 +405,40 @@ return function(model)
         local mid=(y+b)/2
         local strong=item.primary or item.selected and not item.quick
         local color=strong and theme.ink or item.disabled and theme.muted or theme.text
+        if theme.twin and item.round and not strong then
+            -- A plain sign, with a circle only under the pointer.
+            if hover>0 then badge(ass,(x+r)/2,mid,item.round-press,theme.line,theme.alphas.press*hover*opacity) end
+            if glyphs[item.glyph] or icons[item.glyph] then (glyphs[item.glyph] or icons[item.glyph])(ass,(x+r)/2,mid,theme.text,.9*opacity) end
+            return
+        end
         if hover>0 then box(ass,x+1,y+4*hover,r-1,b+4*hover,"000000",.34*hover*opacity,item.round or 11,nil,nil,"\\blur5") end
         if item.quick then
             local on=motion.get("on:"..item.key,item.on and 1 or 0)
-            box(ass,x,y,r,b,theme.text,(.08+.05*hover)*opacity,14)
+            box(ass,x,y,r,b,(theme.veil or theme.text),(.08+.05*hover)*opacity,14)
             if on>0 then box(ass,x,y,r,b,theme.accent,math.min(1,on)*(.27+.08*hover)*opacity,14) end
-            if hover>0 then box(ass,x,y,r,b,theme.text,0,14,.22*hover*opacity,theme.text) end
-            local size=math.min(15,(b-y)*.3)
+            if hover>0 then box(ass,x,y,r,b,(theme.veil or theme.text),0,14,.22*hover*opacity,(theme.veil or theme.text)) end
+            local size=math.min(theme.twin and 13 or 15,(b-y)*.3)
+            local name,line=theme.twin and 12 or 13,theme.twin and 11 or 12
             local alone=r-x<80
-            local cx=alone and (x+r)/2 or x+size+8
-            badge(ass,cx,mid,size,theme.text,.12*opacity)
+            local cx=alone and (x+r)/2 or x+size+(theme.twin and 7 or 8)
+            badge(ass,cx,mid,size,(theme.veil or theme.text),.12*opacity)
             if on>0 then badge(ass,cx,mid,size*math.min(1.08,.5+.5*on),theme.accent,math.min(1,on)*opacity) end
             if glyphs[item.glyph] then glyphs[item.glyph](ass,cx,mid,on>.5 and theme.ink or theme.text,.95*opacity) end
             if alone then return end
             local tx=cx+size+7
+            if theme.twin then tx,r=tx-1,r+3 end
             if not item.sub then
-                label(ass,tx,middle(mid,13),fit(item.title,13,r-tx-5,true),13,theme.text,opacity,nil,true)
+                label(ass,tx,middle(mid,name),fit(item.title,name,r-tx-5,true),name,theme.text,opacity,nil,true)
                 return
             end
-            label(ass,tx,middle(mid-7,13),fit(item.title,13,r-tx-5,true),13,theme.text,opacity,nil,true)
-            label(ass,tx,middle(mid+8,12),fit(item.sub or "",12,r-tx-5),12,theme.muted,opacity)
+            label(ass,tx,middle(mid-7,name),fit(item.title,name,r-tx-5,true),name,theme.text,opacity,nil,true)
+            label(ass,tx,middle(mid+8,line),fit(item.sub or "",line,r-tx-5),line,theme.muted,opacity)
             return
         end
         if strong then box(ass,x,y,r,b,theme.accent,(.95-.12*press)*opacity,item.round or 11)
         else
-            box(ass,x,y,r,b,theme.text,(item.disabled and .04 or .11+.07*hover+.05*press)*opacity,item.round or 11)
-            if hover>0 then box(ass,x,y,r,b,theme.text,0,item.round or 11,.18*hover*opacity,theme.text) end
+            box(ass,x,y,r,b,(theme.veil or theme.text),(item.disabled and .04 or .11+.07*hover+.05*press)*opacity,item.round or 11)
+            if hover>0 then box(ass,x,y,r,b,(theme.veil or theme.text),0,item.round or 11,.18*hover*opacity,(theme.veil or theme.text)) end
         end
         if item.glyph then
             (glyphs[item.glyph] or icons[item.glyph])(ass,(x+r)/2,mid,strong and theme.ink or theme.text,.9*opacity)
@@ -412,8 +453,15 @@ return function(model)
         local on=motion.get("on:"..item.key,item.toggle and 1 or 0)
         local lit=math.max(0,math.min(1,on))
         local r,mid=item.r-12,(item.y+item.b)/2
+        if theme.twin then
+            local x,at=r-36,math.max(-.1,math.min(1.1,on))
+            box(ass,x,mid-10,r,mid+10,theme.track,opacity,10)
+            if lit>0 then box(ass,x,mid-10,r,mid+10,theme.accent,lit*opacity,10) end
+            badge(ass,x+10+16*at,mid,7.5,theme.knob,opacity)
+            return
+        end
         local x=r-34
-        box(ass,x,mid-9.5,r,mid+9.5,theme.text,(theme.knob and .36 or .18)*(1-lit)*opacity,9.5)
+        box(ass,x,mid-9.5,r,mid+9.5,(theme.veil or theme.text),(theme.knob and .36 or .18)*(1-lit)*opacity,9.5)
         if lit>0 then box(ass,x,mid-9.5,r,mid+9.5,theme.accent,lit*opacity,9.5) end
         -- The knob stretches in the middle of its way, like a drop being pulled across.
         local cx,stretch=x+9.5+15*on,2.2*4*lit*(1-lit)
@@ -422,7 +470,7 @@ return function(model)
 
     local function draw_segments(ass,item,opacity)
         local s=item.segments
-        box(ass,s.x,s.y,s.r,s.b,theme.text,.10*opacity,(s.b-s.y)/2.6)
+        box(ass,s.x,s.y,s.r,s.b,(theme.veil or theme.text),.10*opacity,(s.b-s.y)/2.6)
         local x,r=motion.get("seg:"..item.key..":x",s.at.x),motion.get("seg:"..item.key..":r",s.at.r)
         box(ass,x,s.y+3,r,s.b-3,theme.accent,.95*opacity,(s.b-s.y-6)/2.6)
         local mid=(s.y+s.b)/2
@@ -431,7 +479,7 @@ return function(model)
             local cx=(part.x+part.r)/2
             local lit=cx>x and cx<r
             local hot=motion.get("hover:"..part.key)
-            if not lit and hot>0 then box(ass,part.x+2,s.y+3,part.r-2,s.b-3,theme.text,.10*hot*opacity,(s.b-s.y-6)/2.6) end
+            if not lit and hot>0 then box(ass,part.x+2,s.y+3,part.r-2,s.b-3,(theme.veil or theme.text),.10*hot*opacity,(s.b-s.y-6)/2.6) end
             label(ass,cx,middle(mid,13),fit(part.title,13,part.r-part.x-6,lit),13,lit and theme.ink or theme.text,opacity,8,lit)
         end
     end
@@ -454,13 +502,14 @@ return function(model)
     local function draw_row(ass,item,content,offset)
         local x,y,r,b = item.x,item.y,item.r,item.b
         local mid=(y+b)/2
-        if item.grab then box(ass,x,y,r,b,theme.text,.065*content,layout.m.radius) end
+        if item.grab then box(ass,x,y,r,b,(theme.veil or theme.text),.065*content,layout.m.radius) end
         if item.heading then
             -- A group label sits low in its slot, so the space above it separates the groups.
-            label(ass,x+6+offset,b-17,item.display.full,12,theme.muted,.95*content,nil,true)
+            if theme.twin then label(ass,x+12+offset,middle(mid+3,12),item.display.full,12,theme.faint,content,nil,true)
+            else label(ass,x+6+offset,b-17,item.display.full,12,theme.muted,.95*content,nil,true) end
             return
         elseif item.plain then
-            draw_cell(ass,item,item.display,x+5+offset,middle(mid,15),r-9,15,theme.text,content)
+            draw_cell(ass,item,item.display,x+(layout.m.indent or 5)+offset,middle(mid,15),r-9,15,theme.text,content)
             return
         elseif item.button then
             draw_button(ass,item,content)
@@ -470,14 +519,14 @@ return function(model)
             return
         end
         if item.search then
-            box(ass,x,y+2,r,b-2,theme.text,.10*content,(b-y-4)/2)
+            box(ass,x,y+2,r,b-2,(theme.veil or theme.text),.10*content,(b-y-4)/2)
             glyphs.search(ass,x+21+offset,mid,item.empty and theme.muted or theme.accent,content)
             if item.erase and not item.editor then glyphs.close(ass,r-20,mid,theme.muted,content) end
         end
         if typing.leaving(item.key) then typing.draw_leaving(ass,item,theme,content) end
-        local left=x+((item.glyph or item.search) and 40 or 14)+offset
-        if item.glyph and glyphs[item.glyph] then glyphs[item.glyph](ass,x+22+offset,mid,theme.accent,content) end
-        local color=item.disabled and not item.value and theme.muted or item.accented and theme.accent or item.search and item.empty and theme.muted or theme.text
+        local left=x+((item.glyph or item.search) and (theme.twin and 42 or 40) or layout.m.indent or 14)+offset
+        if item.glyph and glyphs[item.glyph] then glyphs[item.glyph](ass,x+(theme.twin and 21 or 22)+offset,mid,theme.icon or theme.accent,content) end
+        local color=item.disabled and not item.value and theme.muted or item.accented and (theme.act or theme.accent) or item.search and item.empty and theme.muted or theme.text
         if item.editor and editing then
             editing.scale=scale
             typing.draw(ass,item,editing,theme,content,offset)
@@ -486,7 +535,7 @@ return function(model)
             local minus,plus=item.stepper[1],item.stepper[2]
             label(ass,left,middle(mid,15),escape(item.caption),15,theme.text,content)
             if item.note then label(ass,minus.x-10,middle(mid,13),escape(item.note),13,theme.muted,content,9) end
-            box(ass,minus.x,mid-12,plus.r,mid+12,theme.text,.10*content,12)
+            box(ass,minus.x,mid-12,plus.r,mid+12,(theme.veil or theme.text),.10*content,12)
             for _,button in ipairs(item.stepper) do
                 local hot,down=motion.get("hover:"..button.key),motion.get("press:"..button.key)
                 local cx=(button.x+button.r)/2
@@ -497,16 +546,22 @@ return function(model)
         elseif item.slider then
             local s=item.slider
             local track=s.last-s.first
-            local function at(value) return s.first+track*math.max(0,math.min(1,value/s.max)) end
+            local function at(value) return s.first+track*math.max(0,math.min(1,(value-s.min)/(s.max-s.min))) end
             label(ass,left,middle(mid,15),escape(item.caption),15,theme.text,content)
-            box(ass,s.first,mid-3,s.last,mid+3,theme.text,.16*content,3)
-            if s.value>0 then box(ass,s.first,mid-3,at(s.value),mid+3,theme.accent,content,3) end
+            local thick=theme.twin and 2 or 3
+            box(ass,s.first,mid-thick,s.last,mid+thick,theme.twin and theme.line or theme.veil or theme.text,(theme.twin and theme.alphas.track+.04 or .16)*content,thick)
+            if s.value>s.min then box(ass,s.first,mid-thick,at(s.value),mid+thick,theme.accent,content,thick) end
             -- A small mark stays where the saved score is.
             if s.was and s.was~=s.value then box(ass,at(s.was)-1,mid-7,at(s.was)+1,mid+7,theme.muted,.9*content,1) end
             local size=(slider_drag==item.key or hovered==item.key..":track") and 8.5 or 7.5
-            badge(ass,at(s.value),mid,size,theme.accent,content)
-            badge(ass,at(s.value),mid,size-4,theme.ink,.85*content)
-            label(ass,r-14,middle(mid,14),fit(s.text,14,r-s.last-24),14,item.changed and theme.accent or theme.text,content,9)
+            if theme.twin then
+                badge(ass,at(s.value),mid,7,theme.knob,content)
+                label(ass,r-12,middle(mid,13),fit(s.text,13,r-s.last-14,true),13,item.changed and theme.accent or theme.muted,content,9,true)
+            else
+                badge(ass,at(s.value),mid,size,theme.accent,content)
+                badge(ass,at(s.value),mid,size-4,theme.ink,.85*content)
+                label(ass,r-14,middle(mid,14),fit(s.text,14,r-s.last-24),14,item.changed and theme.accent or theme.text,content,9)
+            end
         elseif item.media then
             local m=item.media
             -- What is playing sits on a little of its own cover's colour.
@@ -531,22 +586,24 @@ return function(model)
         if item.value then
             -- Accent marks what can be changed. Read-only values use body text, status its own color.
             local status = item.status and (theme[item.status] or default_theme[item.status])
-            local tone = status or (item.disabled and theme.text or item.opens and theme.muted or theme.accent)
+            local tone = status or theme.twin and (item.disabled and theme.muted or theme.value)
+                or (item.disabled and theme.text or item.opens and theme.muted or theme.accent)
+            local size=theme.twin and 13 or 14
             if item.change and item.value.overflow==0 then
                 draw_change(ass,item,mid,theme.accent,theme.ink,theme.muted,content)
             else
-                if item.icon=="down" or item.icon=="up" then
+                if not theme.twin and (item.icon=="down" or item.icon=="up") then
                     local width=math.min(item.value_right-item.label_right-12,measure(item.value_text,14)+4)
-                    box(ass,item.value_right-width-9,mid-12,r-9,mid+12,theme.text,.09*content,9)
+                    box(ass,item.value_right-width-9,mid-12,r-9,mid+12,(theme.veil or theme.text),.09*content,9)
                 end
-                draw_cell(ass,item,item.value,item.label_right+12,middle(mid,14),item.value_right,14,tone,content,true)
+                draw_cell(ass,item,item.value,item.label_right+12,middle(mid,size),item.value_right,size,tone,content,true)
             end
             if status then
-                local start=item.value.overflow>0 and item.label_right+12 or item.value_right-measure(item.value_text,14)
+                local start=item.value.overflow>0 and item.label_right+12 or item.value_right-measure(item.value_text,size)
                 icons.dot(ass,start-10,mid,status,content)
             end
         end
-        if item.icon then glyphs[item.icon](ass,r-20,mid,item.icon=="right" and theme.muted or theme.accent,content) end
+        if item.icon then (theme.twin and glyphs.thin[item.icon] or glyphs[item.icon])(ass,r-(theme.twin and 18 or 20),mid,theme.faint or item.icon=="right" and theme.muted or theme.accent,content) end
         if item.toggle~=nil then draw_switch(ass,item,content) end
     end
 
@@ -579,7 +636,8 @@ return function(model)
         return (("\n"..text):gsub("\n+",(whole:gsub("%%","%%%%")))):sub(2)
     end
     local function draw_bar(ass,bar,x,strength,opacity)
-        box(ass,x-3,bar.start,x,bar.finish,theme.text,strength*opacity,2)
+        if theme.twin then box(ass,x-1,bar.first,x+1.5,bar.last,theme.line,.3*opacity,1.25); return end
+        box(ass,x-3,bar.start,x,bar.finish,(theme.veil or theme.text),strength*opacity,2)
         box(ass,x-3,bar.first,x,bar.last,theme.accent,opacity,2)
     end
 
@@ -589,19 +647,23 @@ return function(model)
             local open=motion.get("dropdown")
             local opacity=math.max(0,math.min(1,open*1.3))*shell
             local rise,t,l,r,b=0,popup.y,popup.x,popup.r,popup.b
+            if theme.twin then D.glass(ass,l,t,r,b,math.min(14,theme.sizes.panel_radius),theme.glass,opacity,0,false,.985) else
             box(ass,l,t+6,r,b+6,"000000",.40*opacity,14,nil,nil,"\\blur8")
-            box(ass,l,t,r,b,theme.hint,.985*opacity,14,.26*opacity,theme.text)
+            box(ass,l,t,r,b,theme.hint,.985*opacity,14,.26*opacity,theme.text) end
             -- The highlight slides to the option under the pointer or the keyboard.
             local at=motion.get("option:y")
             local list=assdraw.ass_new()
             if motion.get("option")>0 then
-                box(list,popup.x+5,at+rise,popup.r-(popup.scroll and 11 or 5),at+29+rise,theme.text,.12*opacity,10)
+                box(list,popup.x+5,at+rise,popup.r-(popup.scroll and 11 or 5),at+29+rise,theme.line or theme.text,(theme.twin and theme.alphas.hover+.03 or .12)*opacity,theme.twin and theme.sizes.row_radius or 10)
             end
             for _,item in ipairs(popup.rows) do if in_view(item,popup) then
-                local color=item.disabled and theme.muted or item.selected and theme.accent or theme.text
+                local color=item.disabled and theme.muted or item.selected and (theme.act or theme.accent) or theme.text
                 local shown=(item.disabled and .58 or 1)*opacity
                 draw_cell(list,item,item.display,item.x+12,middle(item.y+14.5,15)+rise,item.r-(item.selected and 28 or 8),15,color,shown,false,item.selected)
-                if item.selected then glyphs.track(list,item.r-15,item.y+14.5+rise,theme.accent,shown) end
+                if item.selected and theme.twin then
+                    badge(list,item.r-15,item.y+14.5+rise,9,theme.accent,shown)
+                    glyphs.track(list,item.r-15,item.y+14.5+rise,theme.ink,shown)
+                elseif item.selected then glyphs.track(list,item.r-15,item.y+14.5+rise,theme.accent,shown) end
             end end
             if list.text~="" then ass:new_event(); ass.text=ass.text..cut(list.text,popup) end
             if popup.scroll then
@@ -611,26 +673,30 @@ return function(model)
     end
 
     -- How far a tooltip has grown, and the corner it grows from.
-    local function tip_size() return .55+.45*motion.get("hint") end
+    local function tip_size() return theme.twin and .6+.4*motion.get("hint") or .55+.45*motion.get("hint") end
     local function draw_tip(ass,shell)
         local hint=motion.get("hint")
         local glass=false
         if tooltip and hint>0 then
             local tip = tooltip
-            local opacity = shell*math.max(0,math.min(1,hint*1.7))
+            local opacity = shell*math.max(0,math.min(1,hint*(theme.twin and 1.4 or 1.7)))
             local x,y,r,b=motion.get("tip:x",tip.x),motion.get("tip:y",tip.y),motion.get("tip:r",tip.x+tip.width),motion.get("tip:b",tip.y+tip.height)
             -- Next to the panel it is the same glass. Over the panel it has to hide what is below it.
             glass=layout.glass and tip.beside and model.backdrop
             local size=tip_size()
             local function out(value,from) return (from+(value-from)*size)*scale end
+            -- Words of a menu of mpv-aura-osd would show through as well.
+            local over=not tip.beside or theme.twin and model.over and model.over(x*scale,y*scale,r*scale,b*scale)
+            local rounding=theme.twin and math.min(14*theme.sizes.panel_radius/18,(b-y)/2) or 15
             if glass then
-                model.backdrop({out(x,tip.from_x),out(y,tip.from_y),out(r,tip.from_x),out(b,tip.from_y)},15*size*scale,theme.blur,theme.strength,theme.method,opacity,"tip",ui)
+                model.backdrop({out(x,tip.from_x),out(y,tip.from_y),out(r,tip.from_x),out(b,tip.from_y)},rounding*size*scale,theme.blur,theme.strength,theme.method,opacity,"tip",ui)
                 ui.tip_glass=true
-            else
+            elseif not theme.twin then
                 box(ass,x,y+5,r,b+5,"000000",.34*opacity,15,nil,nil,"\\blur7")
             end
-            box(ass,x,y,r,b,tip.beside and theme.black or theme.hint,(glass and theme.opacity or .975)*opacity,15,
-                (theme.contrast and .9 or .20)*opacity,theme.contrast and theme.text or theme.rim)
+            if theme.twin then D.glass(ass,x,y,r,b,rounding,theme.glass,opacity,0,glass,over and .985 or nil)
+            else box(ass,x,y,r,b,tip.beside and theme.black or theme.hint,(glass and theme.opacity or .975)*opacity,15,
+                (theme.contrast and .9 or .20)*opacity,theme.contrast and theme.text or theme.rim) end
             opacity=opacity*motion.get("tip:text",1)
             local area={limit=tip.max_scroll,view_top=y+8,view_bottom=y+tip.height-25,x=x,r=r}
             local text=assdraw.ass_new()
@@ -702,13 +768,13 @@ return function(model)
             badge(ass,small.x+21,mid,13,tone,.20*opacity)
             glyphs[small.glyph](ass,small.x+21,mid,tone,opacity)
         end
-        label(ass,small.text_x,middle(mid,14),small.text,14,theme.text,opacity,nil,true)
+        label(ass,small.text_x,middle(mid,layout.words),small.text,layout.words,theme.text,opacity,nil,true)
     end
 
     -- A title to pick: its cover, what it is, and how well the name fits.
     local function draw_card(ass,item,opacity)
         local x,y,r,b=item.x,item.y,item.r,item.b
-        box(ass,x,y,r,b,item.selected and theme.accent or theme.text,(item.selected and .15 or .065)*opacity,item.flat and (b-y)/2 or 12,
+        box(ass,x,y,r,b,item.selected and theme.accent or theme.veil or theme.text,(item.selected and .15 or .065)*opacity,item.flat and (b-y)/2 or 12,
             item.selected and .95*opacity or nil,theme.accent)
         cover_box(ass,item.cover,opacity)
         local left=item.cover.x+item.cover.w+11
@@ -718,7 +784,7 @@ return function(model)
             label(ass,left,middle(mid+10,12),item.lines[2].text,12,theme.muted,opacity)
             if item.badge then
                 local width=measure(item.badge,12,true)+16
-                box(ass,r-16-width,mid-10,r-16,mid+10,item.selected and theme.accent or theme.text,(item.selected and .95 or .13)*opacity,10)
+                box(ass,r-16-width,mid-10,r-16,mid+10,item.selected and theme.accent or theme.veil or theme.text,(item.selected and .95 or .13)*opacity,10)
                 label(ass,r-16-width/2,middle(mid,12),escape(item.badge),12,item.selected and theme.ink or theme.text,opacity,8,true)
             end
             return
@@ -730,7 +796,7 @@ return function(model)
         end
         if item.badge then
             local width=measure(item.badge,12,true)+16
-            box(ass,left,b-28,left+width,b-9,item.selected and theme.accent or theme.text,(item.selected and .95 or .13)*opacity,9)
+            box(ass,left,b-28,left+width,b-9,item.selected and theme.accent or theme.veil or theme.text,(item.selected and .95 or .13)*opacity,9)
             label(ass,left+width/2,middle(b-18.5,12),escape(item.badge),12,item.selected and theme.ink or theme.text,opacity,8,true)
             if item.aside then label(ass,left+width+8,middle(b-18.5,12),fit(item.aside,12,r-left-width-16),12,theme.muted,opacity) end
         end
@@ -759,10 +825,39 @@ return function(model)
         return seed,kinds
     end
 
+    function ui.draw_grip(ass,left,top,right,bottom)
+        local held=motion.get("grip")
+        if held<=0 or not ui.grip then return end
+        local x,y=(left+right)/2,(top+bottom)/2
+        local function bar(l,t,r,b) box(ass,l,t,r,b,theme.accent,.95*held,2) end
+        if ui.grip:find("l") then bar(left-2,y-26,left+2,y+26) elseif ui.grip:find("r") then bar(right-2,y-26,right+2,y+26) end
+        if ui.grip:find("t") then bar(x-26,top-2,x+26,top+2) elseif ui.grip:find("b") then bar(x-26,bottom-2,x+26,bottom+2) end
+    end
+
     -- The inside of the panel while it grows or shrinks. What is in it ends there as well.
     local edges
     local function draw_shell(open)
         local ass=assdraw.ass_new()
+        if theme.twin and not (ui.flying or ui.leaving) then
+            local pose=ui.entrance()
+            local k=pose.size
+            local function x(at) return pose.x+(at-pose.x)*k end
+            local function y(at) return pose.y+(at-pose.y)*k+pose.shift end
+            local swell=(model.motion and model.motion() or {}).lift==false and 0 or motion.get("near")-1.6*motion.get("push")
+            if not model.compact then swell=0 end
+            local left,top,right,bottom=motion.get("left"),motion.get("top"),motion.get("right"),motion.get("bottom")
+            local smaller=right-left<layout.right-layout.left-1 or bottom-top<layout.bottom-layout.top-1
+            edges=smaller and not model.compact and {limit=1,left=left+4,right=right-4,view_top=top+1,view_bottom=bottom-1} or nil
+            left,top,right,bottom=x(left)-swell,y(top)-swell,x(right)+swell,y(bottom)+swell
+            local rounding=math.max(0,math.min(motion.get("round",layout.m.shell)*k,(right-left)/2,(bottom-top)/2))
+            D.glass(ass,left,top,right,bottom,rounding,theme.glass,pose.seen,layout.small and 0 or theme.glass.menu,layout.glass)
+            ui.draw_grip(ass,left,top,right,bottom)
+            paint("shell",ass.text)
+            if model.backdrop then
+                model.backdrop({left*scale,top*scale,right*scale,bottom*scale},rounding*scale,theme.blur,theme.strength,theme.method,pose.seen)
+            end
+            return
+        end
         local glow=motion.get("near")-1.6*motion.get("push")
         local rounding=motion.get("round",layout.m.shell)
         local seen=math.max(0,math.min(1,open*1.5))
@@ -781,13 +876,7 @@ return function(model)
             for i=1,3 do box(ass,left-i*2,top+5-i*2,right+i*2,bottom+5+i*2,"000000",.10*seen*(theme.shadow or 1),rounding+i*2) end
         end
         box(ass,left,top,right,bottom,theme.black,(layout.glass and theme.opacity or math.max(theme.opacity or .87,model.compact and .9 or 0))*seen,rounding,(theme.contrast and .9 or .20+.12*glow)*seen,theme.contrast and theme.text or theme.rim)
-        local held=motion.get("grip")
-        if held>0 and ui.grip then
-            local x,y=(left+right)/2,(top+bottom)/2
-            local function bar(l,t,r,b) box(ass,l,t,r,b,theme.accent,.95*held,2) end
-            if ui.grip:find("l") then bar(left-2,y-26,left+2,y+26) elseif ui.grip:find("r") then bar(right-2,y-26,right+2,y+26) end
-            if ui.grip:find("t") then bar(x-26,top-2,x+26,top+2) elseif ui.grip:find("b") then bar(x-26,bottom-2,x+26,bottom+2) end
-        end
+        ui.draw_grip(ass,left,top,right,bottom)
         paint("shell",ass.text)
         if model.backdrop then
             model.backdrop({left*scale,top*scale,right*scale,bottom*scale},rounding*scale,theme.blur,theme.strength,theme.method,seen,nil,nil,theme.shadow)
@@ -865,6 +954,31 @@ return function(model)
         return top<layout.from or top+layout.view_bottom-layout.view_top>layout.to
     end
 
+    -- With the look of mpv-aura-osd one highlight slides to the row under the pointer, or the one the keyboard is on.
+    function ui.draw_mark(ass,content)
+        local target
+        for _,item in ipairs(layout.rows) do
+            if item.fn and not item.button and not item.cells and (hovered==item.key
+                or not hovered and item.focused and layout.focus_row and motion.target("focus")>0) then target=item end
+        end
+        if target then
+            -- Measured from the top of the page, so that scrolling doesn't move it.
+            local y,b=target.y+layout.at,target.b+layout.at
+            if motion.get("mark")<.05 or not motion.has("mark:y") then motion.set("mark:y",y); motion.set("mark:b",b)
+            else motion.to("mark:y",y,"glide",.2); motion.to("mark:b",b,"glide",.2) end
+            if not motion.has("mark") then motion.set("mark",0) end
+        end
+        if motion.has("mark") then motion.to("mark",target and 1 or 0,"fade") end
+        local lit=motion.get("mark")
+        if lit>0 then
+            local press=math.max(0,target and motion.get("press:"..target.key) or 0)
+            local i=1.6*press
+            box(ass,layout.left+layout.m.edge+i,motion.get("mark:y")-layout.at+i,layout.right-layout.m.edge-i,motion.get("mark:b")-layout.at-i,
+                theme.line,(theme.alphas.hover+.03+.05*press)*lit*content,layout.m.radius)
+        end
+        if motion.any() then ui.wake() end
+    end
+
     local function render()
         if (editing and editing.dialog) or not layout then return end
         local open=motion.get("shell")
@@ -878,13 +992,17 @@ return function(model)
         local filled=math.min((motion.get("right")-motion.get("left"))/(layout.right-layout.left),
             (motion.get("bottom")-motion.get("top"))/(layout.bottom-layout.top))
         local images
-        if flight then shell=shell*math.max(0,math.min(1,(filled-.06)/.22))
+        if theme.twin and not (ui.flying or ui.leaving) then
+            -- Pictures can't grow with the rest, so they wait.
+            shell=ui.entrance().seen
+            images=motion.active("shell") and 0 or filled>.96 and 1 or 0
+        elseif flight then shell=shell*math.max(0,math.min(1,(filled-.06)/.22))
         else
             images=shell*math.max(0,math.min(1,(filled-.70)/.26))
             if open<1 or model.compact then shell=images end
         end
         local content=shell*math.max(0,math.min(1,motion.get("page",1)))
-        local offset=layout.direction*(1-motion.get("page",1))*14
+        local offset=layout.direction*(1-motion.get("page",1))*(theme.twin and 46 or 14)
         seat_all()
 
         -- What moves right now is left out of the still picture and drawn above it.
@@ -922,7 +1040,10 @@ return function(model)
         if names~=fixed_state then
             local ass=assdraw.ass_new()
             if layout.small then draw_small(ass,layout.small,shell) end
-            label(ass,layout.title_x+offset,layout.top+m.top/2-12,layout.title,20,theme.text,content,nil,true)
+            local title=assdraw.ass_new()
+            label(title,layout.title_x+offset,theme.twin and middle(layout.top+m.top/2,20) or layout.top+m.top/2-12,layout.title,20,theme.text,content,nil,true)
+            if title.text~="" then ass:new_event(); ass.text=ass.text..title.text end
+            ui.title_text=title.text
             for _,group in ipairs({layout.header,layout.footer}) do
                 for _,item in ipairs(group) do if not moving[item] then draw_item(ass,group,item) end end
             end
@@ -930,7 +1051,7 @@ return function(model)
                 local x=layout.left+m.edge+4
                 for _,hint in ipairs(layout.hints) do
                     local width=measure(hint[1],11,true)+12
-                    box(ass,x,layout.hint_y,x+width,layout.hint_y+18,theme.text,.12*shell,6)
+                    box(ass,x,layout.hint_y,x+width,layout.hint_y+18,(theme.veil or theme.text),.12*shell,6)
                     label(ass,x+width/2,middle(layout.hint_y+9,11),escape(hint[1]),11,theme.text,.9*shell,8,true)
                     label(ass,x+width+6,middle(layout.hint_y+9,12),escape(hint[2]),12,theme.muted,shell)
                     x=x+width+16+measure(hint[2],12)
@@ -955,8 +1076,13 @@ return function(model)
             end
             if item.drawn~="" then parts[#parts+1]=moved(item.drawn,item.y-item.drawn_y) end
         end
-        for _,card in ipairs(layout.cards) do
+        for n,card in ipairs(layout.cards) do
             part(card,function(ass)
+                if theme.twin then
+                    -- No boxes, as in a menu of mpv-aura-osd. A thin line keeps the groups apart.
+                    if n>1 and not card.headed then box(ass,card.x+10,card.y-5,card.r-10,card.y-4,theme.line,.12*content,0) end
+                    return
+                end
                 box(ass,card.x,card.y,card.r,card.b,theme.contrast and theme.row or theme.text,(theme.contrast and .95 or .065)*content,m.radius,
                     theme.contrast and .5*content or nil,theme.contrast and theme.text)
             end)
@@ -977,6 +1103,15 @@ return function(model)
         end
         local text={fixed_text}
         if #parts>0 then text[#text+1]=cut(table.concat(parts,"\n"),layout) end
+        ui.page_text=theme.twin and (ui.title_text or "").."\n"..(text[2] or "") or nil
+        -- The page before this one moves on while it fades.
+        local gone=1-math.max(0,math.min(1,motion.get("page",1)))
+        if ui.old_page and gone>.02 then
+            local by=-layout.direction*(1-gone)*46
+            local function place(tag,x,y) return string.format("\\%s(%.2f,%s)",tag,x+by,y) end
+            text[#text+1]=(ui.old_page:gsub("\\(pos)%((%-?[%d%.]+),(%-?[%d%.]+)%)",place):gsub("\\(org)%((%-?[%d%.]+),(%-?[%d%.]+)%)",place)
+                :gsub("a&H(%x%x)&",function(a) return string.format("a&H%02X&",math.floor(255-(255-tonumber(a,16))*gone*gone+.5)) end))
+        else ui.old_page=nil end
         if layout.scroll then
             local ass=assdraw.ass_new()
             draw_bar(ass,layout.scroll,layout.right-4,.13,(drag and 1 or .8)*shell)
@@ -987,19 +1122,20 @@ return function(model)
 
         local ass=assdraw.ass_new()
         for _,item in ipairs(layout.rows) do
-            local hot=motion.get("hover:"..item.key)
+            local hot=theme.twin and 0 or motion.get("hover:"..item.key)
             if hot>0 and not item.button and not item.cells and item.fn and in_view(item,layout) then
-                box(ass,item.x+3,item.y+2,item.r-3,item.b-2,theme.text,.075*hot*content,layout.m.radius-3)
+                box(ass,item.x+3,item.y+2,item.r-3,item.b-2,(theme.veil or theme.text),.075*hot*content,layout.m.radius-3)
             end
         end
+        if theme.twin then ui.draw_mark(ass,content) end
         for _,item in ipairs(layout.cells) do
             local hot=item.cover and motion.get("hover:"..item.key) or 0
             if hot>0 and in_view(item,layout) then local out=item.lines and 1 or 4
-                box(ass,item.x-out,item.y-out,item.r+out,item.b+(item.lines and 1 or 2),theme.text,.07*hot*content,item.flat and (item.b-item.y)/2+1 or item.lines and 13 or 9,.35*hot*content,theme.text) end
+                box(ass,item.x-out,item.y-out,item.r+out,item.b+(item.lines and 1 or 2),(theme.veil or theme.text),.07*hot*content,item.flat and (item.b-item.y)/2+1 or item.lines and 13 or 9,.35*hot*content,(theme.veil or theme.text)) end
         end
         local still=assdraw.ass_new()
         local ringed=motion.get("focus")
-        if ringed>0 then
+        if ringed>0 and not (theme.twin and layout.focus_row) then
             local x,y,r,b=motion.get("focus:x"),motion.get("focus:y"),motion.get("focus:r"),motion.get("focus:b")
             box(layout.focus_paged and ass or still,x,y,r,b,theme.accent,.10*ringed*content,layout.focus_round,.95*ringed*content,theme.accent)
         end
@@ -1023,7 +1159,7 @@ return function(model)
         end
         draw_popup(ass,shell)
         local popup=layout.dropdown
-        paint("popup",ass.text,popup and grown(.72+.28*motion.get("dropdown"),popup.r-24,popup.above and popup.b or popup.y))
+        paint("popup",ass.text,popup and grown(theme.twin and .35+.65*motion.get("dropdown") or .72+.28*motion.get("dropdown"),popup.r-24,popup.above and popup.b or popup.y))
         ass=assdraw.ass_new()
         draw_tip(ass,shell)
         paint("hint",ass.text,tooltip and grown(tip_size(),tooltip.from_x,tooltip.from_y))
@@ -1095,8 +1231,9 @@ return function(model)
         if not going then last_tick,starting=now,true; beat=math.max(beat or 0,now-period) end
         beat=math.max(beat+period,now)
         local function frame_due()
-            animation_timer=nil
+            animation_timer,ui.ticking=nil,true
             tick()
+            ui.ticking=nil
             animate(true)
         end
         animation_timer=mp.add_timeout(beat-now,function()
@@ -1104,6 +1241,8 @@ return function(model)
             if sending>0 then late=frame_due else frame_due() end
         end)
     end
+    -- For what starts to move while it is drawn.
+    function ui.wake() if not ui.ticking then animate() end end
     -- Sends one value somewhere. The first time it starts from the given place.
     local function go(key,to,kind,from,precision)
         if from~=nil and not motion.has(key) then motion.set(key,from) end
@@ -1306,14 +1445,14 @@ return function(model)
         end
         if layout and next(overlays) then
             motion.set("page",1)
-            local seed=model.compact and motion.has("left") and edge_seed(layout,layout.w,layout.h)
+            local seed=model.compact and not theme.twin and motion.has("left") and edge_seed(layout,layout.w,layout.h)
             if seed then
                 -- The way it came: it shrinks towards the edge and slips back inside.
                 ui.leaving=true
                 for key,value in pairs(seed) do go(key,value,"sink",nil,.4) end
                 if motion.active("left") or motion.active("top") then render() else ui.leaving=nil; motion.set("shell",0) end
             else
-                go("shell",0,"leave")
+                go("shell",0,model.compact and "sink" or "away")
                 if motion.active("shell") then render() end
             end
         end
@@ -1368,8 +1507,10 @@ return function(model)
         ui.page=page
         pressed,drag,slider_drag=nil,nil,nil
         forget_pointer()
-        motion.set("page",.15)
-        go("page",1,"fade")
+        ui.old_page=theme.twin and not motion.still() and ui.page_text or nil
+        motion.set("page",theme.twin and 0 or .15)
+        motion.set("mark",0)
+        go("page",1,"turn")
         model.refresh()
         ui.draw()
     end
@@ -1449,6 +1590,7 @@ return function(model)
         if target then
             local row=not (target.button or target.cell or target.round)
             local out=row and -2 or 3
+            layout.focus_row=row
             layout.focus_round=row and layout.m.radius-2 or target.quick and 16 or target.cover and 10 or (target.round or 11)+3
             for axis,value in pairs({x=target.x-out,y=target.y-out,r=target.r+out,b=target.b+out}) do
                 if jump or motion.get("focus")==0 or not motion.has("focus:"..axis) then motion.set("focus:"..axis,value)
@@ -1544,24 +1686,26 @@ return function(model)
             ui.terminal,last_terminal=false,nil
         end
         theme=model.theme and model.theme() or default_theme
-        D.update_font(theme.font)
+        D.update_font(theme.font,theme.twin and theme.sizes or nil)
         scale=factor
         stale=true
         local m=metrics()
         local left,right,position,min_top,max_bottom,place_now,room = columns(w,h)
         local text
+        -- A line in a prompt has the size of the text in those of mpv-aura-osd.
+        local words=theme.twin and 15 or 14
         if small then
             -- As wide as its words, within the window.
             local actions=0
             for _,action in ipairs(small.actions or {}) do actions=actions+measure(action.label,13,true)+30 end
             local around=(small.glyph and 42 or 18)+actions+(small.close and 40 or 16)
-            local width=math.min(w-24,math.max(120,measure(small.text,14,true)+8+around))
-            text=fit(small.text,14,width-around,true)
+            local width=math.min(w-24,math.max(120,measure(small.text,words,true)+8+around))
+            text=fit(small.text,words,width-around,true)
             local middle_x=place_now.x and room.left+(room.right-room.left)*place_now.x/1000 or (left+right)/2
             if position:match("%-right$") then left=right-width
             elseif position:match("%-left$") then right=left+width
             else left=math.max(12,math.min(middle_x-width/2,w-12-width)); right=left+width end
-            m=metrics(); m.top,m.shell=0,theme.radius and theme.radius<8 and theme.radius or 21
+            m=metrics(); m.top,m.shell=0,theme.twin and m.shell*22/18 or theme.radius and theme.radius<8 and theme.radius or 21
         end
         local inner=right-left-2*m.edge
         local foot_text=not small and model.compact and model.footer and model.footer()
@@ -1663,7 +1807,7 @@ return function(model)
         -- Rows outside of the view are laid out too, so there is something to scroll to.
         local from=limit>0 and math.max(0,math.min(at,mem.offset)-available) or 0
         local to=limit>0 and math.min(total,math.max(at,mem.offset)+available*2) or total
-        local shown=small and 42 or fixed and available or total>available and available or math.max(m.step,total)
+        local shown=small and (theme.twin and 44 or 42) or fixed and available or total>available and available or math.max(m.step,total)
         local height=m.top+shown+foot
         local top = position:match("^bottom%-") and math.max(min_top,max_bottom-height) or min_top
         if position=="center" then top=math.max(min_top,math.min((h-height)/2,max_bottom-height)) end
@@ -1682,7 +1826,7 @@ return function(model)
             ui.from=nil
             ui.flying=ui.flying or not layout
             local seed,kinds
-            if not previous and model.compact then
+            if not previous and model.compact and not theme.twin then
                 seed,kinds=edge_seed({left=left,top=top,right=right,bottom=bottom},math.floor(w),math.floor(h))
                 for key,value in pairs(seed) do motion.set(key,value) end
                 previous={w=math.floor(w),h=math.floor(h),position=position,page=ui.page,direction=1}
@@ -1699,10 +1843,10 @@ return function(model)
         local home=ui.page=="Menu"
         local back=not model.compact and (#ui.stack>0 or ui.caller~=nil)
         layout = {w=math.floor(w),h=math.floor(h),left=left,top=top,right=right,bottom=bottom,m=m,position=position,
-            min_top=min_top,max_bottom=max_bottom,title_x=left+m.edge+(back and 40 or 5),
+            min_top=min_top,max_bottom=max_bottom,title_x=left+m.edge+(back and (theme.twin and 38 or 40) or m.indent or 5),words=words,
             page=ui.page,direction=previous and previous.direction or 1,focus_round=m.radius,
             -- The blur shader draws the shadow too, softer and for less.
-            glass=model.backdrop and theme.blur and theme.method=="frosted" and (not model.blur_works or model.blur_works()),
+            glass=model.backdrop and theme.blur and (theme.method=="frosted" or theme.method=="aura") and (not model.blur_works or model.blur_works()),
             bounds=bounds_key,focus=mem.id,rows={},header={},footer={},cells={},covers={},cards={},
             unit=unit,at=at,limit=limit,total=total,from=from,to=to,view_top=top+m.top,view_bottom=top+m.top+shown,paged={}}
         layout.title=small and "" or fit(editing and not editing.live and editing.prompt or (home and "Rich Presence" or named(ui.page)),20,right-layout.title_x-(model.compact and 42 or 50),true)
@@ -1745,7 +1889,7 @@ return function(model)
             local mid=(y+base)/2
             if in_card(row) then
                 if card and i>first and gaps[i]==0 and in_card(rows[i-1]) then card.b=base
-                else card=paged({x=pane,y=y,r=edge,b=base}); layout.cards[#layout.cards+1]=card end
+                else card=paged({x=pane,y=y,r=edge,b=base,headed=i>1 and rows[i-1].heading}); layout.cards[#layout.cards+1]=card end
             end
             local key="row:"..(row.id or i)
             local item,step
@@ -1761,14 +1905,16 @@ return function(model)
                 item.stepper,item.note,item.changed=controls,row.note,row.changed
             elseif row.slider and not row.editor then
                 local s=row.slider
-                local first,finish=pane+22+math.max(56,measure(row.label:match("^(.-)   ") or "",15)+8),edge-98
+                local low=s.min or 0
+                local first,finish=pane+(m.indent or 14)+8+math.max(56,measure(row.label:match("^(.-)   ") or "",15)+8),edge-98
+                if theme.twin then finish=edge-60; first=math.max(first,finish-124) end
                 -- The whole height of the row takes the pointer, not only the thin track.
                 local track=hit({},first-8,y,finish+8,base,i,key..":track",function() end,row.label,row.tip)
                 track.slide=function(at)
-                    s.set(math.floor(math.max(0,math.min(1,(at-first)/(finish-first)))*s.max/s.step+.5)*s.step)
+                    s.set(math.floor((low+math.max(0,math.min(1,(at-first)/(finish-first)))*(s.max-low))/s.step+.5)*s.step)
                 end
                 item=hit(layout.rows,pane,y,edge,base,i,key,row.run,row.label,row.tip)
-                item.slider={first=first,last=finish,value=s.value,was=s.was,max=s.max,text=s.text}
+                item.slider={first=first,last=finish,value=s.value,was=s.was,min=low,max=s.max,text=s.text}
                 item.changed=row.changed
             elseif row.cells then
                 local cells={}
@@ -1881,8 +2027,8 @@ return function(model)
                 and not item.media and not item.slider and not item.segments
             if item.button then item.title,item.size=title or row.label,14 end
             if row.search then item.accented=false end
-            local label_left=item.x+(row.plain and 5 or (item.glyph or row.search) and 40 or 14)
-            local inset=row.avatar and 58 or item.icon and 35 or 14
+            local label_left=item.x+(row.plain and (m.indent or 5) or (item.glyph or row.search) and (theme.twin and 42 or 40) or m.indent or 14)
+            local inset=row.avatar and 58 or item.icon and 35 or m.indent or 14
             item.label_right=item.r-inset
             if row.toggle~=nil then item.label_right=item.r-54
             elseif item.segments and not item.segments.below then item.label_right=item.segments.x-8
@@ -1890,10 +2036,11 @@ return function(model)
                 item.value_right=item.label_right
                 local space=item.value_right-label_left-12
                 local title_width=measure(title,15)+6
-                local value_width=measure(value,14)+4+(row.status and 17 or row.change and 18 or 0)
+                local size=theme.twin and not row.change and 13 or 14
+                local value_width=measure(value,size)+4+(row.status and 17 or row.change and 18 or 0)
                 local value_space=math.min(value_width,space-math.min(title_width,math.floor(space*.48)))
                 item.label_right=item.value_right-value_space-12
-                item.value=display(value,14,value_space)
+                item.value=display(value,size,value_space)
             end
             item.accented=item.action and not value and not row.search
             item.display=display(item.caption,15,item.label_right-label_left-6)
@@ -1911,7 +2058,7 @@ return function(model)
             button.glyph,button.round=glyph,14
             return button
         end
-        if back and not (editing and not editing.live) then round("back",pane+16,"back",ui.escape,"Back","Return to the previous page.") end
+        if back and not (editing and not editing.live) then round("back",pane+(theme.twin and 18 or 16),"back",ui.escape,"Back","Return to the previous page.") end
         if small then
             if small.close then
                 local button=hit(layout.header,right-35,top+7,right-7,bottom-7,"close","close",ui.close,"Close",small.close_tip)
@@ -2484,7 +2631,7 @@ return function(model)
         elseif event=="up" then
             local clicked=pressed
             pressed=nil
-            if clicked then touch("press:"..clicked,0,"press") end
+            if clicked then touch("press:"..clicked,0,"let") end
             if target and clicked==key and target.fn then
                 clear_hover(true)
                 pointer_action=true
@@ -2713,12 +2860,12 @@ return function(model)
         local ass=assdraw.ass_new()
         local res=math.floor(w*720/h)
         -- Top right, clear of the bottom OSC and the subtitles, and below a top bar if one is shown.
-        D.update_font(theme.font)
+        D.update_font(theme.font,theme.twin and theme.sizes or nil)
         local margins=ask("user-data/osc/margins",{})
         local right=res-16-res*(margins.r or 0)
         local left=math.max(8,right-460)
         local top=math.max(16,16+720*(margins.t or 0))
-        box(ass,left,top,right,top+60,theme.black,.92,16,.24,theme.text)
+        box(ass,left,top,right,top+60,theme.black,.92,16,.24,(theme.veil or theme.text))
         label(ass,left+16,top+18,fit(message,18,right-left-32),18,theme.text,1)
         layout={w=res,h=720}
         paint("popup",ass.text)
@@ -2753,11 +2900,12 @@ return function(model)
         ui.keyed=not model.quiet or nil
         motion.set("page",1); motion.set("hint",0)
         if not motion.has("shell") then motion.set("shell",0) end
-        if from and from.left or model.compact then motion.set("shell",1) end
+        local twin=model.theme and (model.theme() or {}).twin
+        if from and from.left or model.compact and not twin then motion.set("shell",1) end
         if from and from.left then motion.set("page",.15); go("page",1,"fade") end
         -- Called back while it was still slipping into the edge: it turns around where it is.
         if ui.leaving then ui.leaving,ui.flying=nil,true; if layout then layout.bounds=nil end end
-        go("shell",1,"panel")
+        go("shell",1,model.compact and "tip" or "grow")
         controls()
         mp.observe_property("osd-dimensions","native",ui.resized)
         mp.observe_property("osd-scale-by-window","native",ui.resized)
