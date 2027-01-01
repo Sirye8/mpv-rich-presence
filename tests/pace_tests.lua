@@ -11,7 +11,8 @@ local function verify()
     mp={
         get_property=function(name) return props[name] end,
         get_property_number=function(name,default) return props[name] or default end,
-        get_property_native=function(name) return props[name] end,
+        -- mpv answers with nothing and an error text for a value it doesn't have.
+        get_property_native=function(name) if props[name]==nil or props[name]=="missing" then return nil,"property unavailable" end return props[name] end,
         observe_property=function(name,_,fn) observers[name]=observers[name] or {}; table.insert(observers[name],fn) end,
         register_event=function(name,fn) events[name]=fn end,
         command_native_async=function(command,done) commands[#commands+1]=table.concat(command," "); done(props.fail==nil) end,
@@ -42,6 +43,8 @@ local function verify()
     assert(added()==60 and pace.rate()==60,"Another display did not change the rate")
     pace=start({["display-fps"]=false})
     assert(pace.rate()==60 and added()==60,"An unknown display had no rate")
+    pace=start({["display-fps"]="missing"})
+    assert(pace.rate()==60,"A rate that mpv doesn't know stopped the panel")
     -- Twice the speed shows twice as many frames already.
     start({speed=2}); assert(added()==72)
 

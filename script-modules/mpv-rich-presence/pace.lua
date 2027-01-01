@@ -18,7 +18,8 @@ return function(options)
             mp.observe_property(name,"native",function(_,value) known[name],seen[name]=value,true end)
         end
         if seen[name] then return known[name] end
-        return mp.get_property_native(name)
+        -- Without the error text that mpv adds for a value it doesn't have.
+        return (mp.get_property_native(name))
     end
     -- For a change that someone else heard of first.
     function M.set(name,value) if seen[name] then known[name]=value end end
