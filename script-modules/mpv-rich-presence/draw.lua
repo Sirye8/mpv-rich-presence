@@ -270,9 +270,11 @@ end
 -- Discord's dark activity card, in ASS colours (BBGGRR).
 local discord={card="282423",image="47413F",text="F5F3F2",muted="C1BAB5",button="58504E",bar="FFFFFF"}
 -- Music cards on Discord give the album art more room than video cards.
-local function card_size(card)
-    if card.header=="Listening" then return 344,112 end
-    return 304,84
+-- The drawn Discord card. K is its size, 1 is that of Discord.
+local function card_size(card,k)
+    k=k or 1
+    if card.header=="Listening" then return 344*k,math.floor(112*k) end
+    return 304*k,math.floor(84*k)
 end
 
 local function clock(ms)
@@ -290,53 +292,58 @@ local function card_lines(card)
     return lines
 end
 
-local function card_height(card)
-    local text=#card_lines(card)*19+((card.start or card["end"]) and 24 or 0)
-    local _,art=card_size(card)
-    return 40+math.max(art,text)+14+#(card.buttons or {})*38
+local function card_text_height(card,k)
+    return (#card_lines(card)*19+((card.start or card["end"]) and 24 or 0))*(k or 1)
+end
+
+local function card_height(card,k)
+    k=k or 1
+    local _,art=card_size(card,k)
+    return 54*k+math.max(art,card_text_height(card,k))+#(card.buttons or {})*38*k
 end
 
 local function draw_card(ass,place,opacity)
-    local card,x,y,w=place.card,place.x,place.y,place.w
+    local card,x,y,w,k=place.card,place.x,place.y,place.w,place.k or 1
     local card_image=place.art
-    box(ass,x+1,y+4,x+w+1,y+place.h+5,"000000",.35*opacity,12)
-    box(ass,x,y,x+w,y+place.h,discord.card,.98*opacity,12)
-    label(ass,x+14,y+12,escape(card.header),12,discord.muted,opacity,nil,true)
-    local image_x,image_y=x+14,y+38
-    if not place.large_loaded then box(ass,image_x,image_y,image_x+card_image,image_y+card_image,discord.image,opacity,8) end
+    local round,edge,small,line=12*k,14*k,11*k,19*k
+    box(ass,x+1,y+4,x+w+1,y+place.h+5,"000000",.35*opacity,round)
+    box(ass,x,y,x+w,y+place.h,discord.card,.98*opacity,round)
+    label(ass,x+edge,y+round,escape(card.header),round,discord.muted,opacity,nil,true)
+    local image_x,image_y=place.image_x,place.image_y
+    if not place.large_loaded then box(ass,image_x,image_y,image_x+card_image,image_y+card_image,discord.image,opacity,8*k) end
     if card.small_image then
         -- The badge sits on a ring cut into the artwork corner, as on Discord.
-        box(ass,place.badge_x-3,place.badge_y-3,place.badge_x+place.badge+3,place.badge_y+place.badge+3,discord.card,opacity,(place.badge+6)/2)
+        box(ass,place.badge_x-3*k,place.badge_y-3*k,place.badge_x+place.badge+3*k,place.badge_y+place.badge+3*k,discord.card,opacity,(place.badge+6*k)/2)
         if not place.small_loaded then
             box(ass,place.badge_x,place.badge_y,place.badge_x+place.badge,place.badge_y+place.badge,discord.image,opacity,place.badge/2)
         end
     end
-    local text_x=image_x+card_image+12
-    local space=x+w-14-text_x
+    local text_x=image_x+card_image+round
+    local space=x+w-edge-text_x
     local line_y=image_y
-    for _,line in ipairs(card_lines(card)) do
-        label(ass,text_x,line_y,fit(line[1],line[2],space,line[4]),line[2],line[3],opacity,nil,line[4])
-        line_y=line_y+19
+    for _,one in ipairs(card_lines(card)) do
+        label(ass,text_x,line_y,fit(one[1],one[2]*k,space,one[4]),one[2]*k,one[3],opacity,nil,one[4])
+        line_y=line_y+line
     end
     local now=os.time()*1000
     if card.start and card["end"] and card["end"]>card.start then
         local done=math.max(0,math.min(1,(now-card.start)/(card["end"]-card.start)))
-        local bar_y=line_y+12
-        label(ass,text_x,bar_y-6,clock(now-card.start),11,discord.muted,opacity,7)
-        label(ass,x+w-14,bar_y-6,clock(card["end"]-card.start),11,discord.muted,opacity,9)
-        local bar_left,bar_right=text_x+40,x+w-54
-        box(ass,bar_left,bar_y,bar_right,bar_y+4,discord.button,opacity,2)
-        box(ass,bar_left,bar_y,bar_left+math.max(4,(bar_right-bar_left)*done),bar_y+4,discord.bar,opacity,2)
+        local bar_y=line_y+round
+        label(ass,text_x,bar_y-6*k,clock(now-card.start),small,discord.muted,opacity,7)
+        label(ass,x+w-edge,bar_y-6*k,clock(card["end"]-card.start),small,discord.muted,opacity,9)
+        local bar_left,bar_right=text_x+40*k,x+w-54*k
+        box(ass,bar_left,bar_y,bar_right,bar_y+4*k,discord.button,opacity,2*k)
+        box(ass,bar_left,bar_y,bar_left+math.max(4*k,(bar_right-bar_left)*done),bar_y+4*k,discord.bar,opacity,2*k)
     elseif card.start then
-        label(ass,text_x,line_y+2,clock(now-card.start).." elapsed",13,discord.muted,opacity)
+        label(ass,text_x,line_y+2*k,clock(now-card.start).." elapsed",13*k,discord.muted,opacity)
     elseif card["end"] then
-        label(ass,text_x,line_y+2,clock(card["end"]-now).." left",13,discord.muted,opacity)
+        label(ass,text_x,line_y+2*k,clock(card["end"]-now).." left",13*k,discord.muted,opacity)
     end
-    local button_y=y+40+math.max(card_image,place.text_height)+14
+    local button_y=y+40*k+math.max(card_image,card_text_height(card,k))+edge
     for _,button in ipairs(card.buttons or {}) do
-        box(ass,x+14,button_y,x+w-14,button_y+32,discord.button,opacity,6)
-        label(ass,x+w/2,button_y+16,fit(button.label,14,w-40,true),14,discord.text,opacity,5,true)
-        button_y=button_y+38
+        box(ass,x+edge,button_y,x+w-edge,button_y+32*k,discord.button,opacity,6*k)
+        label(ass,x+w/2,button_y+16*k,fit(button.label,14*k,w-40*k,true),14*k,discord.text,opacity,5,true)
+        button_y=button_y+38*k
     end
 end
 

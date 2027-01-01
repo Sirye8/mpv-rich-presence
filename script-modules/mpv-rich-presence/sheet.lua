@@ -688,8 +688,8 @@ return function(model)
                 and (avatar.y<layout.view_top or avatar.y+avatar.size>layout.view_bottom)) then avatar=nil end
             model.avatar(avatar and avatar.url,avatar and at(avatar.x),avatar and at(avatar.y),avatar and math.max(16,at(avatar.size)))
         end
-        if model.card_images then model.card_images.show(place and not covered(place.x+14,place.y+38,place.art) and place.card.large_image,
-            place and at(place.x+14),place and at(place.y+38),place and at(place.art),
+        if model.card_images then model.card_images.show(place and not covered(place.image_x,place.image_y,place.art) and place.card.large_image,
+            place and at(place.image_x),place and at(place.image_y),place and at(place.art),
             place and not covered(place.badge_x,place.badge_y,place.badge) and place.card.small_image,
             place and at(place.badge_x),place and at(place.badge_y),place and at(place.badge)) end
     end
@@ -1570,7 +1570,31 @@ return function(model)
         local hints=not buttons and ui.keyed and model.hints and model.hints(ui.page)
         local foot=small and 0 or buttons and 44 or hints and 34 or m.edge
         local fixed=model.sizable and place_now.height and math.min(frame.height(place_now,h),room.bottom-min_top)
-        local available=math.max(m.step*2,(fixed or math.min(h*(model.compact and .76 or .82)-min_top,max_bottom-min_top))-m.top-foot)
+        local most=fixed or math.min(h*(model.compact and .76 or .82)-min_top,max_bottom-min_top)
+        -- The drawn card goes beside the panel. Without room there it goes below the rows, as long as a few of them
+        -- still fit. It gets a little smaller before it is left out.
+        local preview
+        local shown_card=not small and not model.compact and not editing and model.card_preview and model.card_preview(ui.page)
+        if shown_card then
+            local wanted=model.card_scale and model.card_scale() or 1
+            local function try(k,inside)
+                local width,art=D.card_size(shown_card,k)
+                local tall_card=D.card_height(shown_card,k)
+                local space_right=w-right>=width+24
+                if inside then
+                    if width>inner or most-m.top-foot-tall_card-8<m.step*3 then return end
+                    foot=foot+tall_card+8
+                elseif not (space_right or left>=width+24) or tall_card>max_bottom-min_top then return end
+                preview={card=shown_card,k=k,w=width,h=tall_card,art=art,inside=inside,right=space_right}
+                return true
+            end
+            for _,inside in ipairs({false,true}) do
+                for _,part in ipairs({1,.9,.8,.7}) do
+                    if not preview and wanted*part>=.7 then try(wanted*part,inside) end
+                end
+            end
+        end
+        local available=math.max(m.step*2,most-m.top-foot)
 
         -- Every row has its own height, and a gap above it where a new card starts.
         local tall,gaps,places,parts={},{},{},{}
@@ -2006,22 +2030,16 @@ return function(model)
             bounds[2]=math.min(bounds[2],math.floor(popup.y*scale))
             bounds[4]=math.max(bounds[4],math.ceil(popup.b*scale))
         end
-        local preview=not model.compact and not editing and model.card_preview and model.card_preview(ui.page)
         if preview then
-            local tall_card=D.card_height(preview)
-            local card_width,card_image=D.card_size(preview)
-            local space_right=layout.w-layout.right>=card_width+24
-            local space_left=layout.left>=card_width+24
-            if (space_right or space_left) and tall_card<=layout.max_bottom-layout.min_top then
-                local x=space_right and layout.right+12 or layout.left-card_width-12
-                local at=math.max(layout.min_top,math.min(top,layout.max_bottom-tall_card))
-                -- The badge centre and ring match the notch the plugin cuts into the artwork.
-                local badge=math.floor(card_image*.34)
-                local centre=card_image*.881
-                layout.card={card=preview,x=x,y=at,w=card_width,h=tall_card,badge=badge,art=card_image,
-                    text_height=#D.card_lines(preview)*19+((preview.start or preview["end"]) and 24 or 0),
-                    badge_x=math.floor(x+14+centre-badge/2),badge_y=math.floor(at+38+centre-badge/2)}
-            end
+            local k=preview.k
+            local x=preview.inside and (left+right-preview.w)/2 or preview.right and right+12 or left-preview.w-12
+            local y=preview.inside and layout.view_bottom+8 or math.max(min_top,math.min(top,max_bottom-preview.h))
+            -- The badge centre and ring match the notch the plugin cuts into the artwork.
+            local badge=math.floor(preview.art*.34)
+            local centre=preview.art*.881
+            local image_x,image_y=x+14*k,y+38*k
+            layout.card={card=preview.card,k=k,x=x,y=y,w=preview.w,h=preview.h,art=preview.art,image_x=image_x,image_y=image_y,
+                badge=badge,badge_x=math.floor(image_x+centre-badge/2),badge_y=math.floor(image_y+centre-badge/2)}
         end
         -- The edges can be taken from just outside as well.
         local around=model.sizable and not place_now.lock_size and math.floor(frame.reach*scale) or 0

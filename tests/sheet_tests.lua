@@ -481,6 +481,20 @@ local function verify()
     large.show("Alpha")
     assert(bounds[3]<=width and bounds[4]<=height,"A doubled scale left the window")
     large.close()
+    -- Without room beside the panel, the drawn card goes below the rows, and the page gets shorter for it.
+    do
+        local many={}
+        for i=1,30 do many[i]={id="n"..i,label="Narrow row "..i,run=function() end} end
+        local card,at={header="Watching",name="Fixture",large_image="https://example.com/cover.png"},nil
+        local narrow=sheet({sections={},animate=false,rows=function() return many end,refresh=function() end,closed=function() end,
+            card_preview=function() return card end,card_images={show=function(_,x,y) at={x,y} end}})
+        local before=width
+        width=math.floor(height*.75); narrow.show("Card")
+        local lowest=0
+        for _,hit in ipairs(narrow.hits) do if hit.key:match("^row:") then lowest=math.max(lowest,math.min(hit.b,bounds[4])) end end
+        assert(at and at[1]>bounds[1] and at[1]<bounds[3] and at[2]<bounds[4] and at[2]>bounds[2]+100,"The card did not move into the panel")
+        narrow.close(); width=before
+    end
     -- Card images stay visible unless a tooltip or dropdown actually overlaps them.
     local card_rows,shown={}
     for i=1,16 do card_rows[i]={id="c"..i,label="Card row "..i,tip="Help for card row "..i..".",run=function() end} end
@@ -597,6 +611,9 @@ local function verify()
     assert(drawn.header=="Watching" and drawn.name=="Fixture anime" and drawn.details=="Fixture details" and drawn["end"]==2)
     assert(drawn.large_image=="https://s4.anilist.co/cover.png" and not drawn.small_image,"A non-https badge was fetched")
     assert(model.card_preview("Appearance") and model.card_preview("Button 2") and not model.card_preview("AniList"))
+    assert(model.card_scale()==1); initial.panel_options={card_size="large"}; menu.update(initial)
+    assert(model.card_scale()==1.25,"The size of the preview was not used")
+    initial.panel_options=nil; menu.update(initial)
     initial.card.name=nil
     local function find(page,id)
         for _,row in ipairs(model.rows(page)) do if row.id==id then return row end end
@@ -663,6 +680,8 @@ local function verify()
     assert(applied.values.lift==false)
     find("Panel look","Magnetic").run()
     assert(applied.values.magnetic==false)
+    find("Panel look","Card preview size").run(); select_choice("small")
+    assert(applied.values.card_size=="small")
     assert(not find("Panel look","Follow mpv-aura-osd's look"),"mpv-aura-osd was offered without running")
     -- Updates: what is out, the two switches, and mpv-aura-osd only while it is missing.
     assert(find("Updates","Updates aren't available here") and not find("Updates","Get mpv-aura-osd"))

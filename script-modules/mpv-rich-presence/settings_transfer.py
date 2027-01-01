@@ -90,7 +90,7 @@ FIELDS = {
         "method": {"frosted", "classic", "gaussian", "box"},
     },
     "panel-options": {
-        "density": {"comfortable", "compact"}, "motion": {"springy", "calm", "off"}, "speed": {"relaxed", "normal", "fast"},
+        "density": {"comfortable", "compact"}, "card_size": {"small", "medium", "large"}, "motion": {"springy", "calm", "off"}, "speed": {"relaxed", "normal", "fast"},
         "accent": {"cover", "card", "windows", "theme", "custom"}, "scheme": {"theme", "windows"}, "prompts": {"pill", "corners"},
         "pill_place": POSITIONS, "sharing_mode": {"full", "generic"}, "tracking_mode": {"manual", "ask", "auto"},
         "width": integer(280, 1200), "height": integer(200, 2400), "zoom": integer(60, 200),

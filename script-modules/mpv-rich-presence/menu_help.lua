@@ -293,6 +293,8 @@ local choices = {
     ["Motion"]={springy="Things bounce a little and snap into place. This is the default.",calm="Things move smoothly without bouncing.",off="Everything changes at once."},
     ["Speed"]={relaxed="Slower movement.",normal="Medium speed.",fast="Quick movement. This is the default."},
     ["Rise under the pointer"]={On="Tiles and buttons rise when you point at them and give way when you press them.",Off="Tiles and buttons only change their shade."},
+    ["Card preview size"]="How large the drawn Discord card is that shows next to the panel while you edit the card and on Now playing. Without room beside the panel it shows below the rows instead, a little smaller if needed.",
+    ["Set video shaders aside"]={On="Video shaders from your mpv settings pause while the panel is open, if they keep it from moving at the full rate of your screen. The video can look slightly softer until the panel closes.",Off="Video shaders keep running. With heavy ones, as on a 4K video, the panel moves at half the rate of your screen or less."},
     ["Magnetic"]={On="Buttons lean towards the pointer, and a dragged panel is pulled to the edges and the middle of the window.",Off="Nothing leans or snaps while you move the pointer or drag the panel."},
     ["Background blur"]={
         On="Apply live blur beneath this panel on mpv's gpu-next video output. Other outputs keep translucency.",

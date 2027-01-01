@@ -1132,6 +1132,7 @@ return function(make_sheet, send, options, help)
             local resume=(snap.panel_options or {}).resume==true
             opens(row("Edit home page",function() ui.push("Edit home") end))
             switch("Open on last page",resume,function() save_options({resume=not resume}); refresh() end)
+            choice("Card preview size",{"small","medium","large"},look.card_size or "medium",function(v) save_options({card_size=v}); refresh() end)
             heading("Size and place")
             local placed=snap.panel_options or {}
             local function measure(name,key,low,high,suffix,standard)
@@ -2471,6 +2472,7 @@ return function(make_sheet, send, options, help)
         page_name=page_name,
         animate=options.menu_animations,help=help,changed=clear_notice,position=function()
             return snap.panel_position and snap.panel_position~="" and snap.panel_position or config_position
+        card_scale=function() return ({small=.8,large=1.25})[(snap.panel_options or {}).card_size] or 1 end,
         end,
         before_leave=function(page)
             if page=="Menu" then

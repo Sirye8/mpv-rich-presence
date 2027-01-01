@@ -134,7 +134,7 @@ namespace mpvrp
             {
                 static const std::regex rgb("[0-9A-Fa-f]{6}");
                 static const std::map<std::string, std::set<std::string>> choices{
-                    {"density",{"comfortable","compact"}}, {"motion",{"springy","calm","off"}}, {"speed",{"relaxed","normal","fast"}},
+                    {"density",{"comfortable","compact"}}, {"card_size",{"small","medium","large"}}, {"motion",{"springy","calm","off"}}, {"speed",{"relaxed","normal","fast"}},
                     {"accent",{"cover","card","windows","theme","custom"}}, {"scheme",{"theme","windows"}}, {"prompts",{"pill","corners"}},
                     {"pill_place",{"top-left","top-center","top-right","bottom-left","bottom-center","bottom-right"}},
                     {"sharing_mode",{"full","generic"}}, {"tracking_mode",{"manual","ask","auto"}}};
