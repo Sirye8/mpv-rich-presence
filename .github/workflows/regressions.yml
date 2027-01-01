@@ -26,7 +26,7 @@ jobs:
         run: |
           mkdir "$RUNNER_TEMP/objects" && cd "$RUNNER_TEMP/objects"
           printf '%s\n' "$GITHUB_WORKSPACE"/src/recognition/*.cpp \
-            "$GITHUB_WORKSPACE"/src/{live_web,lookup_worker,media_lookup,sidecars,store,string_utils}.cpp |
+            "$GITHUB_WORKSPACE"/src/{link,live_web,lookup_worker,media_lookup,sidecars,store,string_utils}.cpp |
             xargs -P 4 -n 1 g++-14 -std=c++20 -O1 -I"$GITHUB_WORKSPACE/include" -c
           ar rcs ../librecognition.a ./*.o
           cd "$GITHUB_WORKSPACE"
