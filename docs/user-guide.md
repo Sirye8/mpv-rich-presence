@@ -138,6 +138,8 @@ Everything here is under **Panel look**, on the home page or in **Appearance**. 
 
 **Motion.** **Springy** (the default) bounces a little, **Calm** moves without bouncing and **Off** changes everything at once. **Speed** is relaxed, normal or fast. **Rise under the pointer** lifts buttons you point at. **Magnetic** pulls a dragged panel to the edges and the middle of the window. `menu_animations=no` in the conf turns all motion off.
 
+A change of the look morphs in while you watch: colors, glass, corners, font, density, panel size, card size and place. Several changes at once move together, and a change on the way goes on from what is on the screen. With **Off** it is there at once.
+
 **Set video shaders aside** is off by default. Video shaders from your mpv settings run again for every repeated frame, so heavy ones, as on 4K video, keep the panel below the refresh rate of your screen. With this on, they pause while the panel is open and come back when it closes. Until then the video can look slightly softer. Light shaders are left alone.
 
 **Card preview size.** The drawn Discord card on **Now playing** and the card pages can be small, medium or large. It sits beside the panel, or below the rows when the window is too narrow.
