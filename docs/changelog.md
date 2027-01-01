@@ -4,8 +4,6 @@ Every change, version by version. The [release notes](https://github.com/Sirye8/
 
 ## v3.1
 
-The first v3.1 download, from earlier on 1 January 2027, had a bug: in a video without sound, the panel stopped working about a second after it opened, until mpv was restarted. The files were replaced the same day.
-
 ### Panel
 
 - The panel, prompts and messages move at the refresh rate of your screen while a video plays. Before, mpv drew them only with a new video frame, which is 24 times a second for most films. While one of them is open, mpv now repeats each video frame to match the screen, whatever its rate, and stops shortly after the last one closes. The video keeps its speed and stays in sync, and hardware decoding stays on. If the computer can't keep up, or the video falls behind its sound, the rate is lowered.
