@@ -45,8 +45,13 @@ local function verify()
     assert(pace.rate()==60 and added()==60,"An unknown display had no rate")
     pace=start({["display-fps"]="missing"})
     assert(pace.rate()==60,"A rate that mpv doesn't know stopped the panel")
-    -- Twice the speed shows twice as many frames already.
-    start({speed=2}); assert(added()==72)
+    -- Another speed shows more or fewer frames already.
+    start({speed=1.5}); assert(added()==96)
+    -- A fast film moves the panel by itself, and repeated frames would cost some of its own.
+    for _,values in ipairs({{["container-fps"]=60},{["container-fps"]=50},{["container-fps"]=30,speed=1.5},{speed=2}}) do
+        start(values); assert(not added(),"The frames of a fast film were repeated")
+    end
+    pace=start({["container-fps"]=60}); change("speed",.5); assert(added()==288,"A slowed down film was left alone")
 
     -- It ends a moment after the last thing closed, and leaves mpv as it was.
     pace=start()
@@ -91,6 +96,11 @@ local function verify()
     pace=start({["glsl-shaders"]={"a.glsl"}}); pace.light(true); assert(not sent("glsl-shaders"))
     pace=start(heavy); pace.light(true); change("glsl-shaders",{"c.glsl"}); pace.show("panel",false); run(.7)
     assert(not sent("glsl-shaders pre"),"The shaders of a profile were replaced")
+    -- For a fast film as well, where nothing is repeated but the panel needs some of the time.
+    pace=start({["container-fps"]=60,["vo-passes"]=heavy["vo-passes"],["glsl-shaders"]={"a.glsl"}}); assert(not sent("glsl-shaders"))
+    pace.light(true); assert(sent("remove a.glsl") and not added()); change("glsl-shaders",{}); pace.update()
+    assert(not sent("glsl-shaders pre"),"The shaders came back too early")
+    pace.show("panel",false); run(.7); assert(sent("glsl-shaders pre a.glsl"),"The shaders of a fast film did not come back")
     -- They also come back when the panel closes before mpv has told about the change.
     pace=start(heavy); pace.light(true); assert(sent("remove a.glsl")); pace.show("panel",false); run(.7)
     assert(sent("glsl-shaders pre b.glsl") and sent("glsl-shaders pre a.glsl"),"The shaders were lost")
@@ -113,6 +123,16 @@ local function verify()
     pace=start(); pace.show("panel",false); run(.7)
     props["container-fps"]=144; events["playback-restart"](); commands={}
     pace.show("panel",true); assert(not added(),"The rate of the file before was used")
+
+    -- The glass is tried out once before the first opening, also where nothing is repeated. Without a picture it waits.
+    for _,fps in ipairs({24,60}) do
+        reset({["container-fps"]=fps}); pace=dofile(os.getenv("MPVRP_MODULES").."/pace.lua")({})
+        local tries,works=0,false
+        pace.rehearse=function() tries=tries+1; return works end
+        if fps==60 then events["playback-restart"](); run(1); assert(tries==1); works=true end
+        for _=1,2 do events["playback-restart"](); run(1) end
+        assert(tries==(fps==60 and 2 or 1),"The glass was not tried out once")
+    end
 
     -- Values mpv reports itself, without asking again.
     pace=start()

@@ -104,7 +104,7 @@ return function(options)
         end
     end
 
-    -- The rate to repeat frames at, or nil when the video is better left alone.
+    -- The rate to repeat frames at, or nil when the video is better left alone. Then also whether the shaders stay aside.
     local function target()
         if given_up or options.menu_animations==false then return end
         local vo=M.get("current-vo")
@@ -115,8 +115,12 @@ return function(options)
         local source=value("container-fps")
         local wanted=display()/math.max(.01,value("speed"))
         if source<=0 or wanted<source*1.1 then return end
-        -- Heavy shaders run again for every repeated frame, so they set a limit.
         if (cost or 0)==0 then measure() end
+        -- A film this fast moves the panel well enough by itself. Every repeated frame has to come in the time of one
+        -- refresh, and a late one can take a frame of the film with it.
+        local film=source*math.max(.01,value("speed"))
+        if film>=45 then return nil,cost*film>.5 and lighten() end
+        -- Heavy shaders run again for every repeated frame, so they set a limit.
         local limit=cost>0 and .8/cost or math.huge
         if wanted>limit and lighten() then limit=math.huge end
         local parts=divisor or os.time()-lowered_at<60 and lowered or 1
@@ -127,9 +131,9 @@ return function(options)
         return wanted
     end
 
-    local function remove()
+    local function remove(keep)
         if guard then guard:kill(); guard=nil end
-        give_back()
+        if not keep then give_back() end
         divisor=nil
         if not rate then return end
         rate=nil
@@ -172,8 +176,9 @@ return function(options)
     function M.update()
         -- A filter that changes on a paused video makes mpv seek, and mpv draws freely then anyway.
         if M.get("pause") or M.get("idle-active") then return end
-        local wanted=next(visible) and target()
-        if wanted then add(wanted) else remove() end
+        local wanted,keep
+        if next(visible) then wanted,keep=target() end
+        if wanted then add(wanted) else remove(keep) end
     end
 
     function M.show(owner,on)
@@ -196,7 +201,7 @@ return function(options)
     mp.observe_property("pause","bool",function(_,paused) M.set("pause",paused); if paused==false and (next(visible) or rate) then M.update() end end)
     -- Right after mpv starts this isn't known yet, and the panel can be open by then.
     mp.observe_property("current-vo","string",function(_,now) M.set("current-vo",now); if next(visible) then M.update() end end)
-    mp.observe_property("speed","number",function(_,now) M.set("speed",now); if rate then M.update() end end)
+    mp.observe_property("speed","number",function(_,now) M.set("speed",now); if rate or next(visible) then M.update() end end)
     mp.observe_property("display-fps","number",function(_,now) M.set("display-fps",now); if rate then M.update() end end)
 
     -- A second after playback starts or the window changes its size, everything is known before the first opening.
@@ -213,10 +218,11 @@ return function(options)
                 "glsl-shaders","current-tracks/sub/codec","osd-dimensions","osd-scale-by-window","display-hidpi-scale","user-data/osc/margins","mouse-pos"}) do M.get(name) end
             if rehearsed or M.get("pause") then return end
             local wanted=target()
-            if not wanted then return end
+            if wanted then add(wanted) end
+            -- The glass is also needed over a film that needs no filter.
+            local glass=M.rehearse and M.rehearse()
+            if not wanted and not glass then return end
             rehearsed=true
-            add(wanted)
-            if M.rehearse then M.rehearse() end
             mp.add_timeout(.3,M.update)
         end)
     end

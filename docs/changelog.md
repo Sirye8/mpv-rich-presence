@@ -12,6 +12,8 @@ Every change, version by version. The [release notes](https://github.com/Sirye8/
 - The message after turning the card on or off with a key shows in mpv-aura-osd's style while it runs.
 - New text boxes, for the searches and everywhere else you type. Letters rise into place, deleted text fades out, and the cursor glides along. They can be used with the mouse too, and take the usual keys for moving and erasing by word, copying and cutting. Long text scrolls along with the cursor.
 - The panel moves at the refresh rate of your screen too when you open it right after mpv starts. Before, it could stay at the rate of the video until you opened it again.
+- Videos of 45 frames a second or more keep their own rhythm while the panel is open. Before, mpv repeated their frames as well, and some 60 fps videos lost a few. The panel moves at the frame rate of the video then.
+- The first tooltip, message or dialog after mpv starts no longer holds the video up for a moment, and neither does the first use of the glass.
 - The panel keeps its content visible while it changes size during a search. Before, it blinked.
 - Screenshots saved while the panel is open no longer have a blurred box in them. **Ctrl+s**, which saves the window as you see it, still includes the panel.
 - Subtitles and signs behind the panel are blurred along with the video. Before, they showed through sharply and made the panel hard to read. The shadow and the glass stay steady while signs come and go. A sign is covered from the moment it appears. To know when that is, mpv reads the subtitles of a local file once, which needs `ffmpeg` if they are inside the video file. Without it a sign can show for an instant.
