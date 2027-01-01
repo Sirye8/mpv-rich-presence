@@ -138,6 +138,10 @@ Everything here is under **Panel look**, on the home page or in **Appearance**. 
 
 **Motion.** **Springy** (the default) bounces a little, **Calm** moves without bouncing and **Off** changes everything at once. **Speed** is relaxed, normal or fast. **Rise under the pointer** lifts buttons you point at. **Magnetic** pulls a dragged panel to the edges and the middle of the window. `menu_animations=no` in the conf turns all motion off.
 
+**Set video shaders aside** is off by default. Video shaders from your mpv settings run again for every repeated frame, so heavy ones, as on 4K video, keep the panel below the refresh rate of your screen. With this on, they pause while the panel is open and come back when it closes. Until then the video can look slightly softer. Light shaders are left alone.
+
+**Card preview size.** The drawn Discord card on **Now playing** and the card pages can be small, medium or large. It sits beside the panel, or below the rows when the window is too narrow.
+
 mpv normally draws the panel only when the video has a new frame. To keep it smooth during playback, mpv repeats video frames at the refresh rate of your screen while the panel, a prompt or a message is open. You may see a filter named `rich-presence-pace` in mpv's statistics during that time. It's removed again within a second of closing, and you don't need to change anything in `mpv.conf`. This uses more of the graphics card while it runs, so the rate goes down if yours can't keep up. With heavy shaders or 4K video the panel then moves at a half or a third of the refresh rate, so that the video stays smooth. With motion off, or with a `video-sync` mode that already follows the screen, it isn't used.
 
 **Size and place.** Drag the panel by its title and resize it at any edge or corner. Ctrl with the mouse wheel zooms from 60 to 200%. Double-click the title to reset the place, or an edge to reset the size. **Density → Compact** fits more rows on screen.
@@ -401,12 +405,12 @@ You can also apply a pending update without playing its episode. Select **Review
 
 **Step through episodes** on the Anime lists page is on by default. When progress moves up by more than one episode, for example from 1 to 5, each episode is sent in turn so your AniList activity lists every episode you watched. Each takes about 4 seconds to stay within AniList's rate limit. A final status such as Completed is set with the last episode. If a step fails, the episodes already sent stay saved and the update keeps the rest for review. Turn it off to send the final number in one update. While it runs, **Now playing** and the Anime lists page show **Updating AniList** with the episode in progress, and **Cancel update** stops after that episode. If AniList asks to slow down, every open mpv window waits as long as AniList asks, up to a minute, and then carries on. Requests are also spaced out when AniList reports that only a few are left for the minute. **Now playing** also shows **Pending updates** with a count when updates are waiting.
 
+**Retry when AniList is busy** is off by default. When AniList refuses an edit or a removal because of its request limit, mpv waits as long as it asks, up to a minute, and sends it again. After the third refusal you see the error. Don't close mpv while it waits, or the edit is lost.
+
 - **Ask prompt position** and **Before leaving position** apply when **Panel look → Prompts appear** is set to **In own corners**, and are hidden otherwise.
 - **Ask prompt timeout** defaults to 30 seconds. Choose a preset, enter a custom 5 to 300 seconds, or select **Never** to wait for a choice.
 
 The standard left-click Next and Previous buttons in mpv's OSC and the standard `next` and `prev` controls in uosc use the same review route. **End of episode** still waits for natural completion. If you leave before that and return, an eligible pending proposal can appear at the end.
-**Retry when AniList is busy** is off by default. When AniList refuses an edit or a removal because of its request limit, mpv waits as long as it asks, up to a minute, and sends it again. After the third refusal you see the error. Don't close mpv while it waits, or the edit is lost.
-
 
 Direct commands from custom OSC controls, other scripts or IPC can leave immediately. The proposal stays in **Pending updates**. Route a custom Next or Quit control through the review binding to make it wait in **Before leaving**. For example, in `input.conf`:
 

@@ -13,6 +13,10 @@ Every change, version by version. The [release notes](https://github.com/Sirye8/
 - The panel keeps its content visible while it changes size during a search. Before, it blinked.
 - Screenshots saved while the panel is open no longer have a blurred box in them. **Ctrl+s**, which saves the window as you see it, still includes the panel.
 - Subtitles and signs behind the panel are blurred along with the video. Before, they showed through sharply and made the panel hard to read. A sign is covered from the moment it appears.
+- With a busy processor the panel stutters less. Windows gives mpv a slightly higher priority while the panel, a prompt or a message is open.
+- **Set video shaders aside** under **Panel look**, off by default. Heavy video shaders keep the panel below the refresh rate of your screen, for example on 4K video. With this on they pause while the panel is open, and the video can look slightly softer until it closes.
+- The drawn Discord card also shows when there is no room beside the panel, below the rows. **Card preview size** under **Panel look** makes it smaller or larger.
+- **Retry when AniList is busy** on the **Anime lists** page, off by default. An edit that AniList refuses because of its request limit is sent again after the wait it asks for, up to two more times.
 - With no file open, or in a song without a cover, the panel is less transparent, because mpv can't blur anything behind it then.
 
 ## v3.1
