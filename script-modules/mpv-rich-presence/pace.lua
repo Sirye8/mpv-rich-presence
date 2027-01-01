@@ -57,18 +57,23 @@ return function(options)
     -- Shaders of the user run again for every repeated frame. Someone who wants that can have them set aside while
     -- the panel is open, when they are what keeps it from moving at the rate of the display.
     local light,aside=false,nil
+    -- Those of the user first, then the glass of the panel and what mpv-aura-osd put there, which puts it back at once.
     local function shaders()
-        local list={}
+        local list,others={},{}
         for _,file in ipairs(M.get("glsl-shaders") or {}) do
-            if not file:find("panel%-%a+%.glsl$") then list[#list+1]=file end
+            local into=(file:find("panel%-%a+%.glsl$") or file:find("aura%-%a+%.glsl$")) and others or list
+            into[#into+1]=file
         end
-        return list
+        return list,others
     end
     local function lighten()
         if aside then return true end
-        local list=light and shaders() or {}
+        if not light or not next(visible) then return false end
+        local list,others=shaders()
         if #list==0 then return false end
-        aside=list
+        aside,divisor=list,nil
+        -- mpv reports the change later, and they may have to come back before that.
+        M.set("glsl-shaders",others)
         for _,file in ipairs(list) do M.send({"change-list","glsl-shaders","remove",file}) end
         return true
     end
@@ -77,6 +82,10 @@ return function(options)
         aside=nil
         -- A profile may have chosen others in the meantime.
         if not list or #shaders()>0 then return end
+        local all={}
+        for _,file in ipairs(list) do all[#all+1]=file end
+        for _,file in ipairs(M.get("glsl-shaders") or {}) do all[#all+1]=file end
+        M.set("glsl-shaders",all)
         for i=#list,1,-1 do M.send({"change-list","glsl-shaders","pre",list[i]}) end
     end
 
@@ -105,23 +114,25 @@ return function(options)
         if M.get("display-sync-active") then return end
         local source=value("container-fps")
         local wanted=display()/math.max(.01,value("speed"))
+        if source<=0 or wanted<source*1.1 then return end
         -- Heavy shaders run again for every repeated frame, so they set a limit.
-        if not cost then measure() end
+        if (cost or 0)==0 then measure() end
         local limit=cost>0 and .8/cost or math.huge
         if wanted>limit and lighten() then limit=math.huge end
         local parts=divisor or os.time()-lowered_at<60 and lowered or 1
         while wanted/parts>limit and parts<8 do parts=parts+1 end
         divisor=parts
         wanted=wanted/parts
-        if source<=0 or wanted<source*1.1 then return end
+        if wanted<source*1.1 then return end
         return wanted
     end
 
     local function remove()
         if guard then guard:kill(); guard=nil end
         give_back()
+        divisor=nil
         if not rate then return end
-        rate,divisor=nil,nil
+        rate=nil
         M.send({"no-osd","vf","remove",label})
         if kept_option then M.send({"change-list","watch-later-options","append","vf"}); kept_option=nil end
     end
@@ -197,7 +208,7 @@ return function(options)
             if next(visible) then prepare(); return end
             measure()
             for _,name in ipairs({"pause","current-vo","current-tracks/video","container-fps","display-sync-active","idle-active",
-                "glsl-shaders","osd-dimensions","osd-scale-by-window","display-hidpi-scale","user-data/osc/margins","mouse-pos"}) do M.get(name) end
+                "glsl-shaders","current-tracks/sub/codec","osd-dimensions","osd-scale-by-window","display-hidpi-scale","user-data/osc/margins","mouse-pos"}) do M.get(name) end
             if rehearsed or M.get("pause") then return end
             local wanted=target()
             if not wanted then return end

@@ -89,6 +89,16 @@ local function verify()
     pace=start({["glsl-shaders"]={"a.glsl"}}); pace.light(true); assert(not sent("glsl-shaders"))
     pace=start(heavy); pace.light(true); change("glsl-shaders",{"c.glsl"}); pace.show("panel",false); run(.7)
     assert(not sent("glsl-shaders pre"),"The shaders of a profile were replaced")
+    -- They also come back when the panel closes before mpv has told about the change.
+    pace=start(heavy); pace.light(true); assert(sent("remove a.glsl")); pace.show("panel",false); run(.7)
+    assert(sent("glsl-shaders pre b.glsl") and sent("glsl-shaders pre a.glsl"),"The shaders were lost")
+    -- Nothing is repeated for a film that is as fast as the display, so they stay. Those of mpv-aura-osd always do.
+    local fast={}; for name,value in pairs(heavy) do fast[name]=value end
+    fast["container-fps"]=144
+    pace=start(fast); pace.light(true); assert(not sent("glsl-shaders"),"The shaders were set aside for nothing")
+    pace=start({["vo-passes"]=heavy["vo-passes"],["glsl-shaders"]={"D:/mpv/scripts/aura/shaders/aura-glass.glsl","b.glsl"}}); pace.light(true)
+    assert(sent("remove b.glsl") and not sent("aura-glass")); pace.show("panel",false); run(.7)
+    assert(sent("glsl-shaders pre b.glsl"),"The shaders did not come back beside those of mpv-aura-osd")
     -- Windows lets mpv go first for as long as something is open. A choice of the user stays.
     pace=start({priority="no"}); assert(sent("set priority abovenormal"))
     pace.show("panel",false); run(.7); assert(commands[#commands]~="set priority abovenormal" and sent("set priority normal"))
