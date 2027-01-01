@@ -61,6 +61,30 @@ M.readable=readable
 -- Where the accent comes from. The cover is for panels nobody has restyled; a theme saved before keeps its own.
 function M.source(saved,look) return look.accent or (next(saved or {}) and "theme" or "cover") end
 
+-- The colours and the glass of mpv-aura-osd, as they are. A colour can carry how much of it shows after an @.
+function M.twin(look)
+    local c,a,g,s=look.colors,look.alphas,look.glass,look.sizes
+    g.scale=look.scale
+    local function ink(share) return bgr(c.ink).."@"..share end
+    local flat=mix(c.top,c.bottom,.5)
+    -- The fills of this panel are made for white at a tenth under the pointer.
+    local veil=bgr(c.wash).."@"..a.hover/.1
+    -- Colours as three numbers, blue first as in ASS.
+    local function parts(color)
+        color=bgr(color)
+        return {tonumber(color:sub(1,2),16),tonumber(color:sub(3,4),16),tonumber(color:sub(5,6),16)}
+    end
+    return {twin=true,black=bgr(flat),rail=bgr(flat),hint=bgr(g.mode=="solid" and c.solid or flat),
+        text=bgr(c.ink),muted=ink(a.dim),faint=ink(a.faint),icon=ink(.85),value=ink(a.faint),act=bgr(c.ink),
+        veil=veil,switch=bgr(c.wash).."@"..a.track,track=bgr(c.wash).."@"..(a.track+.06),line=bgr(c.wash),
+        row=veil,hover=veil,focus=veil,rim="FFFFFF",knob="FFFFFF",
+        accent=bgr(c.accent),card=bgr(c.accent),ink=bgr(c.on_accent),ok=bgr(c.good),warn=bgr(c.warn),error=bgr(c.bad),
+        wash=0,opacity=1,blur=g.mode=="live",strength=g,method="aura",pointer=look.pointer,alphas=a,sizes=s,scale=look.scale,
+        glass={mode=g.mode,top_parts=parts(c.top),bottom_parts=parts(c.bottom),flat_parts=parts(flat),flat=bgr(flat),solid=bgr(c.solid),body_top=g.body_top,body_bottom=g.body_bottom,
+            rim_top=g.rim_top,rim_bottom=g.rim_bottom,shadow=g.shadow,menu=a.menu}}
+end
+M.mix,M.bgr=mix,bgr
+
 return function(options)
     local T={list=M.list,names=M.names,source=M.source,contrast=contrast,readable=readable}
 
@@ -133,6 +157,14 @@ return function(options)
     function T.colors(saved,look,around,who)
         look,around=look or {},around or {}
         who=who or "panel"
+        local twin=options.link and options.link.look(look)
+        if twin and twin.whole then
+            if made[who] and made[who].key==twin then return made[who].colors end
+            local colors=M.twin(twin.whole)
+            colors.font=twin.font
+            made[who]={key=twin,colors=colors}
+            return colors
+        end
         local config,given=linked(look,who)
         config=config or follow(T.settings(saved),look,around)
         local bright=light(config.background)

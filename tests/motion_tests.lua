@@ -44,6 +44,16 @@ local ok,err=pcall(function()
     assert(motion.kick("d",5,"press") and motion.target("d")==0)
     motion.step(.02); assert(motion.get("d")>0); motion.finish()
     assert(motion.get("d")==0 and not motion.any())
+    -- With the springs of mpv-aura-osd a panel opens as its panels do.
+    settings.speed=1; motion.set("e",0); motion.to("e",1,"grow"); motion.step(.1)
+    local own=motion.get("e")
+    settings.springs={panel={17,.72},retreat={24,1},near={8,1},sink={15,1},follow={26,.8},rise={30,.55},press={42,.6},bounce={24,.62},fade={30,1}}
+    motion.set("e",0); motion.to("e",1,"grow"); motion.step(.1)
+    -- A spring with a pull of 8 and no bounce is at 1-(1+.8)*exp(-.8) after a tenth of a second.
+    assert(math.abs(motion.get("e")-(1-1.8*math.exp(-.8)))<1e-4 and own>motion.get("e"),"Their spring was not used")
+    for _,kind in ipairs({"panel","pop","spread","trail","sink","tip","leave","grow","away","back","let","turn","glide","rise","press","slide","fade","scroll","bounce"}) do
+        motion.set("f",0); assert(motion.to("f",1,kind),kind); motion.finish()
+    end
 end)
 if not ok then io.stderr:write("motion_tests: "..tostring(err).."\n") end
 -- Some mpv versions never leave when a script quits while it is still loading.

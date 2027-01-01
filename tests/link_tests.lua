@@ -3,6 +3,7 @@ local real=mp
 local modules=os.getenv("MPVRP_MODULES")
 local function verify()
     local observers,timers,sent,redrawn,now={},{},{},0,0
+    local told={}
     mp={
         msg=real.msg,
         get_time=function() return now end,
@@ -11,6 +12,7 @@ local function verify()
         add_timeout=function(seconds,fn) local timer={fn=fn,kill=function() end}; timers[#timers+1]=timer; return timer end,
         add_periodic_timer=function(_,fn) local timer={fn=fn}; function timer:kill() self.dead=true end; timers[#timers+1]=timer; return timer end,
         command_native_async=function(command) sent[#sent+1]=command end,
+        commandv=function(...) told[#told+1]=table.concat({...}," ") end,
     }
     local options={redraw=function() redrawn=redrawn+1 end,blur_works=function() return true end}
     local link=dofile(modules.."/link.lua")(options)
@@ -66,6 +68,50 @@ local function verify()
     options.blur_works=function() return false end
     look(given({opacity=40}))
     assert(themes.colors(nil,{accent="theme"},{}).opacity>=.88,"Without blur the panel could not be read")
+
+    -- The whole look: every color, size and spring as it is given, without a theme of our own in between.
+    options.blur_works=function() return true end
+    local function all(changes)
+        local value=given({radius=0,
+            colors={top="1A1B22",bottom="0E0F14",solid="17181E",ink="F2F3F7",wash="FFFFFF",accent="8F7BFF",on_accent="0B0B10",
+                good="6FD08C",warn="F2C14E",bad="FF6B6B"},
+            alphas={dim=.68,faint=.42,track=.16,hover=.12,press=.18,menu=.28},
+            glass={mode="live",body_top=.3,body_bottom=.4,rim_top=.16,rim_bottom=.048,saturation=1.4,fit=.2,shadow=1,blur=1,bend=0,fringe=.3},
+            sizes={panel_radius=0,row_radius=10,row=36,heading=30,head=46,pad=6,text=14,small=12.5,note=12,title=15},
+            springs={panel={17,.72},retreat={24,1},near={14,.7},sink={15,1},follow={26,.8},rise={30,.55},press={42,.6},bounce={24,.62},fade={30,1}},
+            scale=1.2,pointer="full",entrance="slide",options={theme="dark",roundness=0}})
+        for key,change in pairs(changes or {}) do value[key]=change end
+        return value
+    end
+    look(all())
+    local whole=link.look({}).whole
+    assert(whole and whole.scale==1.2 and whole.sizes.panel_radius==0 and whole.pointer=="full" and whole.options.theme=="dark")
+    assert(link.look({}).radius==0,"Square corners were not followed")
+    local twin=themes.colors(nil,{},{})
+    assert(twin.twin and twin.text=="F7F3F2" and twin.accent=="FF7B8F" and twin.muted=="F7F3F2@0.68" and twin.method=="aura")
+    assert(twin.scale==1.2 and twin.glass.rim_top==.16 and twin.glass.shadow==1)
+    assert(not themes.colors(nil,{follow_aura=false},{}).twin,"Turned off, the whole look was still used")
+    -- With a part missing or broken, as from an older version, the few values that are there have to do.
+    for name,value in pairs({colors={top="1A1B22"},alphas=0,sizes={row="x"},springs={panel={17,.72}},scale="big"}) do
+        look(all({[name]=value}))
+        assert(link.present() and not link.look({}).whole,"Half a look was used: "..name)
+    end
+    look(all()); look(all({glass={mode="live",body_top=9,body_bottom=-1,rim_top=.1,rim_bottom=.1,saturation=99,fit=0,shadow=9,blur=90,bend=5,fringe=5}}))
+    local held=link.look({}).whole.glass
+    assert(held.body_top==1 and held.body_bottom==0 and held.blur==4 and held.shadow==1.5 and held.bend==1)
+    -- An option is sent to whoever gave the look, by a name that is only a name.
+    link.set("roundness",.5)
+    assert(told[1]=="script-message-to aura set-look roundness 0.5",told[1])
+    here(nil); here({version=1,name="a b;quit"}); link.set("roundness",1)
+    here(nil); link.set("roundness",1)
+    assert(#told==1,"An option went to a name that is none")
+    here({version=1,name="aura"})
+    -- Where its menus are, for a tooltip that would cover their words.
+    local function theirs(value) observers["user-data/mpv-aura-osd/boxes"]("",value) end
+    assert(not link.over(0,0,100,100))
+    theirs({{50,50,80,80},{"x"}})
+    assert(link.over(0,0,60,60) and not link.over(0,0,50,50) and not link.over(90,0,120,200))
+    theirs("text"); assert(not link.over(0,0,100,100))
 
     -- Where the panel is, sent once per change.
     local boxes={{10.4,20.6,300.2,400}}

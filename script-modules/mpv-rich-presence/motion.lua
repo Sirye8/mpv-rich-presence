@@ -10,6 +10,11 @@ local kinds={
     sink={15,1},        -- back into the edge
     tip={21,.66},       -- a tooltip or dropdown growing out of what it belongs to
     leave={24,1},       -- anything that goes away
+    grow={17,.72},      -- the whole panel when it opens
+    away={24,1},        -- and when it closes
+    back={15,1},        -- a tooltip that goes
+    let={42,.60},       -- what was pressed, coming back
+    turn={30,1},        -- one page taking the place of another
     glide={26,.80},     -- the selection moving between rows
     rise={30,.55},      -- a tile lifting under the pointer
     press={42,.60},     -- giving way to a click, and coming back
@@ -19,6 +24,9 @@ local kinds={
     breathe={6,1},      -- the caret of a text box while nothing is typed
     bounce={24,.62},    -- the same page where it ends
 }
+-- The springs of mpv-aura-osd that move the same kind of thing.
+local twins={panel="panel",pop="near",spread="near",trail="near",sink="sink",tip="near",leave="fade",grow="near",away="retreat",
+    back="retreat",let="bounce",turn="follow",glide="follow",rise="rise",press="press",slide="near",fade="fade",scroll="follow",bounce="follow"}
 local speeds={relaxed=.72,normal=1,fast=1.35}
 
 return function(settings)
@@ -27,7 +35,7 @@ return function(settings)
 
     local function config()
         local s=settings and settings() or {}
-        return s.style or "springy",tonumber(s.speed) or speeds[s.speed] or speeds.fast
+        return s.style or "springy",tonumber(s.speed) or speeds[s.speed] or speeds.fast,s.springs
     end
 
     function M.get(key,default)
@@ -56,7 +64,7 @@ return function(settings)
     -- Sends a value to a new place. Precision is how close counts as arrived: pixels need less than fades.
     -- Returns whether something has to move.
     function M.to(key,to,kind,precision)
-        local style,speed=config()
+        local style,speed,theirs=config()
         if style=="off" or values[key]==nil then M.set(key,to); return false end
         local spring=springs[key]
         if not spring then
@@ -64,7 +72,7 @@ return function(settings)
             spring={v=0}
             springs[key]=spring
         end
-        local pull=kinds[kind or "fade"]
+        local pull=theirs and theirs[twins[kind or "fade"]] or kinds[kind or "fade"]
         spring.to,spring.w,spring.eps=to,pull[1]*speed,precision or .004
         spring.z=style=="calm" and 1 or pull[2]
         return true
