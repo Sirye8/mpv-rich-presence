@@ -2,7 +2,7 @@
 
 Every change, version by version. The [release notes](https://github.com/Sirye8/mpv-rich-presence/releases) only cover the highlights. Releases before v2.10 are described on their release pages.
 
-## Unreleased
+## v3.1
 
 ### Panel
 
