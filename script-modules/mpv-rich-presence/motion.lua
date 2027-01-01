@@ -16,6 +16,7 @@ local kinds={
     slide={30,.72},     -- switches and segmented choices
     fade={30,1},        -- opacity
     scroll={21,1},      -- a page under the wheel
+    breathe={6,1},      -- the caret of a text box while nothing is typed
     bounce={24,.62},    -- the same page where it ends
 }
 local speeds={relaxed=.72,normal=1,fast=1.35}
@@ -47,6 +48,7 @@ return function(settings)
     end
     function M.clear(key) springs[key],values[key]=nil,nil end
     function M.active(key) return springs[key]~=nil end
+    function M.still() return (config())=="off" end
     function M.any() return next(springs)~=nil end
     -- Where a value is going, which is where it is once it stops.
     function M.target(key,default) return springs[key] and springs[key].to or M.get(key,default) end

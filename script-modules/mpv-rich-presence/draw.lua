@@ -226,6 +226,47 @@ local function label(ass, x,y, text, size, color, opacity, align, bold, clip)
         "&\\alpha&H"..alpha(opacity).."&"..(clip or "").."}"..text)
 end
 
+-- Asks mpv how wide a text is, without waiting for the answer. The guess is how wide it should be about.
+-- The answer can be a few pixels too wide, so small text is asked for as large as the window has room for.
+local function extent(text,size,guess,ready)
+    if not mp.command_native_async or guess<=0 then return end
+    local larger=math.max(1,math.min(8,900/guess))
+    mp.command_native_async({name="osd-overlay",id=63,format="ass-events",res_x=0,res_y=720,z=0,hidden=true,compute_bounds=true,
+        data="{\\an7\\pos(0,0)\\q2\\bord0\\shad0\\fn"..font.."\\fs"..size*draw_size*larger.."}"..text},function(ok,bounds)
+        local wide=ok and type(bounds)=="table" and bounds.x1 and (bounds.x1-bounds.x0)/larger
+        -- What does not fit in a narrow window is left out of the answer.
+        ready(wide and wide>guess*.7 and wide<guess*1.4 and wide or nil)
+    end)
+end
+-- Text in other fonts is measured a little too wide, so that it never runs out of its column. A text box needs the
+-- real width, so mpv is asked once for each font, without waiting for the answer. Returns what to multiply with.
+local asked={}
+local function exact(ready)
+    local name,scale=font,font_scale
+    if type(asked[name])=="number" then return asked[name]/scale end
+    if not asked[name] then
+        asked[name]=true
+        local sample="the quick brown fox jumps over the lazy dog THE QUICK BROWN FOX 0123456789"
+        local width=0
+        for ch in sample:gmatch(utf8_char) do width=width+advance(ch)*18 end
+        extent(sample,18,width*scale,function(wide)
+            local real=wide and wide/width
+            -- Without a window there is no answer. It is asked again the next time.
+            asked[name]=real and real>.5 and real<2 and real or nil
+            if asked[name] and ready then ready() end
+        end)
+    end
+    return 1
+end
+-- The line where text is typed, after the given start of the text. Only the line itself is visible.
+local function caret(ass,x,mid,height,text,size,color,opacity,clip)
+    if above then size=size*draw_size end
+    ass:new_event(); ass:an(7); ass:pos(x,mid-height/2)
+    local h=height*4
+    ass:append("{\\fn"..font.."\\fs"..size.."\\b0\\bord0\\shad0\\q2\\1c&H"..color.."&"..(clip or "").."}"..text..
+        "{\\alpha&H"..alpha(opacity).."&\\p3}"..string.format("m 0 4 b 0 -1 7 -1 7 4 l 7 %d b 7 %d 0 %d 0 %d",h-4,h+1,h+1,h-4).."{\\p0}")
+end
+
 -- Discord's dark activity card, in ASS colours (BBGGRR).
 local discord={card="282423",image="47413F",text="F5F3F2",muted="C1BAB5",button="58504E",bar="FFFFFF"}
 -- Music cards on Discord give the album art more room than video cards.
@@ -304,6 +345,6 @@ end
 local function middle(y,size) return y-.61*size end
 
 return {theme=default_theme,char=utf8_char,escape=escape,advance=advance,measure=measure,display=display,fit=fit,
-    alpha=alpha,box=box,stroke=stroke,badge=badge,icons=icons,glyphs=glyphs,label=label,middle=middle,
+    alpha=alpha,box=box,stroke=stroke,badge=badge,icons=icons,glyphs=glyphs,label=label,caret=caret,exact=exact,extent=extent,middle=middle,
     update_font=function(wanted) update_font(wanted) end,font_scale=function() return font_scale end,bold_scale=bold_scale,
     card_size=card_size,card_lines=card_lines,card_height=card_height,draw_card=draw_card}

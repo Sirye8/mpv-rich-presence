@@ -5,6 +5,7 @@ local here = debug.getinfo(1,"S").source:match("^@(.*[/\\])") or ""
 local D = dofile(here.."draw.lua")
 local make_motion = dofile(here.."motion.lua")
 local make_frame = dofile(here.."frame.lua")
+local make_typing = dofile(here.."typing.lua")
 local default_theme,utf8_char,escape,advance,measure,display,fit=D.theme,D.char,D.escape,D.advance,D.measure,D.display,D.fit
 local box,badge,icons,glyphs,label,middle=D.box,D.badge,D.icons,D.glyphs,D.label,D.middle
 local bold_scale=D.bold_scale
@@ -40,6 +41,8 @@ return function(model)
         if model.animate==false then return {style="off"} end
         return model.motion and model.motion() or {}
     end)
+
+    local typing = make_typing(D,motion)
 
     local frame = make_frame(model)
     local function ask(name,default)
@@ -439,6 +442,7 @@ return function(model)
     -- Whether a row has something moving in it. It is then drawn in the layer that changes.
     local function row_moves(item)
         if marquee and marquee.key==item.key then return true end
+        if item.editor and editing or typing.leaving(item.key) then return true end
         if item.toggle~=nil and motion.active("on:"..item.key) then return true end
         if item.segments and segments_move(item) then return true end
         if item.button and lifted(item) then return true end
@@ -465,22 +469,16 @@ return function(model)
             return
         end
         if item.search then
-            box(ass,x,y+2,r,b-2,theme.text,.10*content,(b-y-4)/2,item.editor and .85*content or nil,item.editor and theme.accent)
+            box(ass,x,y+2,r,b-2,theme.text,.10*content,(b-y-4)/2)
             glyphs.search(ass,x+21+offset,mid,item.empty and theme.muted or theme.accent,content)
-            if item.erase then glyphs.close(ass,r-20,mid,theme.muted,content) end
+            if item.erase and not item.editor then glyphs.close(ass,r-20,mid,theme.muted,content) end
         end
+        if typing.leaving(item.key) then typing.draw_leaving(ass,item,theme,content) end
         local left=x+((item.glyph or item.search) and 40 or 14)+offset
         if item.glyph and glyphs[item.glyph] then glyphs[item.glyph](ass,x+22+offset,mid,theme.accent,content) end
         local color=item.disabled and not item.value and theme.muted or item.accented and theme.accent or item.search and item.empty and theme.muted or theme.text
         if item.editor and editing then
-            if not item.search then box(ass,x+3,y+3,r-3,b-3,theme.text,.10*content,10,.8*content,theme.accent) end
-            local value=editing.selected and editing.value or editing.value:sub(1,editing.cursor).."│"..editing.value:sub(editing.cursor+1)
-            local first,last=item.search and x+40 or x+14,r-(item.erase and 36 or 14)
-            local shift=editing.selected and 0 or math.max(0,measure(editing.value:sub(1,editing.cursor),15)-(last-first-18))
-            if editing.selected then box(ass,first-3,mid-10,math.min(last,first+measure(value,15)+4),mid+10,theme.accent,.35*content,4) end
-            local clip=string.format("\\clip(%d,%d,%d,%d)",math.ceil(first),math.floor(y),math.floor(last),math.ceil(b))
-            label(ass,first-shift,middle(mid,15),escape(value),15,theme.text,content,nil,false,clip)
-            if item.search and editing.value=="" then label(ass,first+8,middle(mid,15),escape(editing.prompt),15,theme.muted,content) end
+            typing.draw(ass,item,editing,theme,content,offset)
         elseif item.stepper then
             -- One small pill holds minus, the number and plus, at the edge where other rows have their value.
             local minus,plus=item.stepper[1],item.stepper[2]
@@ -1288,6 +1286,7 @@ return function(model)
             local name=i>#ui.stack and ui.page or ui.stack[i]
             if sections[name] then ui.resume=name; break end
         end
+        if editing and editing.cursor then typing.finish(editing) end
         ui.stack,ui.hits,pressed,editing,drag,dropdown,slider_drag = {},{},nil,nil,nil,nil,nil
         local place=layout and {left=motion.get("left"),top=motion.get("top"),right=motion.get("right"),bottom=motion.get("bottom"),round=motion.get("round",18)}
         if model.closed(place) then
@@ -1823,7 +1822,7 @@ return function(model)
                 item.search,item.empty=true,row.empty
                 if editing and editing.value~="" or not editing and not row.empty then
                     item.erase=hit({},edge-34,mid-14,edge-6,mid+14,"erase","search:erase",function()
-                        if editing then editing.live(""); stop_edit(false) end
+                        if editing and editing.live then editing.live(""); stop_edit(false) end
                         if model.erase then model.erase() end
                     end,"Clear","Clear the search.")
                 end
@@ -2377,9 +2376,19 @@ return function(model)
         for _,item in ipairs(in_popup and popup.rows or ui.hits) do
             if inside(item,x,y) and (in_popup and y>=popup.view_top and y<popup.view_bottom or not in_popup and not item.key:match("^choice:")) then target=item; break end
         end
-        if editing and editing.live then
+        local own=editing and target and target.key=="row:"..tostring(editing.id)
+        if own or editing and not editing.live and target and target.key=="search:erase" then
+            -- In the box itself a press places the caret, or empties it at its end.
+            if event=="down" then
+                if x>target.r-36 and editing.value~="" then
+                    if editing.clear then editing.clear() end
+                else typing.press(editing,x) end
+            end
+            if event~="hover" then render(); return end
+        elseif editing and editing.live then
             -- Pressing a result ends the typing. The results stay where they are.
-            if event=="down" and target and target.key~="row:"..tostring(editing.id) and target.key~="search:erase" then
+            if event=="down" and target and target.key~="search:erase" then
+                typing.finish(editing,"row:"..tostring(editing.id))
                 editing=nil
                 unbind()
                 controls()
@@ -2580,6 +2589,7 @@ return function(model)
         local session=editing
         if not session then return end
         editing=nil
+        if session.cursor then typing.finish(session,ui.open and "row:"..tostring(session.id)) end
         unbind()
         if ui.open then controls(); ui.draw() end
         if save then session.done(session.value) end
@@ -2597,54 +2607,38 @@ return function(model)
         unbind()
         -- Without a window mpv's own text prompt is used, which mpv has since 0.38.
         if (dimensions() or not ok_input) and session.id then
-            session.cursor=#session.value
-            session.selected=true
+            session.animate=animate
+            typing.begin(session)
             local function changed()
-                if live then live(session.value); ui.draw() else redraw() end
+                if live then live(session.value); ui.draw() else render() end
             end
-            local function insert(value)
-                value=(value or ""):gsub("[%c]"," ")
-                if value=="" then return end
-                if session.selected then session.value,session.cursor,session.selected="",0,false end
-                if #session.value+#value>8192 then return end
-                local i=session.cursor
-                session.value=session.value:sub(1,i)..value..session.value:sub(i+1)
-                session.cursor=i+#value
-                changed()
-            end
-            local function boundary(direction)
-                local i=session.cursor
-                repeat i=i+direction until i<=0 or i>=#session.value or
-                    not session.value:sub(i+1,i+1):match("[\128-\191]")
-                return math.max(0,math.min(#session.value,i))
-            end
-            local function move(i)
-                session.cursor,session.selected=i,false
-                redraw()
-            end
-            local function erase(direction)
-                if session.selected then
-                    session.value,session.cursor,session.selected="",0,false
-                else
-                    local edge=boundary(direction)
-                    local first,last=math.min(edge,session.cursor),math.max(edge,session.cursor)
-                    session.value=session.value:sub(1,first)..session.value:sub(last+1)
-                    session.cursor=first
-                end
-                changed()
+            local function insert(value) if typing.insert(session,value) then changed() end end
+            local function erase(direction,word) if typing.erase(session,direction,word) then changed() else render() end end
+            local function move(direction,word) typing.step(session,direction,word); render() end
+            local function place(at) typing.move(session,at); render() end
+            session.clear=function() if typing.clear(session) then changed() end end
+            local function paste() insert(mp.get_property("clipboard/text","")) end
+            local function copy()
+                if session.selected and session.value~="" then mp.set_property("clipboard/text",session.value) end
             end
             bind("any_unicode",function(event)
                 if event.event~="up" and event.key_text then insert(event.key_text) end
             end,{complex=true,repeatable=true})
-            bind("Ctrl+v",function() insert(mp.get_property("clipboard/text","")) end)
-            bind("Shift+INS",function() insert(mp.get_property("clipboard/text","")) end)
-            bind("Ctrl+a",function() session.selected=true; redraw() end)
-            bind("LEFT",function() move(session.selected and 0 or boundary(-1)) end,{repeatable=true})
-            bind("RIGHT",function() move(session.selected and #session.value or boundary(1)) end,{repeatable=true})
-            bind("HOME",function() move(0) end)
-            bind("END",function() move(#session.value) end)
-            bind("BS",function() erase(-1) end,{repeatable=true})
-            bind("DEL",function() erase(1) end,{repeatable=true})
+            bind("Ctrl+v",paste)
+            bind("Shift+INS",paste)
+            bind("Ctrl+c",copy)
+            bind("Ctrl+x",function() copy(); if session.selected then session.clear() end end)
+            bind("Ctrl+a",function() typing.select(session); render() end)
+            for name,direction in pairs({LEFT=-1,RIGHT=1}) do
+                bind(name,function() move(direction) end,{repeatable=true})
+                bind("Ctrl+"..name,function() move(direction,true) end,{repeatable=true})
+            end
+            bind("HOME",function() place(0) end)
+            bind("END",function() place(#session.value) end)
+            for name,direction in pairs({BS=-1,DEL=1}) do
+                bind(name,function() erase(direction) end,{repeatable=true})
+                bind("Ctrl+"..name,function() erase(direction,true) end,{repeatable=true})
+            end
             bind("ENTER",function() stop_edit(true) end)
             bind("ESC",function() if live then live("") end; stop_edit(false) end)
             if live then

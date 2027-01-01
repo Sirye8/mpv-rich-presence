@@ -122,6 +122,39 @@ local function verify()
     bindings.any_unicode({event="press",key_text="new"})
     bindings.ESC()
     assert(bindings.DOWN,"Cancel did not restore controls")
+    do  -- Keys and clicks inside the text box, and what is cut goes through the clipboard of mpv.
+        local kept,clipboard,set=nil,nil,mp.set_property
+        mp.set_property=function(name,value) if name=="clipboard/text" then clipboard=value end end
+        local function open(value) kept=nil; ui.text("Path",value,function(now) kept=now end) end
+        local function type_in(value) bindings.any_unicode({event="press",key_text=value}) end
+        local function expect(value,why) bindings.ENTER(); assert(kept==value,why..": "..tostring(kept)) end
+        open("one two  three"); bindings.END(); bindings["Ctrl+BS"](); type_in("3"); expect("one two  3","Ctrl+Backspace")
+        open("one two  three"); bindings.HOME(); bindings["Ctrl+DEL"](); type_in("1"); expect("1 two  three","Ctrl+Delete")
+        open("one two"); bindings.END(); bindings["Ctrl+LEFT"](); type_in("x"); bindings["Ctrl+RIGHT"](); type_in("y")
+        expect("one xtwoy","Ctrl+arrows")
+        open("日本語"); bindings.END(); bindings.LEFT(); bindings.BS(); expect("日語","Erasing a whole character")
+        open("keep this"); bindings["Ctrl+c"](); expect("keep this","Copying changed the text")
+        assert(clipboard=="keep this","Ctrl+C did not copy")
+        open("take this"); bindings["Ctrl+x"](); expect("","Ctrl+X left text")
+        assert(clipboard=="take this","Ctrl+X did not copy")
+        open("abc"); bindings.END(); bindings["Ctrl+a"](); type_in("z"); expect("z","Typing over a selection")
+        local function box()
+            for _,item in ipairs(ui.hits) do if item.editor then return item end end
+        end
+        local function click(at)
+            local item=box()
+            x,y=at(item)*height/paint_height,(item.y+item.b)/2*height/paint_height
+            ui.mouse_moved(nil,{x=x,y=y,hover=true}); mouse_bindings[3][3](); mouse_bindings[3][4]()
+        end
+        open("abc"); click(function(item) return item.x+4 end); type_in("x"); expect("xabc","A click at the start")
+        clock=clock+5
+        open("abc"); click(function(item) return item.r-60 end); type_in("x"); expect("abcx","A click after the text")
+        clock=clock+5
+        open("abc"); click(function(item) return item.x+4 end); clock=clock+.1; click(function(item) return item.x+4 end)
+        type_in("x"); expect("x","A double click")
+        open("abc"); click(function(item) return item.r-20 end); expect("","The clear button")
+        mp.set_property=set; ui.at_x,ui.at_y=nil,nil
+    end
     width,height=480,720
     ui.draw()
     assert(ui.text_columns()>30 and bounds[3]<width,"Narrow sheet exceeded the window")
@@ -381,6 +414,22 @@ local function verify()
 
     local full_value = "[SubsPlease] Youjo Senki S2 - 07 (1080p).mkv"
     local long_url = "https://example.com/"..string.rep("longsegment",300).."/end-of-link"
+    do  -- The text box comes to rest, and stops breathing once it is closed.
+        local boxed=sheet({sections={},animate=true,rows=function() return {{id="name",label="Name   was",run=function() end}} end,
+            refresh=function() end,closed=function() end})
+        boxed.show("Box"); settle()
+        local from,kept=#timers+1,nil
+        boxed.text("Name","was",function(value) kept=value end); settle()
+        bindings.any_unicode({event="press",key_text="New"}); settle()
+        bindings.any_unicode({event="press",key_text="er"}); bindings.BS(); settle()
+        assert(paint:find("New",1,true) and paint:find("\\p3}",1,true),"The typed text or its caret is missing")
+        assert(not paint:find("was",1,true),"Deleted text stayed on screen")
+        bindings.ENTER(); settle()
+        assert(kept=="Newe" and not paint:find("\\p3}",1,true),"The text box stayed after it was closed")
+        boxed.text("Name","was",function() end)
+        boxed.close(); settle()
+        for i=from,#timers do assert(timers[i].killed,"The text box left a timer running") end
+    end
     local text_panel=sheet({sections={},animate=true,rows=function() return {
         {id="details",label="Details   "..full_value,tip="Read-only value."},
         {id="link",label="Link   "..long_url,tip="Open in your default browser. TooltipEndMarker.",run=function() end,link=true},
