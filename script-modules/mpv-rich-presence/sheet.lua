@@ -202,14 +202,15 @@ return function(model)
 
     -- Hands a picture to mpv without waiting for it. Waiting costs a whole video frame.
     local sending,late=0
+    local function taken()
+        sending=sending-1
+        if sending==0 and late then local go_on=late; late=nil; go_on() end
+    end
     local function update(overlay)
         if not overlay.id or not mp.command_native_async then overlay:update(); return end
         sending=sending+1
         mp.command_native_async({name="osd-overlay",id=overlay.id,format=overlay.format,data=overlay.data,
-            res_x=math.floor(overlay.res_x),res_y=math.floor(overlay.res_y),z=overlay.z or 0},function()
-            sending=sending-1
-            if sending==0 and late then local go_on=late; late=nil; go_on() end
-        end)
+            res_x=math.floor(overlay.res_x),res_y=math.floor(overlay.res_y),z=overlay.z or 0},taken)
     end
     local function show_layers()
         local groups={}
@@ -219,6 +220,10 @@ return function(model)
                 if last and last.w==frame.w and last.h==frame.h then last[#last+1]=frame.text
                 else groups[#groups+1]={w=frame.w,h=frame.h,z=i+(model.compact and (model.layer or 10) or 0),frame.text} end
             end
+        end
+        if model.glass and mp.command_native_async then
+            sending=sending+1
+            if not model.glass(taken) then sending=sending-1 end
         end
         -- From the top down, so that a layer that moves to another picture is never missing in between.
         for i=#groups,1,-1 do
@@ -747,6 +752,8 @@ return function(model)
         return seed,kinds
     end
 
+    -- The inside of the panel while it grows or shrinks. What is in it ends there as well.
+    local edges
     local function draw_shell(open)
         local ass=assdraw.ass_new()
         local glow=motion.get("near")-1.6*motion.get("push")
@@ -760,6 +767,7 @@ return function(model)
         left,right=left+side-glow,right-side+glow
         top,bottom=top+tall*up-glow,bottom-tall*(1-up)+glow
         rounding=math.max(0,math.min(rounding,(right-left)/2,(bottom-top)/2))
+        edges=open<1 and not model.compact and {limit=1,left=left+4,right=right-4,view_top=top+1,view_bottom=bottom-1} or nil
         if not layout.glass then
             for i=1,3 do box(ass,left-i*2,top+5-i*2,right+i*2,bottom+5+i*2,"000000",.10*seen,rounding+i*2) end
         end
@@ -961,7 +969,8 @@ return function(model)
             draw_bar(ass,layout.scroll,layout.right-4,.13,(drag and 1 or .8)*shell)
             text[#text+1]=ass.text
         end
-        paint("body",table.concat(text,"\n"))
+        text=table.concat(text,"\n")
+        paint("body",edges and cut(text,edges) or text)
 
         local ass=assdraw.ass_new()
         for _,item in ipairs(layout.rows) do
@@ -986,7 +995,8 @@ return function(model)
             for _,item in ipairs(group) do if moving[item] then draw_item(on,group,item) end end
         end
         local inside=cut(ass.text,layout)
-        paint("glow",inside..(inside~="" and still.text~="" and "\n" or "")..still.text)
+        inside=inside..(inside~="" and still.text~="" and "\n" or "")..still.text
+        paint("glow",edges and cut(inside,edges) or inside)
         ass=assdraw.ass_new()
         for _,group in ipairs(carry and carry.moving and {layout.rows,layout.cells} or {}) do
             for _,item in ipairs(group) do
@@ -1048,8 +1058,9 @@ return function(model)
         if not ui.open and not motion.active("shell") and not (ui.leaving and motion.get("shell")>0) then
             if ui.leaving then hide_images() end
             ui.leaving=nil
-            remove_overlay()
+            -- The blur faded out with the panel. It goes first, so that it is never there alone.
             if model.backdrop then model.backdrop() end
+            remove_overlay()
             layout=nil
             motion.finish()
         else
@@ -1293,11 +1304,11 @@ return function(model)
         if not ui.leaving then hide_images() end
         if not motion.active("shell") and not ui.leaving then
             stop_animation()
+            -- The blur faded out with the panel. It goes first, so that it is never there alone.
+            if model.backdrop then model.backdrop() end
             remove_overlay()
             layout=nil
             motion.reset()
-            -- The blur stays behind the panel while it fades out, then goes with it.
-            if model.backdrop then model.backdrop() end
         end
     end
 
@@ -1497,6 +1508,7 @@ return function(model)
             if small then lines[1]=small.text end
             if model.compact and model.footer and model.footer() then lines[#lines+1]=model.footer().." · Esc" end
             local frame=table.concat(lines,"\n")
+            if not ui.terminal then ui.old_term=mp.get_property("term-status-msg","") end
             if frame~=last_terminal then mp.set_property("term-status-msg",frame); last_terminal=frame end
             ui.terminal=true
             return
@@ -2681,7 +2693,6 @@ return function(model)
             return
         end
         if toast_timer then toast_timer:kill(); toast_timer=nil; remove_overlay() end
-        ui.old_term=mp.get_property("term-status-msg","")
         ui.terminal,last_terminal=false,nil
         ui.open,ui.hidden,ui.from=true,nil,from
         page=page or back and ui.page or model.resume and model.resume() and ui.resume or nil

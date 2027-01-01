@@ -2,8 +2,9 @@
 return function(options, modules, utils)
     local pace=options.pace
     local get=pace and pace.get or function(name) return mp.get_property_native(name) end
-    local send=pace and pace.send or function(command,failed)
+    local send=pace and pace.send or function(command,failed,done)
         if not mp.commandv(unpack(command)) and failed then failed() end
+        if done then done() end
     end
     -- mpv names a shader's options after its file, without the extension.
     local shaders={blur={file=utils.join_path(modules,"panel-blur.glsl"),prefix="panel-blur/"},
@@ -12,7 +13,7 @@ return function(options, modules, utils)
     local shape={"left","top","right","bottom","radius","shadow"}
     local slots={panel="rp_",pill="rp2_",pick="rp3_",tip="rp4_"}
     local methods={classic=0,gaussian=1,box=2,["frosted-light"]=3}
-    local active,geometry=nil,nil
+    local active,geometry,waiting_glass=nil,nil,nil
     local areas,owners={},{}
     local function forget_options()
         if active then return end
@@ -28,11 +29,19 @@ return function(options, modules, utils)
     local function stop_blur(now)
         if not active then return end
         send({"change-list","glsl-shaders","remove",active.file})
-        active,geometry=nil,nil
+        active,geometry,waiting_glass=nil,nil,nil
         if now then forget_options() else mp.add_timeout(.5,forget_options) end
     end
     -- Blur needs mpv's gpu-next output. Without it a see-through theme has to be darker to stay readable.
     options.blur_works=function() return get("current-vo")=="gpu-next" end
+    -- The glass has to change in the same frame as what is drawn on it, so it is only sent together with that.
+    -- True when there was something to send.
+    options.glass=function(done)
+        local go=waiting_glass
+        waiting_glass=nil
+        if go then go(done) end
+        return go~=nil
+    end
     options.backdrop=function(bounds,radius,enabled,strength,method,shadow,slot,owner)
         slot=slot or "panel"
         local d=get("osd-dimensions") or {}
@@ -63,10 +72,23 @@ return function(options, modules, utils)
         local list={}
         for name,value in pairs(values) do list[#list+1]=shader.prefix..name.."="..value end
         geometry=key
-        send({"change-list","glsl-shader-opts","add",table.concat(list,",")},function() geometry=nil end)
-        if not active then
-            active=shader
-            send({"change-list","glsl-shaders","append",shader.file},function() active,geometry=nil,nil end)
+        if not waiting_glass then mp.add_timeout(0,function() options.glass() end) end
+        waiting_glass=function(done)
+            send({"change-list","glsl-shader-opts","add",table.concat(list,",")},function() geometry=nil end,done)
+            if not active then
+                active=shader
+                send({"change-list","glsl-shaders","append",shader.file},function() active,geometry=nil,nil end)
+            end
+        end
+    end
+
+    if pace and options.panel_blur~=false then
+        -- Every place in the shader is empty by default, so nothing shows.
+        pace.rehearse=function()
+            if active or not options.blur_works() then return end
+            active=shaders.frost
+            send({"change-list","glsl-shaders","append",active.file},function() active=nil end)
+            mp.add_timeout(.3,function() if not next(areas) then stop_blur() end end)
         end
     end
 

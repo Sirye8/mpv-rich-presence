@@ -91,12 +91,14 @@ float outside(vec2 p, vec4 box, float radius) {
 
 vec4 hook() {
     vec2 p = HOOKED_pos * HOOKED_size;
-    float edge = min(min(min(outside(p, vec4(rp_left, rp_top, rp_right, rp_bottom), rp_radius),
-        outside(p, vec4(rp2_left, rp2_top, rp2_right, rp2_bottom), rp2_radius)),
-        outside(p, vec4(rp3_left, rp3_top, rp3_right, rp3_bottom), rp3_radius)),
-        outside(p, vec4(rp4_left, rp4_top, rp4_right, rp4_bottom), rp4_radius));
+    // How much of the blur shows here. It fades with the panel.
+    float cover = 0.0;
+    cover = max(cover, rp_shadow * smoothstep(0.0, 2.0, -outside(p, vec4(rp_left, rp_top, rp_right, rp_bottom), rp_radius)));
+    cover = max(cover, rp2_shadow * smoothstep(0.0, 2.0, -outside(p, vec4(rp2_left, rp2_top, rp2_right, rp2_bottom), rp2_radius)));
+    cover = max(cover, rp3_shadow * smoothstep(0.0, 2.0, -outside(p, vec4(rp3_left, rp3_top, rp3_right, rp3_bottom), rp3_radius)));
+    cover = max(cover, rp4_shadow * smoothstep(0.0, 2.0, -outside(p, vec4(rp4_left, rp4_top, rp4_right, rp4_bottom), rp4_radius)));
     vec4 original = HOOKED_tex(HOOKED_pos);
-    if (edge >= 0.0)
+    if (cover <= 0.0)
         return original;
 
     // Samples spread over a disk along a golden-angle spiral. A fixed grid stretched to a large
@@ -113,5 +115,5 @@ vec4 hook() {
         total += weight;
     }
     effect /= total;
-    return mix(original, effect, smoothstep(0.0, 2.0, -edge));
+    return mix(original, effect, cover);
 }

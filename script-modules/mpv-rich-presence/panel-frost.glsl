@@ -144,28 +144,29 @@ float shade(vec2 p, vec4 box, float radius, float strength) {
 vec4 hook() {
     vec2 p = HOOKED_pos * HOOKED_size;
     vec4 original = HOOKED_tex(HOOKED_pos);
-    float edge = 1e6;
+    // How much of the blur shows here. It fades with the panel, like the shadow.
+    float cover = 0.0;
     if (rp_radius > 0.0) {
         vec4 box = vec4(rp_left, rp_top, rp_right, rp_bottom);
-        edge = outside(p, box, rp_radius);
+        cover = max(cover, rp_shadow * smoothstep(0.0, 1.5, -outside(p, box, rp_radius)));
         original.rgb *= shade(p, box, rp_radius, rp_shadow);
     }
     if (rp2_radius > 0.0) {
         vec4 box = vec4(rp2_left, rp2_top, rp2_right, rp2_bottom);
-        edge = min(edge, outside(p, box, rp2_radius));
+        cover = max(cover, rp2_shadow * smoothstep(0.0, 1.5, -outside(p, box, rp2_radius)));
         original.rgb *= shade(p, box, rp2_radius, rp2_shadow);
     }
     if (rp3_radius > 0.0) {
         vec4 box = vec4(rp3_left, rp3_top, rp3_right, rp3_bottom);
-        edge = min(edge, outside(p, box, rp3_radius));
+        cover = max(cover, rp3_shadow * smoothstep(0.0, 1.5, -outside(p, box, rp3_radius)));
         original.rgb *= shade(p, box, rp3_radius, rp3_shadow);
     }
     if (rp4_radius > 0.0) {
         vec4 box = vec4(rp4_left, rp4_top, rp4_right, rp4_bottom);
-        edge = min(edge, outside(p, box, rp4_radius));
+        cover = max(cover, rp4_shadow * smoothstep(0.0, 1.5, -outside(p, box, rp4_radius)));
         original.rgb *= shade(p, box, rp4_radius, rp4_shadow);
     }
-    if (edge >= 0.0)
+    if (cover <= 0.0)
         return original;
     vec4 sum = vec4(0.0);
     float total = 0.0;
@@ -183,5 +184,5 @@ vec4 hook() {
         glass.rgb = mix(glass.rgb, vec3(1.0), 0.45 * smoothstep(0.6, 0.0, light));
     else
         glass.rgb *= mix(1.0, 0.8, smoothstep(0.5, 1.0, light));
-    return mix(original, glass, smoothstep(0.0, 1.5, -edge));
+    return mix(original, glass, cover);
 }
