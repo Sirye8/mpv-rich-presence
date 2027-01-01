@@ -428,15 +428,18 @@ return function(model)
         frames[name]={w=w,h=h,text=text}
     end
 
-    -- The first picture is made while mpv starts, so that the first opening doesn't wait for the fonts.
+    -- The first pictures are made while mpv starts, so that the first opening doesn't wait for the fonts. mpv reads
+    -- them again for every layer, and holds the film meanwhile: the panel, a tooltip, a message and a prompt.
     if model.pace and model.animate~=false and not warm then
         warm=true
-        local first=mp.create_osd_overlay("ass-events")
-        for _,text in ipairs({"{\\alpha&HFF&}.",""}) do
-            first.res_x,first.res_y,first.data=1280,720,text
-            update(first)
+        for i=1,4 do
+            local first=mp.create_osd_overlay("ass-events")
+            for _,text in ipairs({"{\\alpha&HFF&}.",""}) do
+                first.res_x,first.res_y,first.data=1280,720,text
+                update(first)
+            end
+            spare[i]=first
         end
-        spare[1]=first
     end
 
     -- Things that lift under the pointer. A little of the pointer's own position is added, so they

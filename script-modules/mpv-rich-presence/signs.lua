@@ -210,7 +210,7 @@ return function(options,refresh)
         overlay.res_x,overlay.res_y,overlay.data,overlay.z=d and d.w or 0,d and d.h or 0,text,options.link and options.link.layer() or 0
         shown=text
         if mp.command_native_async and overlay.id then
-            mp.command_native_async({name="osd-overlay",id=overlay.id,format=text=="" and "none" or "ass-events",data=text,
+            mp.command_native_async({name="osd-overlay",id=overlay.id,format="ass-events",data=text,
                 res_x=overlay.res_x,res_y=overlay.res_y,z=overlay.z},function() end)
         else overlay:update() end
     end

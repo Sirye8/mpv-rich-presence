@@ -156,10 +156,11 @@ return function(options, modules, utils)
     if pace and options.panel_blur~=false then
         -- Every place in the shader is empty by default, so nothing shows.
         pace.rehearse=function()
-            if active or not options.blur_works() then return end
+            if active or not options.blur_works() then return false end
             active=options.link and options.link.present() and shaders.glass or shaders.frost
             send({"change-list","glsl-shaders","append",active.file},function() active=nil end)
             mp.add_timeout(.3,function() if not next(areas) then stop_blur() end end)
+            return true
         end
     end
 
