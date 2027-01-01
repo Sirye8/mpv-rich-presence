@@ -3,7 +3,6 @@
 local real=mp
 local function run()
     mp={msg=real.msg}
-    local ffi=require("ffi")
     local now,timers,watched,events,asked,drawn=100,{},{},{},{},nil
     mp.get_time=function() return now end
     mp.add_timeout=function(seconds,fn)
@@ -41,13 +40,12 @@ local function run()
     -- A film in one colour, with a white sign in it.
     local W,H=640,360
     local function picture(sign,r,g,b)
-        local data=ffi.new("uint8_t[?]",W*H*4)
-        for y=0,H-1 do for x=0,W-1 do
-            local at=(y*W+x)*4
-            local white=sign and x>=sign[1] and x<sign[3] and y>=sign[2] and y<sign[4]
-            data[at],data[at+1],data[at+2]=white and 255 or b,white and 255 or g,white and 255 or r
-        end end
-        return {w=W,h=H,stride=W*4,format="bgr0",data=ffi.string(data,W*H*4)}
+        local plain,white=string.char(b,g,r,0),string.char(255,255,255,0)
+        local empty=plain:rep(W)
+        local crossed=sign and plain:rep(sign[1])..white:rep(sign[3]-sign[1])..plain:rep(W-sign[3])
+        local lines={}
+        for y=0,H-1 do lines[#lines+1]=sign and y>=sign[2] and y<sign[4] and crossed or empty end
+        return {w=W,h=H,stride=W*4,format="bgr0",data=table.concat(lines)}
     end
     local function answer(sign,film_only)
         if film_only then
@@ -189,6 +187,14 @@ local function run()
 end
 
 local ok,err=pcall(run)
+-- Once more with the plain Lua that mpv has on some systems.
+if ok and pcall(require,"ffi") then
+    local loaded,preload=package.loaded.ffi,package.preload.ffi
+    package.loaded.ffi,package.preload.ffi=nil,function() error("plain Lua") end
+    mp=real
+    ok,err=pcall(run)
+    package.loaded.ffi,package.preload.ffi=loaded,preload
+end
 mp=real
 if not ok then mp.msg.error(err) end
 mp.add_timeout(.15,function() mp.commandv("quit",ok and "0" or "1") end)

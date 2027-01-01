@@ -8,7 +8,10 @@ return function(options,refresh)
     local has_ffi,ffi=pcall(require,"ffi")
     local assdraw=require "mp.assdraw"
     local floor,max,min=math.floor,math.max,math.min
-    local ROWS,FINE=26,8 -- rows of patches in the height of the film, and looks per patch in each direction
+    local ROWS,FINE=26,has_ffi and 8 or 4 -- rows of patches in the height of the film, and looks per patch in each direction
+    -- mpv comes with plain Lua on some systems, which reads a picture more slowly. Fewer looks make up for that.
+    local pixel=has_ffi and function(data,at) return data[at],data[at+1],data[at+2] end
+        or function(data,at) return data:byte(at+1,at+3) end
     local FADE=.16
     local areas,on,style=nil,false,{}
     local seen={} -- what mpv says about the subtitles
@@ -54,7 +57,8 @@ return function(options,refresh)
         local rows=ROWS
         local cols=max(4,floor(rows*without.w/without.h+.5))
         if not with and hit_cols~=cols then hit=nil end
-        local film,both=ffi.cast("const uint8_t*",without.data),with and ffi.cast("const uint8_t*",with.data)
+        local film,both=without.data,with and with.data
+        if has_ffi then film,both=ffi.cast("const uint8_t*",film),both and ffi.cast("const uint8_t*",both) end
         local mean={cols=cols,rows=rows}
         if with then hit,hit_cols={},cols end
         for row=0,rows-1 do
@@ -65,11 +69,11 @@ return function(options,refresh)
                     for i=0,FINE-1 do
                         local x=4*floor((col+(i+.5)/FINE)*without.w/cols)
                         local p=y*without.stride+x
-                        local b1,g1,r1=film[p],film[p+1],film[p+2]
+                        local b1,g1,r1=pixel(film,p)
                         blue,green,red=blue+b1,green+g1,red+r1
                         if both then
-                            local q=y*with.stride+x
-                            if math.abs(b1-both[q])+math.abs(g1-both[q+1])+math.abs(r1-both[q+2])>36 then differs=true end
+                            local b2,g2,r2=pixel(both,y*with.stride+x)
+                            if math.abs(b1-b2)+math.abs(g1-g2)+math.abs(r1-r2)>36 then differs=true end
                         end
                     end
                 end
@@ -361,7 +365,7 @@ return function(options,refresh)
     -- Where there is glass now, in pixels of the film area. Nil when there is none. Depth is that of the shadow in
     -- the frosted shader. True when the shadow is drawn here.
     function M.place(list,depth,light,same)
-        if not has_ffi or not mp.command_native_async or not list or not next(list) then
+        if not mp.command_native_async or not list or not next(list) then
             if not on then return end
             on,areas,grid,hit,shaded,seeking,film_colours,guessed=false,nil,nil,nil,false,false,nil,false
             if wait then wait:kill(); wait=nil end
