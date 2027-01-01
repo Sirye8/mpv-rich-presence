@@ -2,6 +2,16 @@
 
 Every change, version by version. The [release notes](https://github.com/Sirye8/mpv-rich-presence/releases) only cover the highlights. Releases before v2.10 are described on their release pages.
 
+## Unreleased
+
+### Panel
+
+- The panel, prompts and messages move at the refresh rate of your screen while a video plays. Before, mpv drew them only with a new video frame, which is 24 times a second for most films. While one of them is open, mpv now repeats each video frame to match the screen, whatever its rate, and stops shortly after the last one closes. The video keeps its speed and stays in sync, and hardware decoding stays on. If the graphics card can't keep up, the rate is lowered.
+- The wheel, touchpad and scrollbar move the page smoothly instead of jumping from row to row. The same goes for dropdowns and long tooltips.
+- Pages with many covers scroll smoothly. Covers just outside the view are loaded before you reach them.
+- The panel opens faster after the first time. mpv used to load every font in your `fonts` folder again on each opening.
+- After a short wait, an animation goes on from where it was instead of skipping ahead.
+
 ## v3.0
 
 ### New

@@ -53,7 +53,7 @@ The pencil at the top opens **Edit home page**. Drag anything to move it, or cli
 
 **Changes are saved right away.** A small message says what was saved and has an **Undo** button. Ctrl+Z in the panel does the same, up to 40 steps back. Deleting saved data and sending something to your anime list still ask first.
 
-Up and Down move between the rows you can use, Enter selects, and Left and Right change a choice. On other rows, Left or Backspace goes back. Tab jumps to the next group. Escape goes back, and on the home page it closes the panel. Stop on a row for a moment and its help appears, the same as on hover. The wheel and touchpad scroll without moving the selection. If a tooltip has more text, the wheel scrolls the tooltip. Click a row marked ↗ to open its link.
+Up and Down move between the rows you can use, Enter selects, and Left and Right change a choice. On other rows, Left or Backspace goes back. Tab jumps to the next group. Escape goes back, and on the home page it closes the panel. Stop on a row for a moment and its help appears, the same as on hover. The wheel and touchpad scroll without moving the selection, and you can drag the scrollbar. If a tooltip has more text, the wheel scrolls the tooltip. Click a row marked ↗ to open its link.
 
 | Page | Use it to |
 | --- | --- |
@@ -119,6 +119,8 @@ Everything here is under **Panel look**, on the home page or in **Appearance**. 
 **Opacity and blur.** Opacity goes from 40 to 100%, blur strength from 2 to 32 pixels. The video behind the panel blurs on `vo=gpu-next`. Other outputs keep the transparency, and the glass themes get a darker tint there. **Frosted** gives the softest blur for the least GPU work. **Classic**, **Gaussian** and **Box** are the older filters. Changing a color, the opacity or the blur turns the theme into **Custom**. **Restore panel theme defaults** goes back to Frosted glass.
 
 **Motion.** **Springy** (the default) bounces a little, **Calm** moves without bouncing and **Off** changes everything at once. **Speed** is relaxed, normal or fast. **Rise under the pointer** lifts buttons you point at. **Magnetic** pulls a dragged panel to the edges and the middle of the window. `menu_animations=no` in the conf turns all motion off.
+
+mpv normally draws the panel only when the video has a new frame. To keep it smooth during playback, mpv repeats video frames at the refresh rate of your screen while the panel, a prompt or a message is open. You may see a filter named `rich-presence-pace` in mpv's statistics during that time. It's removed again within a second of closing, and you don't need to change anything in `mpv.conf`. This uses more of the graphics card while it runs, so the rate goes down if yours can't keep up. With motion off, or with a `video-sync` mode that already follows the screen, it isn't used.
 
 **Size and place.** Drag the panel by its title and resize it at any edge or corner. Ctrl with the mouse wheel zooms from 60 to 200%. Double-click the title to reset the place, or an edge to reset the size. **Density → Compact** fits more rows on screen.
 
@@ -439,7 +441,7 @@ Edit `script-opts/rich-presence.conf` in your mpv config directory and restart m
 | `menu_key` | `Alt+p` | Shortcut that opens the panel. Use an mpv key name. |
 | `pick_key` | `Alt+i` | Shortcut that opens the list of titles for the current file. |
 | `menu_scale` | `1` | Positive size multiplier for the panel and Ask popup. For example, `0.9` is smaller and `1.2` is larger, subject to available window space. |
-| `menu_animations` | `yes` | Enables motion in the panel and the prompts. Set `no` to turn all of it off. **Panel look → Motion** has the finer choices. |
+| `menu_animations` | `yes` | Enables motion in the panel and the prompts. Set `no` to turn all of it off, including the repeated video frames that keep it smooth. **Panel look → Motion** has the finer choices. |
 | `panel_blur` | `yes` | Blurs video behind the main panel on `vo=gpu-next`. Set `no` to keep only translucency. |
 | `catalog_cache_hours` | `24` | Successful AniList and TV catalog disk-cache lifetime, from 0 to 168 hours. Zero disables disk reuse for these catalog responses. The in-memory AniList cache and other provider caches still apply. |
 | `panel_position` | `top-left` | Choose `top-left`, `top-center`, `top-right`, `bottom-left`, `bottom-center` or `bottom-right`. The panel's **Config** option uses this setting. A place you dragged the panel to comes first. |
