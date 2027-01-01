@@ -184,6 +184,42 @@ local function run()
     pass(5)
     asked={}
     assert(drawn=="" and not next(watched) and not next(events),"Something was left behind after the panel closed")
+
+    -- With the subtitles read ahead, the film is photographed and covered before the sign starts.
+    local function line(from,style,words) return "Dialogue: 0,"..from..",0:59:00.00,"..style..",,0,0,0,,"..words.."\r\n" end
+    local file="[Events]\r\n"..line("0:01:10.00","Signs","{\\pos(1,1)}Gate")..line("0:01:05.00","Talk","Hello")
+        ..line("0:01:10.04","Signs","{\\pos(2,2)}Gate")..line("0:02:00.00","Top","{\\an8}"..("x"):rep(900))
+    local props={["current-tracks/sub"]={codec="ass",["ff-index"]=2},path="D:\\film.mkv",["working-directory"]="D:\\",["time-pos"]=60,speed=1}
+    mp.get_property_native=function(name) return props[name] end
+    mp.get_property=mp.get_property_native; mp.get_property_number=mp.get_property_native
+    mp.abort_async_command=function() end
+    local plain,ran=mp.command_native_async,nil
+    mp.command_native_async=function(command,fn)
+        if command.name=="subprocess" then ran=command; fn(true,{status=0,stdout=file}) else plain(command,fn) end
+        return 1
+    end
+    signs=dofile(os.getenv("MPVRP_MODULES").."/signs.lua")({})
+    signs.place(panel,false,false,false)
+    say("osd-dimensions",{w=1280,h=800,ml=0,mr=0,mt=40,mb=40})
+    say("current-tracks/sub/codec","ass"); say("sid",1); say("sub-visibility",true); say("pause",false)
+    pass(.5)
+    assert(ran and ran.args[1]=="ffmpeg" and ran.args[8]=="0:2","The subtitles were not read ahead")
+    for _=1,5 do pass(1.8); rest() end -- 9.5 seconds, and the sign comes after 10
+    assert(drawn=="" or not drawn,"Something was covered too early")
+    pass(.3); rest()
+    local all=#places()
+    assert(all>100,"The sign was not expected")
+    say("sub-text/ass-full","Dialogue: 0,0:01:10.00,0:59:00.00,Signs,,0,0,0,,{\\pos(1,1)}Gate"); say("sub-text","Gate")
+    answer({100,100,200,130}); pass(.3)
+    assert(#places()>0 and #places()<all/2,"The cover did not shrink to the sign")
+    say("sub-text",""); pass(1)
+    -- One that was announced and does not come gives the glass back, and no file from the internet is read twice.
+    props["time-pos"]=119.5; events.seek(); events["playback-restart"](); rest(); pass(.3); rest()
+    assert(#places()>40); pass(1); rest(); assert(drawn=="","The glass did not come back")
+    signs.place(); ran=nil; asked={}
+    props.path="https://example.com/film.mkv"; signs.place(panel,false,false,false); say("sid",1)
+    assert(not ran,"A stream was read twice")
+    signs.place(); pass(5); asked={}
 end
 
 local ok,err=pcall(run)

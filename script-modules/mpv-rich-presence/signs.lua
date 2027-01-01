@@ -25,6 +25,9 @@ return function(options,refresh)
     -- The colours of the film, kept ready while the panel is open. A sign is covered with them the moment it starts,
     -- and a moment later it is known where exactly it is. Guessed: that moment isn't over yet.
     local film_colours,guessed=nil,false
+    -- Until when a sign that was announced may still come.
+    local AHEAD=.25
+    local ahead,expected,alarm
     local habits={} -- per style of the subtitles: where its lines were behind the panel, and how often they weren't
     local overlay,shown,drawn_for
     local shaded=false -- whether the shadow of the panel is drawn here
@@ -261,10 +264,10 @@ return function(options,refresh)
         return list
     end
     -- Covers what a new line probably covers. Signs can be anywhere, other lines mostly where the last ones were.
-    local function guess()
+    local function guess(announced)
         if not film_colours or guessed then return end
         local cols,rows=film_colours.cols,film_colours.rows
-        local near,everywhere,places=behind(cols,rows),false,{}
+        local near,everywhere,places=behind(cols,rows),announced==true,{}
         for name,kind in pairs(lines()) do
             local habit=habits[name]
             if kind=="sign" and (not habit or habit.missed<2) then everywhere=true end
@@ -297,6 +300,7 @@ return function(options,refresh)
     look=function()
         if not on or seeking then return end
         local line=playing_line()
+        if not line and expected then return end
         if not line then
             clear()
             if not (seen.styled or seen.pictures) then return end
@@ -323,7 +327,7 @@ return function(options,refresh)
                 busy,took=false,mp.get_time()-began
                 if not on or seeking then return end
                 local good=shots[1] and shots[#wanted] and study(shots[1],shots[2])
-                if not playing_line() then clear()
+                if not playing_line() then if not expected then clear() end
                 elseif good and hit and not (fresh and #wanted==1) then
                     local cells,cols,rows=patches(beside_hit)
                     local now=grid and grid.cells or {}
@@ -339,6 +343,33 @@ return function(options,refresh)
             end)
         end
     end
+
+    -- Shortly before a sign starts, everything behind the panel is covered in the colours it has then.
+    local function plan()
+        if alarm then alarm:kill(); alarm=nil end
+        if expected then expected:kill(); expected=nil; if not playing_line() then clear() end end
+        if not on or not ahead or seeking or seen.pause==true or seen["sub-visibility"]==false then return end
+        local time,speed=mp.get_property_number("time-pos"),mp.get_property_number("speed") or 1
+        if not time or (mp.get_property_number("sub-speed") or 1)~=1 then return end
+        time=time-(mp.get_property_number("sub-delay") or 0)
+        local start,names=ahead.next(time+.05)
+        if not start then return end
+        local left=(start-time)/speed
+        alarm=mp.add_timeout(math.max(0,left-AHEAD),function()
+            alarm=nil
+            local comes=false
+            for name in pairs(names) do local habit=habits[name.."*"]; comes=comes or not habit or habit.missed<2 end
+            -- Afterwards the next one. A sign that did not come gives the glass back.
+            expected=mp.add_timeout(math.min(left,AHEAD)+.15,function() expected=nil; if not playing_line() then clear() end; plan() end)
+            if not comes then return end
+            mp.command_native_async({name="screenshot-raw",flags="video",format="bgr0"},function(ok,shot)
+                if on and expected and not seeking and ok and type(shot)=="table" and shot.data and study(shot) then
+                    guessed=false; guess(true)
+                end
+            end)
+        end)
+    end
+    if mp.get_property_native then ahead=dofile((debug.getinfo(1,"S").source:sub(2):gsub("[^/\\]+$","ahead.lua")))(plan) end
 
     local watched={"sub-text/ass-full","sub-text","sub-start","sub-visibility","sid","current-tracks/sub/codec","pause","osd-dimensions"}
     local function changed(name,value)
@@ -356,11 +387,16 @@ return function(options,refresh)
             end
             seen[name]=value
         end
+        if ahead and (name=="sid" or name=="current-tracks/sub/codec") then ahead.read(); plan()
+        elseif ahead and (name=="pause" or name=="sub-visibility") then plan() end
         if name=="osd-dimensions" then draw() elseif name~="sub-text/ass-full" then look() end
     end
     -- A sign stays covered until mpv is at the new place.
-    local function seek() seeking=true end
-    local function seeked() seeking,fresh,guessed,last=false,true,false,-9; look() end
+    local function seek() seeking=true; if alarm then alarm:kill(); alarm=nil end end
+    local function seeked() seeking,fresh,guessed,last=false,true,false,-9
+        if ahead then ahead.read(); plan() end
+        look()
+    end
 
     -- Where there is glass now, in pixels of the film area. Nil when there is none. Depth is that of the shadow in
     -- the frosted shader. True when the shadow is drawn here.
@@ -369,6 +405,8 @@ return function(options,refresh)
             if not on then return end
             on,areas,grid,hit,shaded,seeking,film_colours,guessed=false,nil,nil,nil,false,false,nil,false
             if wait then wait:kill(); wait=nil end
+            if alarm then alarm:kill(); alarm=nil end
+            if expected then expected:kill(); expected=nil end
             if ticking then ticking:kill(); ticking=nil end
             mp.unobserve_property(changed)
             mp.unregister_event(seeked); mp.unregister_event(seek)

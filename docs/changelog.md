@@ -12,7 +12,7 @@ Every change, version by version. The [release notes](https://github.com/Sirye8/
 - New text boxes, for the searches and everywhere else you type. Letters rise into place, deleted text fades out, and the cursor glides along. They can be used with the mouse too, and take the usual keys for moving and erasing by word, copying and cutting. Long text scrolls along with the cursor.
 - The panel keeps its content visible while it changes size during a search. Before, it blinked.
 - Screenshots saved while the panel is open no longer have a blurred box in them. **Ctrl+s**, which saves the window as you see it, still includes the panel.
-- Subtitles and signs behind the panel are blurred along with the video. Before, they showed through sharply and made the panel hard to read. A sign is covered from the moment it appears.
+- Subtitles and signs behind the panel are blurred along with the video. Before, they showed through sharply and made the panel hard to read. A sign is covered from the moment it appears. To know when that is, mpv reads the subtitles of a local file once, which needs `ffmpeg` if they are inside the video file. Without it a sign can show for an instant.
 - With a busy processor the panel stutters less. Windows gives mpv a slightly higher priority while the panel, a prompt or a message is open.
 - **Set video shaders aside** under **Panel look**, off by default. Heavy video shaders keep the panel below the refresh rate of your screen, for example on 4K video. With this on they pause while the panel is open, and the video can look slightly softer until it closes.
 - The drawn Discord card also shows when there is no room beside the panel, below the rows. **Card preview size** under **Panel look** makes it smaller or larger.
