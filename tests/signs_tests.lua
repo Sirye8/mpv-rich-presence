@@ -220,6 +220,13 @@ local function run()
     -- One that was announced and does not come gives the glass back, and no file from the internet is read twice.
     props["time-pos"]=119.5; events.seek(); events["playback-restart"](); rest(); pass(.3); rest()
     assert(#places()>40); pass(1); rest(); assert(drawn=="","The glass did not come back")
+    -- Stretched subtitles are foreseen too: with these, the sign at 70 seconds starts at 106 of the film.
+    props["sub-speed"],props["sub-delay"]=1.5,1; props["time-pos"]=104
+    events.seek(); events["playback-restart"](); rest(); pass(1.5); rest()
+    assert(drawn=="" or not drawn,"A stretched sign was covered too early")
+    pass(.35); rest()
+    assert(#places()>40,"A stretched sign was not expected")
+    props["sub-speed"],props["sub-delay"]=nil,nil
     signs.place(); ran=nil; asked={}
     props.path="https://example.com/film.mkv"; signs.place(panel,false,false,false); say("sid",1)
     assert(not ran,"A stream was read twice")

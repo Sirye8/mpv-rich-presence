@@ -361,11 +361,13 @@ return function(options,refresh)
         if expected then expected:kill(); expected=nil; if not playing_line() then clear() end end
         if not on or not ahead or seeking or seen.pause==true or seen["sub-visibility"]==false then return end
         local time,speed=mp.get_property_number("time-pos"),mp.get_property_number("speed") or 1
-        if not time or (mp.get_property_number("sub-speed") or 1)~=1 then return end
-        time=time-(mp.get_property_number("sub-delay") or 0)
+        local stretch=mp.get_property_number("sub-speed") or 1
+        if not time or stretch<=0 then return end
+        -- The time in the subtitle file, which runs slower or faster than the film when it was stretched.
+        time=(time-(mp.get_property_number("sub-delay") or 0))/stretch
         local start,names=ahead.next(time+.05)
         if not start then return end
-        local left=(start-time)/speed
+        local left=(start-time)*stretch/speed
         alarm=mp.add_timeout(math.max(0,left-AHEAD),function()
             alarm=nil
             local comes=false
