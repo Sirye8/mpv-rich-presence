@@ -131,6 +131,16 @@ mpv normally draws the panel only when the video has a new frame. To keep it smo
 
 ![The home page in the High contrast theme](../screenshots/panel-high-contrast.png)
 
+### Together with mpv-aura-osd
+
+If [mpv-aura-osd](https://github.com/Sirye8/mpv-aura-osd) runs in the same mpv, the two work together without any setup. Each works the same as before without the other, and nothing about the link shows then.
+
+- The panel and the prompts take Aura's colors, glass, font and motion, and change along with it. To keep your own theme, turn off **Follow Aura's look** under **Panel look**. The size of the panel always stays yours.
+- Aura gets the title, episode and cover of what's playing, so it doesn't have to look them up again. In a private session, and for a file or folder you hide or exclude, it only learns that the file is private. With Discord sharing off and no tracking either, nothing is looked up, so Aura gets no title.
+- When you open a page from Aura's menu, going back from it returns there.
+
+The covers Aura shows are saved in `scripts/mpv-rich-presence/covers`. The newest 200 are kept, and clearing all caches or **Reset everything** removes them.
+
 ## Recognize media
 
 For videos, **Automatic** compares anime on AniList with films and shows, and scores every title on what is known about the file: how well the name fits, the year, the length, the season and episode, and how well known the title is. The best one is used. A name can have a few wrong letters, missing spaces or a different spelling and still be found. For anime, sequels and split seasons are followed to the right entry, so `Show - 28` can become episode 3 of its second season.
@@ -461,4 +471,4 @@ Keep provider overrides in your local config. Use the browser sign-in flow for A
 
 Appearance templates support `{title}`, `{artist}`, `{album}`, `{episode}`, `{original}`, `{group}`, `{channel}`, `{details}`, `{state}` and `{year}`. Separate optional pieces with a vertical bar, for example `{artist}|{title}`. A piece is skipped when its fields are missing. Editing a template or button label in the panel opens a text page with **Insert placeholder**, which lists only the fields the selected media layout can fill, and a **Check** row that flags unknown placeholders before you keep the text. Braces inside a title or artist name stay as written. Discord needs at least two characters in a text line, so shorter lines are left off the card.
 
-To toggle the card with a key, add a line such as `D script-message-to rich_presence toggle` to `input.conf`. The same target also accepts `on`, `off`, `application_id <id>`, `folder_filter_mode <mode>`, `folder_list <paths>` and `pause_timeout <seconds>`.
+Other scripts can read what is playing from the mpv property `user-data/mpv-rich-presence/playing`, and where the panel and prompts are from `user-data/mpv-rich-presence/boxes`, in window pixels. To toggle the card with a key, add a line such as `D script-message-to rich_presence toggle` to `input.conf`. The same target also accepts `on`, `off`, `application_id <id>`, `folder_filter_mode <mode>`, `folder_list <paths>` and `pause_timeout <seconds>`.
