@@ -46,4 +46,5 @@ local ok,err=pcall(function()
     assert(motion.get("d")==0 and not motion.any())
 end)
 if not ok then io.stderr:write("motion_tests: "..tostring(err).."\n") end
-mp.commandv("quit",ok and 0 or 1)
+-- Some mpv versions never leave when a script quits while it is still loading.
+mp.add_timeout(.15,function() mp.commandv("quit",ok and "0" or "1") end)
