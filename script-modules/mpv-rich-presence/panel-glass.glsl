@@ -7,9 +7,9 @@
 //!PARAM rp_sat
 //!TYPE float
 1.5
-//!PARAM rp_fit
+//!PARAM rp_limit
 //!TYPE float
-0.46
+0.54
 //!PARAM rp_depth
 //!TYPE float
 0.8
@@ -178,13 +178,16 @@ float outside(vec2 p, vec4 box, float radius) {
 }
 
 // The film behind the glass. Its colors get back what the blur took, and what is too bright for light text, or too
-// dark for dark text, is brought closer to rp_fit.
+// dark for dark text, is brought closer to a limit.
+// Above zero rp_limit is how far that is below white, and below zero it is the limit for dark parts. Zero is no limit,
+// so that dark glass can turn into light glass without a jump.
 vec3 behind(vec3 film) {
     film = clamp(mix(vec3(dot(film, luma)), film, rp_sat), 0.0, 1.0);
     float light = dot(film, luma);
-    if (rp_fit > 0.0)
-        return film * mix(1.0, rp_fit / max(light, 0.001), smoothstep(0.6 * rp_fit, 1.0, light));
-    return mix(film, vec3(1.0), clamp((-rp_fit - light) / max(1.0 - light, 0.001), 0.0, 1.0));
+    float most = 1.0 - rp_limit;
+    if (rp_limit > 0.0)
+        return film * mix(1.0, most / max(light, 0.001), smoothstep(0.6 * most, 1.0, light));
+    return mix(film, vec3(1.0), clamp((-rp_limit - light) / max(1.0 - light, 0.001), 0.0, 1.0));
 }
 
 vec3 glass(vec3 under, vec2 p, vec4 box, float radius, float shown) {

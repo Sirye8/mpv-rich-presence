@@ -123,13 +123,13 @@ return function(options, modules, utils)
             or lead.method=="aura" and shaders.glass or shaders.blur
         if active and active~=shader then stop_blur() end
         local g=shader==shaders.glass and lead.strength
-        local values,same=g and {rp_scale=g.scale,rp_blur=g.blur,rp_sat=g.saturation,rp_fit=g.fit,rp_bend=g.bend,rp_fringe=g.fringe,rp_depth=g.shadow,rp_soft=g.soft}
+        local values,same=g and {rp_scale=g.scale,rp_blur=g.blur,rp_sat=g.saturation,rp_limit=g.limit,rp_bend=g.bend,rp_fringe=g.fringe,rp_depth=g.shadow,rp_soft=g.soft}
             or {rp_strength=lead.strength,rp_method=methods[lead.method] or 0,rp_depth=lead.depth},nil
         values.rp_film_w,values.rp_film_h,same=film()
         -- Over a sign the shadow is drawn with the patches, because that of the shader would be below it.
         -- mpv-aura-osd leaves it to its shader, so next to it that stays the same here.
         if signs.place(areas,shader==shaders.frost and lead.depth,lead.method=="frosted-light",same,g) then values.rp_depth=0 end
-        local key=g and {"glass",g.scale,g.blur,g.saturation,g.fit,g.bend,g.fringe,g.shadow,g.soft,values.rp_film_w,values.rp_film_h}
+        local key=g and {"glass",g.scale,g.blur,g.saturation,g.limit,g.bend,g.fringe,g.shadow,g.soft,values.rp_film_w,values.rp_film_h}
             or {lead.strength,values.rp_method,values.rp_depth,values.rp_film_w,values.rp_film_h}
         for name,prefix in pairs(slots) do
             for i,part in ipairs(shape) do

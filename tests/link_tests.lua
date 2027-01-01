@@ -85,6 +85,8 @@ local function verify()
     local twin=themes.colors(nil,{},{})
     assert(twin.twin and twin.text=="F7F3F2" and twin.accent=="FF7B8F" and twin.muted=="F7F3F2@0.68" and twin.method=="aura")
     assert(twin.scale==1.2 and twin.glass.rim_top==.16 and twin.glass.shadow==1)
+    -- Dark and light glass meet where nothing is limited, and not where everything turns black.
+    assert(math.abs(twin.strength.limit-.8)<1e-9)
     assert(not themes.colors(nil,{follow_aura=false},{}).twin,"Turned off, the whole look was still used")
     -- With a part missing or broken, as from an older version, the few values that are there have to do.
     for name,value in pairs({colors={top="1A1B22"},alphas=0,sizes={row="x"},springs={panel={17,.72}},scale="big"}) do

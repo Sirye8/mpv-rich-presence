@@ -84,7 +84,7 @@ function M.twin(look)
         row=veil,hover=veil,focus=veil,rim="FFFFFF",knob="FFFFFF",
         accent=bgr(c.accent),card=bgr(c.accent),ink=bgr(c.on_accent),ok=bgr(c.good),warn=bgr(c.warn),error=bgr(c.bad),
         wash=0,opacity=1,blur=live,method="aura",
-        strength={scale=look.scale,blur=g.blur,saturation=g.saturation,fit=g.fit,shadow=live and g.shadow or 0,bend=g.bend,fringe=g.fringe,soft=live and 1 or 0},
+        strength={scale=look.scale,blur=g.blur,saturation=g.saturation,limit=g.fit>0 and 1-g.fit or g.fit,shadow=live and g.shadow or 0,bend=g.bend,fringe=g.fringe,soft=live and 1 or 0},
         -- A new size in the window comes with the window, and only a changed option moves to it.
         sized=tostring((look.options or {}).scale)..":"..tostring((look.options or {}).scale_fullscreen),pointer=look.pointer,alphas=a,sizes=s,scale=look.scale,
         glass={top_parts=parts(live and c.top or flat),bottom_parts=parts(live and c.bottom or flat),flat_parts=parts(flat),flat=bgr(flat),
