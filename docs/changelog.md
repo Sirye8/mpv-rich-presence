@@ -10,6 +10,7 @@ Every change, version by version. The [release notes](https://github.com/Sirye8/
 - Private sessions and hidden or excluded files stay private from mpv-aura-osd too.
 - The message after turning the card on or off with a key shows in mpv-aura-osd's style while it runs.
 - New text boxes, for the searches and everywhere else you type. Letters rise into place, deleted text fades out, and the cursor glides along. They can be used with the mouse too, and take the usual keys for moving and erasing by word, copying and cutting. Long text scrolls along with the cursor.
+- The panel keeps its content visible while it changes size during a search. Before, it blinked.
 - With no file open, or in a song without a cover, the panel is less transparent, because mpv can't blur anything behind it then.
 
 ## v3.1

@@ -772,7 +772,9 @@ return function(model)
         left,right=left+side-glow,right-side+glow
         top,bottom=top+tall*up-glow,bottom-tall*(1-up)+glow
         rounding=math.max(0,math.min(rounding,(right-left)/2,(bottom-top)/2))
-        edges=open<1 and not model.compact and {limit=1,left=left+4,right=right-4,view_top=top+1,view_bottom=bottom-1} or nil
+        -- An open panel that changes its size, such as after a search, shows its page right away up to its edge.
+        local smaller=right-left<layout.right-layout.left-1 or bottom-top<layout.bottom-layout.top-1
+        edges=(open<1 or smaller) and not model.compact and {limit=1,left=left+4,right=right-4,view_top=top+1,view_bottom=bottom-1} or nil
         if not layout.glass then
             for i=1,3 do box(ass,left-i*2,top+5-i*2,right+i*2,bottom+5+i*2,"000000",.10*seen*(theme.shadow or 1),rounding+i*2) end
         end
@@ -873,8 +875,12 @@ return function(model)
         -- While it grows, what is inside waits until there is room for it.
         local filled=math.min((motion.get("right")-motion.get("left"))/(layout.right-layout.left),
             (motion.get("bottom")-motion.get("top"))/(layout.bottom-layout.top))
+        local images
         if flight then shell=shell*math.max(0,math.min(1,(filled-.06)/.22))
-        else shell=shell*math.max(0,math.min(1,(filled-.70)/.26)) end
+        else
+            images=shell*math.max(0,math.min(1,(filled-.70)/.26))
+            if open<1 or model.compact then shell=images end
+        end
         local content=shell*math.max(0,math.min(1,motion.get("page",1)))
         local offset=layout.direction*(1-motion.get("page",1))*14
         seat_all()
@@ -1020,7 +1026,7 @@ return function(model)
         draw_tip(ass,shell)
         paint("hint",ass.text,tooltip and grown(tip_size(),tooltip.from_x,tooltip.from_y))
         show_layers()
-        place_images(shell)
+        place_images(images or shell)
     end
 
     -- Everything below the moving parts is drawn again as well.
