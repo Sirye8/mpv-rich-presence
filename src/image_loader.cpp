@@ -39,6 +39,9 @@ namespace mpvrp
             {"poster", {160, 240, 2 * 1024 * 1024, true}},      // anime covers in My list, as rows and as a grid
             {"film", {160, 240, 4 * 1024 * 1024, false}},       // the same shape for films and shows
             {"square", {192, 192, 4 * 1024 * 1024, false}},     // album art without the badge's notch
+            {"poster-small", {80, 120, 2 * 1024 * 1024, true}}, // the same three in half the size, for rows
+            {"film-small", {80, 120, 4 * 1024 * 1024, false}},
+            {"square-small", {96, 96, 4 * 1024 * 1024, false}},
         };
         constexpr std::array account_sites{"s4.anilist.co"sv, "lastfm-img.freetls.fastly.net"sv, "cdn.myanimelist.net"sv, "api-cdn.myanimelist.net"sv};
 

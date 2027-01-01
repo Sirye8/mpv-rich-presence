@@ -14,16 +14,22 @@ return function(options, modules, utils)
     local methods={classic=0,gaussian=1,box=2,["frosted-light"]=3}
     local active,geometry=nil,nil
     local areas,owners={},{}
-    local function stop_blur()
-        if not active then return end
-        mp.commandv("change-list","glsl-shaders","remove",active.file)
-        -- All of them at once: every change of this list makes mpv set up its picture again.
-        local args=mp.get_property_native("glsl-shader-opts") or {}
+    local function forget_options()
+        if active then return end
+        local args,found=mp.get_property_native("glsl-shader-opts") or {},nil
         for name in pairs(args) do
-            if name:sub(1,#active.prefix)==active.prefix then args[name]=nil end
+            for _,shader in pairs(shaders) do
+                if name:sub(1,#shader.prefix)==shader.prefix then args[name],found=nil,true end
+            end
         end
-        mp.set_property_native("glsl-shader-opts",args)
+        -- All of them at once: every change of this list makes mpv set up its picture again.
+        if found then mp.set_property_native("glsl-shader-opts",args) end
+    end
+    local function stop_blur(now)
+        if not active then return end
+        send({"change-list","glsl-shaders","remove",active.file})
         active,geometry=nil,nil
+        if now then forget_options() else mp.add_timeout(.5,forget_options) end
     end
     -- Blur needs mpv's gpu-next output. Without it a see-through theme has to be darker to stay readable.
     options.blur_works=function() return get("current-vo")=="gpu-next" end
@@ -54,21 +60,14 @@ return function(options, modules, utils)
         end
         key=table.concat(key,",")
         if geometry==key then return end
-        if active then
-            local list={}
-            for name,value in pairs(values) do list[#list+1]=shader.prefix..name.."="..value end
-            geometry=key
-            send({"change-list","glsl-shader-opts","add",table.concat(list,",")},function() geometry=nil end)
-            return
+        local list={}
+        for name,value in pairs(values) do list[#list+1]=shader.prefix..name.."="..value end
+        geometry=key
+        send({"change-list","glsl-shader-opts","add",table.concat(list,",")},function() geometry=nil end)
+        if not active then
+            active=shader
+            send({"change-list","glsl-shaders","append",shader.file},function() active,geometry=nil,nil end)
         end
-        local args=mp.get_property_native("glsl-shader-opts") or {}
-        for name,value in pairs(values) do args[shader.prefix..name]=tostring(value) end
-        if not mp.set_property_native("glsl-shader-opts",args) then return end
-        if mp.commandv("change-list","glsl-shaders","append",shader.file) then active=shader
-        else
-            for name in pairs(values) do mp.commandv("change-list","glsl-shader-opts","remove",shader.prefix..name) end
-        end
-        if active then geometry=key end
     end
 
     -- The plugin downloads and decodes images on its own threads, writes the pixels to the file and says when.
@@ -139,8 +138,10 @@ return function(options, modules, utils)
 
     -- Anime covers in My list. A cover is decoded once and kept while the panel shows other parts of the list.
     -- Overlay ids 43 to 57 are free in mpv's own scripts and in thumbfast.
-    local first_id,pool,keep=43,15,60
-    local sizes={poster={160,240},film={160,240},square={192,192}}
+    local first_id,pool,keep=43,15,90
+    local ahead=48 -- how many covers of a page are loaded, the visible ones first
+    local sizes={poster={160,240},film={160,240},square={192,192},
+        ["poster-small"]={80,120},["film-small"]={80,120},["square-small"]={96,96}}
     local covers,wanted,clock={},{},0
     -- The colour of a cover, for the accent. False means the cover has none, such as a black and white one.
     local colours,colour_count,colour_file,asked,again,last={},0,nil,nil,0,nil
@@ -161,7 +162,7 @@ return function(options, modules, utils)
             asked,again=url,mp.get_time()+60
             -- The panel usually shows this cover as well, and then it is loaded only once.
             mp.add_timeout(.3,function()
-                if asked~=url or colours[url]~=nil or covers[url] then return end
+                if asked~=url or colours[url]~=nil or covers[url] or covers[url.."#small"] then return end
                 colour_file=colour_file or package.config:sub(1,1)=="\\" and utils.join_path(os.getenv("TEMP") or ".",
                     "mpv-rich-presence-colour-"..mp.get_property("pid")..".bgra") or os.tmpname()
                 request_image("film",colour_file,url,function(colour) keep_colour(url,colour) end)
@@ -173,7 +174,7 @@ return function(options, modules, utils)
         -- The file of the oldest cover that is off screen is used again once enough are kept.
         local count,oldest=0,nil
         local visible={}
-        for _,item in ipairs(wanted) do visible[item.url]=true end
+        for _,item in ipairs(wanted) do visible[item.id]=true end
         for url,cover in pairs(covers) do
             count=count+1
             if not visible[url] and (not oldest or cover.used<covers[oldest].used) then oldest=url end
@@ -186,50 +187,163 @@ return function(options, modules, utils)
         return package.config:sub(1,1)=="\\" and utils.join_path(os.getenv("TEMP") or ".",
             "mpv-rich-presence-list-"..mp.get_property("pid").."-"..(count+1)..".bgra") or os.tmpname()
     end
-    local displayed={}
-    local function place_covers()
-        for i=1,pool do
-            local item=wanted[i]
-            local cover=item and covers[item.url]
-            local id=first_id+i-1
-            if cover and cover.ready then
-                -- Only the lines that are in view are shown.
-                local above,below=item.above or 0,item.below or 0
-                local lines=cover.size[2]
-                local first=math.min(lines-1,math.floor(lines*above/item.h))
-                local count=math.max(1,math.min(lines-first,math.ceil(lines*(item.h-above-below)/item.h)))
-                local key=table.concat({cover.file,cover.used,item.x,item.y,item.w,item.h,above,below},":")
-                if displayed[id]~=key then
-                    displayed[id]=key
-                    local command={"overlay-add",id,item.x,item.y+above,cover.file,first*cover.size[1]*4,"bgra",
-                        cover.size[1],count,cover.size[1]*4,item.w,math.max(1,item.h-above-below)}
-                    for i,value in ipairs(command) do command[i]=tostring(value) end
-                    send(command,function() displayed[id]=nil end)
+    -- mpv copies every picture again when one of them moves, which is too slow for a page of covers.
+    -- So covers of the same size are joined into one picture, and scrolling shows another part of it.
+    local sheets,free,later={},{},nil
+    local function cover_data(cover)
+        if not cover.data then
+            local file=io.open(cover.file,"rb")
+            cover.data=file and file:read("*a") or ""
+            if file then file:close() end
+        end
+        return #cover.data==cover.size[1]*cover.size[2]*4 and cover.data
+    end
+    local function place_key(item) return item.url.."@"..item.x..","..item.y end
+    local function join(sheet,items)
+        local size=sizes[items[1].mode]
+        local wide,tall=size[1],size[2]
+        local to_x,to_y=wide/items[1].w,tall/items[1].h
+        table.sort(items,function(a,b) if a.y~=b.y then return a.y<b.y end return a.x<b.x end)
+        local left,top,right=math.huge,items[1].y,0
+        for _,item in ipairs(items) do left,right=math.min(left,item.x),math.max(right,item.x) end
+        -- Rows of a multiple of 256 bytes are copied to the graphics card much faster.
+        local width=math.ceil((math.floor((right-left)*to_x+.5)+wide)/64)*64
+        local parts,line,out={},0,{}
+        local i=1
+        while i<=#items do
+            local row={}
+            local y=items[i].y
+            while items[i] and items[i].y==y do row[#row+1]=items[i]; i=i+1 end
+            local start=math.floor((y-top)*to_y+.5)
+            if start>=line then
+                if start>line then out[#out+1]=("\0"):rep((start-line)*width*4) end
+                local pixels,gaps,at={},{},0
+                for n,item in ipairs(row) do
+                    local x=math.floor((item.x-left)*to_x+.5)
+                    pixels[n]=cover_data(covers[item.id])
+                    gaps[n]=("\0"):rep(math.max(0,x-at)*4)
+                    at=x+wide
+                    parts[place_key(item)]=item
                 end
-            elseif displayed[id] then
-                send({"overlay-remove",tostring(id)})
-                displayed[id]=nil
+                local rest=("\0"):rep(math.max(0,width-at)*4)
+                for n=1,#row do if not pixels[n] then pixels[n]=("\0"):rep(wide*tall*4) end end
+                if #row==1 and gaps[1]=="" and rest=="" then out[#out+1]=pixels[1]
+                else
+                    for l=0,tall-1 do
+                        for n=1,#row do out[#out+1]=gaps[n]; out[#out+1]=pixels[n]:sub(l*wide*4+1,(l+1)*wide*4) end
+                        out[#out+1]=rest
+                    end
+                end
+                line=start+tall
+            end
+        end
+        -- mpv may still have to read the last file, so they take turns.
+        local name=table.remove(sheet.files,1) or table.remove(free) or package.config:sub(1,1)=="\\"
+            and utils.join_path(os.getenv("TEMP") or ".","mpv-rich-presence-page-"..mp.get_property("pid").."-"..tostring(sheet):match("%w+$").."-"..clock..".bgra")
+            or os.tmpname()
+        if sheet.file then sheet.files[#sheet.files+1]=sheet.file end
+        clock=clock+1
+        local file=io.open(name,"wb")
+        local written=file and file:write(table.concat(out))
+        if file then file:close() end
+        if not written then free[#free+1]=name; return end
+        sheet.file,sheet.parts,sheet.x,sheet.y=name,parts,left,top
+        sheet.width,sheet.lines,sheet.to_x,sheet.to_y=width,line,to_x,to_y
+        sheet.version=clock
+        sheet.built=mp.get_time()
+    end
+    local place_covers
+    local function wait_to_place(seconds)
+        if not later then later=mp.add_timeout(seconds,function() later=nil; place_covers() end) end
+    end
+    function place_covers()
+        local groups,order={},{}
+        for _,item in ipairs(wanted) do
+            local key=table.concat({item.owner,item.mode,item.w,item.h},":")
+            if not groups[key] then groups[key]={}; order[#order+1]=key end
+            table.insert(groups[key],item)
+        end
+        for key,sheet in pairs(sheets) do
+            if not groups[key] then
+                if sheet.shown then send({"overlay-remove",tostring(sheet.id)}) end
+                for _,name in ipairs(sheet.files) do free[#free+1]=name end
+                if sheet.file then free[#free+1]=sheet.file end
+                sheets[key]=nil
+            end
+        end
+        for _,key in ipairs(order) do
+            local group,sheet=groups[key],sheets[key]
+            if not sheet then
+                local used={}
+                for _,other in pairs(sheets) do used[other.id]=true end
+                for id=first_id,first_id+pool-1 do if not used[id] then sheet={id=id,files={},parts={}} break end end
+                if not sheet then break end
+                sheets[key]=sheet
+            end
+            local first=group[1]
+            local ready,here,missing,soon,now={},{},nil,nil,nil
+            for _,item in ipairs(group) do
+                local name=place_key(item)
+                here[name]=true
+                if covers[item.id] and covers[item.id].ready then
+                    ready[#ready+1]=item
+                    if not sheet.parts[name] then if item.away then missing=true else soon=true end end
+                end
+            end
+            local function screen(y) return (y+first.move_y)*first.scale end
+            -- Something that is not there anymore has to go at once, unless it is out of view anyway.
+            for name,item in pairs(sheet.parts) do
+                if not here[name] and (not first.clip or screen(item.y+item.h)>first.clip.top and screen(item.y)<first.clip.bottom) then now=true end
+            end
+            if #ready==0 then
+                if sheet.shown then send({"overlay-remove",tostring(sheet.id)}); sheet.shown=nil end
+                sheet.parts={}
+            else
+                -- Covers that arrive one after the other are added a few at a time.
+                local wait=(soon and .05 or .15)-(mp.get_time()-(sheet.built or -1))
+                if now or (soon or missing) and wait<=0 then join(sheet,ready)
+                elseif soon or missing then wait_to_place(wait) end
+            end
+            if #ready>0 and sheet.file then
+                local x,y=math.floor((sheet.x+first.move_x)*first.scale),math.floor(screen(sheet.y))
+                local w=math.max(1,math.floor(sheet.width/sheet.to_x*first.scale))
+                local h=math.max(1,math.floor(sheet.lines/sheet.to_y*first.scale))
+                local top,bottom=y,y+h
+                if first.clip then top,bottom=math.max(top,first.clip.top),math.min(bottom,first.clip.bottom) end
+                local start=math.max(0,math.min(sheet.lines-1,math.floor((top-y)*sheet.lines/h+.5)))
+                local count=math.max(1,math.min(sheet.lines-start,math.floor((bottom-top)*sheet.lines/h+.5)))
+                local state=table.concat({sheet.version,x,top,w,bottom,start,count},":")
+                if bottom-top<1 then
+                    if sheet.shown then send({"overlay-remove",tostring(sheet.id)}); sheet.shown=nil end
+                elseif sheet.shown~=state then
+                    sheet.shown=state
+                    local command={"overlay-add",sheet.id,x,top,sheet.file,start*sheet.width*4,"bgra",sheet.width,count,sheet.width*4,w,bottom-top}
+                    for i,value in ipairs(command) do command[i]=tostring(value) end
+                    send(command,function() sheet.shown=nil end)
+                end
             end
         end
     end
     local function load_covers()
         -- The plugin takes the newest request first, so the top of the page is asked for last.
         for i=#wanted,1,-1 do
-            local url=wanted[i].url
-            local cover=covers[url]
+            local url,id=wanted[i].url,wanted[i].id
+            local cover=covers[id]
             if not cover or not cover.ready and mp.get_time()>=cover.retry then
                 clock=clock+1
-                local kind=wanted[i].kind or "poster"
+                local kind=wanted[i].mode
                 cover=cover or {file=cover_file(),size=sizes[kind],kind=kind}
                 cover.used,cover.retry=clock,mp.get_time()+60
-                covers[url]=cover
-                request_image(cover.kind,cover.file,url,function(colour) cover.ready=true; keep_colour(url,colour); place_covers() end)
+                covers[id]=cover
+                request_image(cover.kind,cover.file,url,function(colour) cover.ready,cover.data=true,nil; keep_colour(url,colour); place_covers() end)
             end
         end
     end
     local lists={}
     options.covers={show=function(list,owner)
-        lists[owner or "panel"]=list
+        owner=owner or "panel"
+        for _,item in ipairs(list) do item.owner=owner end
+        lists[owner]=list
         wanted={}
         -- The prompt is on top, so its covers come first.
         local all={}
@@ -237,15 +351,28 @@ return function(options, modules, utils)
         for name,items in pairs(lists) do
             if name~="pick" then for _,item in ipairs(items) do all[#all+1]=item end end
         end
+        -- What is on screen comes before what may be scrolled to, and that the nearest first.
+        for i,item in ipairs(all) do item.order=i end
+        table.sort(all,function(a,b)
+            if (a.away or 0)~=(b.away or 0) then return (a.away or 0)<(b.away or 0) end
+            return a.order<b.order
+        end)
         for _,item in ipairs(all) do
-            if #wanted<pool and type(item.url)=="string" and (item.url:match("^https://s4%.anilist%.co/")
+            if #wanted<ahead and type(item.url)=="string" and (item.url:match("^https://s4%.anilist%.co/")
                 or (item.kind=="film" or item.kind=="square") and public(item.url)
                 or item.url:match("^https://cdn%.myanimelist%.net/") or item.url:match("^https://api%-cdn%.myanimelist%.net/")) then
+                -- Small ones are a quarter of the work to move.
+                item.mode=(item.kind or "poster")..(item.w*(item.zoom or item.scale)<=80 and "-small" or "")
+                item.id=item.url..(item.mode:find("small",1,true) and "#small" or "")
                 wanted[#wanted+1]=item
             end
         end
         place_covers()
         load_covers()
+        -- The pixels are only kept in memory for what is on the page.
+        local near={}
+        for _,item in ipairs(wanted) do near[item.id]=true end
+        for id,cover in pairs(covers) do if not near[id] then cover.data=nil end end
     end}
     mp.register_event("shutdown",function()
         wanted={}
@@ -253,11 +380,12 @@ return function(options, modules, utils)
         for _,cover in pairs(covers) do
             os.remove(cover.file)
         end
+        for _,name in ipairs(free) do os.remove(name) end
         if colour_file then os.remove(colour_file) end
         for _,s in ipairs(slots) do
             s.remove()
             os.remove(s.file)
         end
-        stop_blur()
+        stop_blur(true)
     end)
 end

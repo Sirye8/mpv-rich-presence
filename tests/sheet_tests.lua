@@ -1732,7 +1732,7 @@ local function verify()
         if name=="script-message-to" then
             local _,_,mode,file,url=...
             jobs[#jobs+1]={mode=mode,file=file,url=url}
-        else placed[id]=name=="overlay-add" or nil end
+        else placed[id]=name=="overlay-add" and {...} or nil end
         return true
     end
     os.tmpname=function() return real_tmpname() end
@@ -1740,16 +1740,48 @@ local function verify()
     package.config="/"..real_config:sub(2)
     dofile(modules.."/panel_media.lua")(media,modules,{join_path=function(a,b) return a.."/"..b end})
     package.config=real_config
-    local list={{url="https://evil.example/a.jpg",x=0,y=0,w=48,h=72}}
-    for i=1,5 do list[#list+1]={url="https://s4.anilist.co/"..i..".jpg",x=0,y=i,w=48,h=72} end
+    local function cover(url,x,y,more)
+        local item={url=url,x=x,y=y,w=40,h=60,scale=1,zoom=3,move_x=0,move_y=0}
+        for key,value in pairs(more or {}) do item[key]=value end
+        return item
+    end
+    local list={cover("https://evil.example/a.jpg",0,0)}
+    for i=1,5 do list[#list+1]=cover("https://s4.anilist.co/"..i..".jpg",i%2*50,math.floor(i/2)*70) end
     media.covers.show(list)
     assert(#jobs==5 and jobs[1].mode=="poster" and jobs[1].url=="https://s4.anilist.co/5.jpg" and jobs[5].url=="https://s4.anilist.co/1.jpg",
         "Covers loaded from another site or in the wrong order")
-    for i,job in ipairs(jobs) do image_ready(job.url,job.file,i==2 and "no" or "yes") end
+    local queued,plain_timeout={},mp.add_timeout
+    mp.add_timeout=function(_,fn) queued[#queued+1]=fn; return {kill=function() end} end
+    for i,job in ipairs(jobs) do
+        local number=tonumber(job.url:match("(%d)%.jpg"))
+        local file=assert(io.open(job.file,"wb")); file:write(string.char(number):rep(160*240*4)); file:close()
+        image_ready(job.url,job.file,i==2 and "no" or "yes")
+    end
     image_ready("https://s4.anilist.co/4.jpg",jobs[2].file,"yes")
-    local shown=0
-    for _ in pairs(placed) do shown=shown+1 end
-    assert(shown==4,"One failed cover changed the others")
+    clock=clock+1
+    while #queued>0 do table.remove(queued)() end
+    -- All five are one picture, which is cut when a part of the page is out of view.
+    local function picture()
+        local id,command=next(placed)
+        assert(id and not next(placed,id),"Covers of one size were not joined")
+        local result={x=tonumber(command[1]),y=tonumber(command[2]),offset=tonumber(command[4]),wide=tonumber(command[6]),
+            lines=tonumber(command[7]),w=tonumber(command[9]),h=tonumber(command[10])}
+        local file=assert(io.open(command[3],"rb")); result.pixels=file:read("*a"); file:close()
+        return result
+    end
+    local page=picture()
+    -- Pages are 4 source pixels for every pixel: covers start at 0 and 50, and every 70 below each other.
+    assert(page.x==0 and page.y==0 and page.wide==384 and page.lines==800 and page.w==96 and page.h==200,"The joined covers had the wrong size")
+    local function pixel(x,y) return page.pixels:byte((y*page.wide+x)*4+1) end
+    assert(pixel(0,0)==0 and pixel(200,0)==1 and pixel(0,280)==2 and pixel(359,519)==3 and pixel(10,799)==0 and pixel(200,560)==5
+        and pixel(180,300)==0 and pixel(10,530)==0,"One failed cover changed the others")
+    -- Scrolled by 35: the same picture, 35 lines further down, and nothing new is made.
+    for _,item in ipairs(list) do item.move_y=-25; item.clip={top=10,bottom=110} end
+    media.covers.show(list)
+    page=picture()
+    assert(page.y==10 and page.h==100 and page.offset==35*4*384*4 and page.lines==400,"Scrolling did not show the right part of the covers")
+    for _,item in ipairs(list) do item.move_y=0; item.clip=nil end
+    mp.add_timeout=plain_timeout
     media.covers.show(list)
     assert(#jobs==5,"A cover was loaded twice")
     -- The accent takes the color of a cover that was loaded anyway, and loads another one only for its color.

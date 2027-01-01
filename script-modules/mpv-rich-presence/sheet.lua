@@ -622,15 +622,18 @@ return function(model)
         local function at(value) return math.floor(value*scale) end
         if model.covers then
             local list={}
+            local clip=layout.limit>0 and {top=at(layout.view_top),bottom=at(layout.view_bottom)} or nil
             for _,cover in ipairs(layout.covers) do
-                -- A cover that is partly scrolled out is cut off there.
+                -- A cover that is partly scrolled out is cut off there. One further away is only loaded.
                 local above,below=0,0
-                if layout.limit>0 then above,below=math.max(0,layout.view_top-cover.y),math.max(0,cover.y+cover.h-layout.view_bottom) end
-                if cover.url and above+below<cover.h-2 and not covered(cover.x,cover.y+above,cover.w,cover.h-above-below) then
-                    local x,y,size=cover.x,cover.y,1
-                    if flight then size=flight.size; x,y=(x+flight.x)*size,(y+flight.y)*size end
-                    list[#list+1]={url=cover.url,kind=cover.kind,x=at(x),y=at(y),w=math.max(1,at(cover.w*size)),h=math.max(1,at(cover.h*size)),
-                        above=above>0 and at(above*size) or nil,below=below>0 and at(below*size) or nil}
+                if clip then above,below=math.max(0,layout.view_top-cover.y),math.max(0,cover.y+cover.h-layout.view_bottom) end
+                local away=above+below>=cover.h-2
+                if cover.url and shell>=1 and (away or not covered(cover.x,cover.y+above,cover.w,cover.h-above-below)) then
+                    local size,move_x,move_y=1,0,0
+                    if flight then size,move_x,move_y=flight.size,flight.x,flight.y end
+                    -- Where it is on the page, and how the page is placed in the window.
+                    list[#list+1]={url=cover.url,kind=cover.kind,away=away and math.max(above,below) or nil,clip=clip,
+                        x=cover.x,y=cover.y+layout.at,w=cover.w,h=cover.h,scale=size*scale,zoom=scale,move_x=move_x,move_y=move_y-layout.at}
                 end
             end
             model.covers.show(list)
