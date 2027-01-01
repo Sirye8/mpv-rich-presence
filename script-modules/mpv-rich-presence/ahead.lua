@@ -85,6 +85,8 @@ return function(ready)
             function(ok,result)
                 if key~=wanted then return end
                 running=nil
+                -- Stopped because the file was closed. It may be opened again.
+                if result and result.killed_by_us then key=nil; return end
                 if ok and result and result.status==0 then parse(result.stdout or "") end
             end)
     end

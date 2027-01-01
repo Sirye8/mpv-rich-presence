@@ -156,14 +156,18 @@ local function run()
     assert(drawn=="","Hidden subtitles were covered")
     say("sub-visibility",true); pass(.6)
 
-    -- With the frosted glass its shadow is drawn here, above the sign, and handed back afterwards.
+    -- With the frosted glass its shadow is drawn here, above the sign. It stays when the sign goes, because changing
+    -- to the one of the shader and back flickers. Without subtitles the shader has it.
     rest(); say("sub-visibility",false); pass(3); say("sub-visibility",true)
     answer({100,100,200,130}); pass(.3)
     assert(signs.place(panel,1,false,false),"The shadow stayed below the sign")
     assert(drawn:find("\\iclip(4,",1,true),"The shadow reaches into the panel")
+    local shadow=drawn:match("^[^\n]+")
     say("sub-visibility",false); pass(.5)
+    assert(signs.place(panel,1,false,false) and drawn==shadow,"The shadow changed when the sign went away")
+    say("current-tracks/sub/codec",nil)
     assert(not signs.place(panel,1,false,false) and drawn=="","The shadow was drawn twice")
-    say("sub-visibility",true); pass(.6)
+    signs.place(panel,false,false,false); say("current-tracks/sub/codec","hdmv_pgs_subtitle"); say("sub-visibility",true); pass(.6)
 
     -- The film was seen before, so a new sign is covered at once, wherever it may be, and a moment later only where
     -- it is.

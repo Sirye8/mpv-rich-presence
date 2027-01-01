@@ -30,7 +30,9 @@ return function(options,refresh)
     local ahead,expected,alarm
     local habits={} -- per style of the subtitles: where its lines were behind the panel, and how often they weren't
     local overlay,shown,drawn_for
-    local shaded=false -- whether the shadow of the panel is drawn here
+    -- Whether the shadow of the panel is drawn here. In a film with subtitles it is all the time: changing between
+    -- this one and that of the shader shows as a flicker, because the two never change with the same picture.
+    local shaded=false
 
     local function playing_line()
         if seen["sub-visibility"]==false or not seen.sid or seen.sid=="no" then return false end
@@ -128,9 +130,11 @@ return function(options,refresh)
     local function draw()
         local d=seen["osd-dimensions"]
         local parts={}
-        if on and grid and next(grid.cells) and type(d)=="table" and (d.w or 0)>0 then
+        local covered=grid and next(grid.cells)
+        if on and (covered or shaded and style.depth) and type(d)=="table" and (d.w or 0)>0 then
             local left,top=d.ml or 0,d.mt or 0
-            local w,h=(d.w-left-(d.mr or 0))/grid.cols,(d.h-top-(d.mb or 0))/grid.rows
+            local w,h=1,1
+            if covered then w,h=(d.w-left-(d.mr or 0))/grid.cols,(d.h-top-(d.mb or 0))/grid.rows end
             local key={d.w,d.h,left,top,shaded and style.depth or 0}
             for name,area in pairs(areas) do
                 key[#key+1]=name
@@ -159,8 +163,8 @@ return function(options,refresh)
                 local wide,high=floor(1.3*w+.5),floor(1.3*h+.5)
                 local function square(width,height) return string.format("m 0 0 l %d 0 %d %d 0 %d",width*8,width*8,height*8,height*8) end
                 local shape,gap=square(wide,high),string.format("{\\1a&HFF&}m 0 0 l %.0f 0 %.0f 8 0 8",(2*w-wide)*8,(2*w-wide)*8)
-                local from,to=max(0,floor((x1-left)/w-1.3)),min(grid.cols-1,floor((x2-left)/w+.3))
-                for row=max(0,floor((y1-top)/h-1.3)),min(grid.rows-1,floor((y2-top)/h+.3)) do
+                local from,to=max(0,floor((x1-left)/w-1.3)),covered and min(grid.cols-1,floor((x2-left)/w+.3)) or -1
+                for row=max(0,floor((y1-top)/h-1.3)),covered and min(grid.rows-1,floor((y2-top)/h+.3)) or -1 do
                     local t=floor(top+(row-.15)*h+.5)
                     for odd=0,1 do
                         local line
@@ -210,11 +214,6 @@ return function(options,refresh)
             return false
         end
     end
-    local function near_panel(cells,cols,rows)
-        local near=behind(cols,rows)
-        for n in pairs(cells) do if near(n%cols,floor(n/cols)) then return true end end
-        return false
-    end
 
     -- From what shows at the moment to the new patches. A new one is there at once, since the sign
     -- below it is as well. What is no longer covered fades away.
@@ -231,8 +230,6 @@ return function(options,refresh)
         grid,drawn_for={cols=cols,rows=rows,cells=new},nil
         if ticking then ticking:kill(); ticking=nil end
         blend=options.menu_animations~=false and next(new) and 0 or 1
-        local some=near_panel(cells,cols,rows)
-        if some~=shaded then shaded=some; if refresh and style.depth then refresh() end end
         draw()
         if blend==1 then return end
         local began=mp.get_time()
@@ -360,7 +357,7 @@ return function(options,refresh)
             local comes=false
             for name in pairs(names) do local habit=habits[name.."*"]; comes=comes or not habit or habit.missed<2 end
             -- Afterwards the next one. A sign that did not come gives the glass back.
-            expected=mp.add_timeout(math.min(left,AHEAD)+.15,function() expected=nil; if not playing_line() then clear() end; plan() end)
+            expected=mp.add_timeout(math.min(left,AHEAD)+.15,function() expected=nil; plan(); look() end)
             if not comes then return end
             mp.command_native_async({name="screenshot-raw",flags="video",format="bgr0"},function(ok,shot)
                 if on and expected and not seeking and ok and type(shot)=="table" and shot.data and study(shot) then
@@ -371,12 +368,14 @@ return function(options,refresh)
     end
     if mp.get_property_native then ahead=dofile((debug.getinfo(1,"S").source:sub(2):gsub("[^/\\]+$","ahead.lua")))(plan) end
 
-    local watched={"sub-text/ass-full","sub-text","sub-start","sub-visibility","sid","current-tracks/sub/codec","pause","osd-dimensions"}
+    local watched={"sub-text/ass-full","sub-text","sub-start","sub-visibility","sid","current-tracks/sub/codec","pause","osd-dimensions",
+        "speed","sub-delay","sub-speed"}
     local function changed(name,value)
         if name=="current-tracks/sub/codec" then
             seen.pictures=type(value)=="string" and (value:find("pgs") or value:find("dvd") or value:find("dvb") or value:find("xsub"))~=nil
             seen.styled=value=="ass"
             fresh,habits=true,{}
+            if shaded~=(value~=nil) then shaded=value~=nil; if refresh and style.depth then refresh() end end
         else
             if name=="sub-text" and (value or "")~="" and value~=seen[name] then fresh=true end
             if name=="sid" or name=="sub-visibility" then fresh=true end
@@ -388,7 +387,7 @@ return function(options,refresh)
             seen[name]=value
         end
         if ahead and (name=="sid" or name=="current-tracks/sub/codec") then ahead.read(); plan()
-        elseif ahead and (name=="pause" or name=="sub-visibility") then plan() end
+        elseif ahead and (name=="pause" or name=="sub-visibility" or name=="speed" or name=="sub-delay" or name=="sub-speed") then plan() end
         if name=="osd-dimensions" then draw() elseif name~="sub-text/ass-full" then look() end
     end
     -- A sign stays covered until mpv is at the new place.
@@ -419,8 +418,13 @@ return function(options,refresh)
         style.frost,style.depth,style.light,style.same=depth and true,depth or nil,light,same
         if on then draw(); return shaded and depth end
         on,last,seen,fresh,took=true,-9,{},true,0
+        -- Known before the panel shows, so that nothing has to change after that.
+        shaded=options.pace~=nil and options.pace.get("current-tracks/sub/codec")~=nil
+        seen["osd-dimensions"]=options.pace and options.pace.get("osd-dimensions") or nil
         for _,name in ipairs(watched) do mp.observe_property(name,"native",changed) end
         mp.register_event("playback-restart",seeked); mp.register_event("seek",seek)
+        draw()
+        return shaded and depth
     end
     return M
 end
