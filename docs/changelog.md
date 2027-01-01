@@ -2,13 +2,9 @@
 
 Every change, version by version. The [release notes](https://github.com/Sirye8/mpv-rich-presence/releases) only cover the highlights. Releases before v2.10 are described on their release pages.
 
-## Unreleased
-
-### Fixed
-
-- Opening the panel during a video without sound no longer stops the plugin. In v3.1 the panel stopped working after about a second, until mpv was restarted.
-
 ## v3.1
+
+The first v3.1 download, from earlier on 1 January 2027, had a bug: in a video without sound, the panel stopped working about a second after it opened, until mpv was restarted. The files were replaced the same day.
 
 ### Panel
 
