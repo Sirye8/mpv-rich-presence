@@ -134,7 +134,7 @@ Everything here is under **Panel look**, on the home page or in **Appearance**. 
 
 **Accent from** decides where the color of buttons and highlights comes from: the cover of what's playing, the theme, Windows, or your own color. **Cover, now playing only** colors just that card. Colors from a cover are adjusted until they are easy to read.
 
-**Opacity and blur.** Opacity goes from 40 to 100%, blur strength from 2 to 32 pixels. The video behind the panel blurs on `vo=gpu-next`. Other outputs keep the transparency, and the glass themes get a darker tint there. **Frosted** gives the softest blur for the least GPU work. **Classic**, **Gaussian** and **Box** are the older filters. Changing a color, the opacity or the blur turns the theme into **Custom**. **Restore panel theme defaults** goes back to Frosted glass.
+**Opacity and blur.** Opacity goes from 40 to 100%, blur strength from 2 to 32 pixels. The video behind the panel blurs on `vo=gpu-next`. Subtitles and signs behind the panel are blurred too, a moment after they appear. Other outputs keep the transparency, and the glass themes get a darker tint there. **Frosted** gives the softest blur for the least GPU work. **Classic**, **Gaussian** and **Box** are the older filters. Changing a color, the opacity or the blur turns the theme into **Custom**. **Restore panel theme defaults** goes back to Frosted glass.
 
 **Motion.** **Springy** (the default) bounces a little, **Calm** moves without bouncing and **Off** changes everything at once. **Speed** is relaxed, normal or fast. **Rise under the pointer** lifts buttons you point at. **Magnetic** pulls a dragged panel to the edges and the middle of the window. `menu_animations=no` in the conf turns all motion off.
 

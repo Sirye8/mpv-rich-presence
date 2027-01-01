@@ -14,6 +14,7 @@ return function(options, modules, utils)
     local slots={panel="rp_",pill="rp2_",pick="rp3_",tip="rp4_"}
     local methods={classic=0,gaussian=1,box=2,["frosted-light"]=3}
     local active,geometry,waiting_glass=nil,nil,nil
+    local signs=dofile(utils.join_path(modules,"signs.lua"))(options)
     local areas,owners={},{}
     local function forget_options()
         if active then return end
@@ -112,11 +113,13 @@ return function(options, modules, utils)
             areas[slot]={bounds[1]-l,bounds[2]-t,bounds[3]-l,bounds[4]-t,radius,shadow or 1,strength=strength or 6,method=method,depth=depth or 1}
         end
         local lead=areas.panel or areas.pill or areas.pick or areas.tip
-        if not lead then stop_blur(); return end
+        if not lead then signs.place(); stop_blur(); return end
         local shader=(lead.method=="frosted" or lead.method=="frosted-light") and shaders.frost or shaders.blur
         if active and active~=shader then stop_blur() end
         local values={rp_strength=lead.strength,rp_method=methods[lead.method] or 0,rp_depth=lead.depth}
-        values.rp_film_w,values.rp_film_h=film()
+        local same
+        values.rp_film_w,values.rp_film_h,same=film()
+        signs.place(areas,shader==shaders.frost,lead.method=="frosted-light",same)
         local key={lead.strength,values.rp_method,lead.depth,values.rp_film_w,values.rp_film_h}
         for name,prefix in pairs(slots) do
             for i,part in ipairs(shape) do

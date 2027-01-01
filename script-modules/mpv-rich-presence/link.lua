@@ -40,7 +40,7 @@ return function(options)
 
     function M.present() return look~=nil end
     -- It draws on layer 2000, and its start screen fills the window. The panel belongs above that.
-    function M.layer() return other~=nil and 2000 or 0 end
+    function M.layer() return other~=nil and 2001 or 0 end
     -- The look to follow, or nil. Saved are the options of the panel, which can turn it off.
     function M.look(saved) return not (saved and saved.follow_aura==false) and look or nil end
 

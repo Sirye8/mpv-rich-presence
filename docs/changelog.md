@@ -12,6 +12,7 @@ Every change, version by version. The [release notes](https://github.com/Sirye8/
 - New text boxes, for the searches and everywhere else you type. Letters rise into place, deleted text fades out, and the cursor glides along. They can be used with the mouse too, and take the usual keys for moving and erasing by word, copying and cutting. Long text scrolls along with the cursor.
 - The panel keeps its content visible while it changes size during a search. Before, it blinked.
 - Screenshots saved while the panel is open no longer have a blurred box in them. **Ctrl+s**, which saves the window as you see it, still includes the panel.
+- Subtitles and signs behind the panel are blurred along with the video. Before, they showed through sharply and made the panel hard to read. A new one is covered after about a tenth of a second.
 - With no file open, or in a song without a cover, the panel is less transparent, because mpv can't blur anything behind it then.
 
 ## v3.1
