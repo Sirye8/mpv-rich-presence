@@ -2318,7 +2318,8 @@ return function(model)
         motion.finish()
         motion.set("shell",1); motion.set("page",1)
         unbind()
-        if dimensions() and session.id then
+        -- Without a window mpv's own text prompt is used, which mpv has since 0.38.
+        if (dimensions() or not ok_input) and session.id then
             session.cursor=#session.value
             session.selected=true
             local function changed()

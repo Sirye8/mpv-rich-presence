@@ -47,6 +47,7 @@ Every change, version by version. The [release notes](https://github.com/Sirye8/
 - The first page of the panel says **Anime lists** instead of AniList.
 - **High contrast** gets the stronger outlines it was meant to have.
 - The MyAnimeList sign-in can't share its port with another program anymore.
+- Searching and typing in the panel work without a video window on mpv older than 0.38, such as the one in Ubuntu 24.04.
 
 ### Under the hood
 
