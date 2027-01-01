@@ -107,6 +107,7 @@ local function verify()
     theirs({{50,50,80,80},{"x"}})
     assert(link.over(0,0,60,60) and not link.over(0,0,50,50) and not link.over(90,0,120,200))
     theirs("text"); assert(not link.over(0,0,100,100))
+    theirs({1,"x",{}}); assert(not link.over(0,0,100,100),"A broken box was used")
 
     -- Where the panel is, sent once per change.
     local boxes={{10.4,20.6,300.2,400}}

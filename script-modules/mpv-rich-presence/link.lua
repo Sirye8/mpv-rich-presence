@@ -86,6 +86,7 @@ return function(options)
     -- Whether one of its menus or questions is in this part of the window.
     function M.over(x,y,r,b)
         for _,box in ipairs(type(theirs)=="table" and theirs or {}) do
+            box=type(box)=="table" and box or {}
             local left,top,right,bottom=number(box[1],-1e5,1e5),number(box[2],-1e5,1e5),number(box[3],-1e5,1e5),number(box[4],-1e5,1e5)
             if left and top and right and bottom and left<r and right>x and top<b and bottom>y then return true end
         end
