@@ -1,5 +1,10 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 return function(options, modules, utils)
+    local pace=options.pace
+    local get=pace and pace.get or function(name) return mp.get_property_native(name) end
+    local send=pace and pace.send or function(command,failed)
+        if not mp.commandv(unpack(command)) and failed then failed() end
+    end
     -- mpv names a shader's options after its file, without the extension.
     local shaders={blur={file=utils.join_path(modules,"panel-blur.glsl"),prefix="panel-blur/"},
         frost={file=utils.join_path(modules,"panel-frost.glsl"),prefix="panel-frost/"}}
@@ -12,17 +17,19 @@ return function(options, modules, utils)
     local function stop_blur()
         if not active then return end
         mp.commandv("change-list","glsl-shaders","remove",active.file)
-        for _,name in pairs(slots) do
-            for _,key in ipairs(shape) do mp.commandv("change-list","glsl-shader-opts","remove",active.prefix..name..key) end
+        -- All of them at once: every change of this list makes mpv set up its picture again.
+        local args=mp.get_property_native("glsl-shader-opts") or {}
+        for name in pairs(args) do
+            if name:sub(1,#active.prefix)==active.prefix then args[name]=nil end
         end
-        for _,key in ipairs({"rp_strength","rp_method"}) do mp.commandv("change-list","glsl-shader-opts","remove",active.prefix..key) end
+        mp.set_property_native("glsl-shader-opts",args)
         active,geometry=nil,nil
     end
     -- Blur needs mpv's gpu-next output. Without it a see-through theme has to be darker to stay readable.
-    options.blur_works=function() return mp.get_property("current-vo")=="gpu-next" end
+    options.blur_works=function() return get("current-vo")=="gpu-next" end
     options.backdrop=function(bounds,radius,enabled,strength,method,shadow,slot,owner)
         slot=slot or "panel"
-        local d=mp.get_property_native("osd-dimensions") or {}
+        local d=get("osd-dimensions") or {}
         local l,t,r,b=d.ml or 0,d.mt or 0,d.mr or 0,d.mb or 0
         if not bounds or not enabled or not options.blur_works() or not d.w or not d.h
             or bounds[3]<=l or bounds[4]<=t or bounds[1]>=d.w-r or bounds[2]>=d.h-b then
@@ -47,14 +54,19 @@ return function(options, modules, utils)
         end
         key=table.concat(key,",")
         if geometry==key then return end
+        if active then
+            local list={}
+            for name,value in pairs(values) do list[#list+1]=shader.prefix..name.."="..value end
+            geometry=key
+            send({"change-list","glsl-shader-opts","add",table.concat(list,",")},function() geometry=nil end)
+            return
+        end
         local args=mp.get_property_native("glsl-shader-opts") or {}
         for name,value in pairs(values) do args[shader.prefix..name]=tostring(value) end
         if not mp.set_property_native("glsl-shader-opts",args) then return end
-        if not active then
-            if mp.commandv("change-list","glsl-shaders","append",shader.file) then active=shader
-            else
-                for name in pairs(values) do mp.commandv("change-list","glsl-shader-opts","remove",shader.prefix..name) end
-            end
+        if mp.commandv("change-list","glsl-shaders","append",shader.file) then active=shader
+        else
+            for name in pairs(values) do mp.commandv("change-list","glsl-shader-opts","remove",shader.prefix..name) end
         end
         if active then geometry=key end
     end
@@ -83,7 +95,7 @@ return function(options, modules, utils)
             "mpv-rich-presence-"..mode.."-"..mp.get_property("pid")..".bgra") or os.tmpname()}
         slots[#slots+1]=s
         local function remove()
-            if s.displayed then mp.commandv("overlay-remove",id); s.displayed=nil end
+            if s.displayed then send({"overlay-remove",tostring(id)}); s.displayed=nil end
         end
         s.remove=remove
         local function show()
@@ -91,9 +103,9 @@ return function(options, modules, utils)
             local key=table.concat(s.rect,":")
             if s.displayed==key then return end
             local x,y,size=s.rect[1],s.rect[2],s.rect[3]
-            if mp.commandv("overlay-add",id,x,y,s.file,0,"bgra",decode,decode,decode*4,size,size) then
-                s.displayed=key
-            end
+            s.displayed=key
+            send({"overlay-add",tostring(id),tostring(x),tostring(y),s.file,"0","bgra",tostring(decode),tostring(decode),
+                tostring(decode*4),tostring(size),tostring(size)},function() s.displayed=nil end)
         end
         local function load(url,x,y,size)
             if type(url)~="string" or not allowed(url) or not x then
@@ -181,11 +193,21 @@ return function(options, modules, utils)
             local cover=item and covers[item.url]
             local id=first_id+i-1
             if cover and cover.ready then
-                local key=table.concat({cover.file,cover.used,item.x,item.y,item.w,item.h},":")
-                if displayed[id]~=key and mp.commandv("overlay-add",id,item.x,item.y,cover.file,0,"bgra",
-                    cover.size[1],cover.size[2],cover.size[1]*4,item.w,item.h) then displayed[id]=key end
+                -- Only the lines that are in view are shown.
+                local above,below=item.above or 0,item.below or 0
+                local lines=cover.size[2]
+                local first=math.min(lines-1,math.floor(lines*above/item.h))
+                local count=math.max(1,math.min(lines-first,math.ceil(lines*(item.h-above-below)/item.h)))
+                local key=table.concat({cover.file,cover.used,item.x,item.y,item.w,item.h,above,below},":")
+                if displayed[id]~=key then
+                    displayed[id]=key
+                    local command={"overlay-add",id,item.x,item.y+above,cover.file,first*cover.size[1]*4,"bgra",
+                        cover.size[1],count,cover.size[1]*4,item.w,math.max(1,item.h-above-below)}
+                    for i,value in ipairs(command) do command[i]=tostring(value) end
+                    send(command,function() displayed[id]=nil end)
+                end
             elseif displayed[id] then
-                mp.commandv("overlay-remove",id)
+                send({"overlay-remove",tostring(id)})
                 displayed[id]=nil
             end
         end

@@ -95,9 +95,12 @@ return function(options)
         elseif color~=goal then
             from,goal,began=shown,color,mp.get_time()
             if not timer then
-                timer=mp.add_periodic_timer(1/30,function()
-                    if not began then timer:kill(); timer=nil end
-                    if options.redraw then options.redraw() end
+                timer=mp.add_periodic_timer(1/(options.pace and options.pace.rate() or 30),function()
+                    local done=not began
+                    if done then timer:kill(); timer=nil end
+                    -- On the way only the colors change, so nothing is laid out again.
+                    local again=not done and options.repaint or options.redraw
+                    if again then again() end
                 end)
             end
         end

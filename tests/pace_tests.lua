@@ -1,0 +1,85 @@
+-- The repeated frames that let the panel move at the speed of the display while a video plays.
+local real=mp
+local function verify()
+    local commands,observers,events,timers,props={},{},{},{}
+    local function reset(values)
+        commands,observers,events,timers={},{},{},{}
+        props={["current-vo"]="gpu-next",["current-tracks/video"]={id=1},["display-fps"]=144,["container-fps"]=24,speed=1,
+            pause=false,["idle-active"]=false,["display-sync-active"]="no",["watch-later-options"]={"start","vf"},["frame-drop-count"]=0}
+        for key,value in pairs(values or {}) do props[key]=value end
+    end
+    mp={
+        get_property=function(name) return props[name] end,
+        get_property_number=function(name,default) return props[name] or default end,
+        get_property_native=function(name) return props[name] end,
+        observe_property=function(name,_,fn) observers[name]=observers[name] or {}; table.insert(observers[name],fn) end,
+        register_event=function(name,fn) events[name]=fn end,
+        commandv=function(...) commands[#commands+1]=table.concat({...}," "); return props.fail==nil end,
+        add_timeout=function(seconds,fn)
+            local timer={seconds=seconds,fn=fn}; function timer:kill() self.dead=true end
+            timers[#timers+1]=timer; return timer
+        end,
+    }
+    mp.add_periodic_timer=mp.add_timeout
+    local function change(name,value) props[name]=value; for _,fn in ipairs(observers[name] or {}) do fn(name,value) end end
+    local function run(seconds) for _,timer in ipairs(timers) do if timer.seconds==seconds and not timer.dead then timer.fn() end end end
+    local function added() for i=#commands,1,-1 do local rate=commands[i]:match("fps=([%d%.]+)%]"); if rate then return tonumber(rate) end end end
+    local function removed() for _,command in ipairs(commands) do if command:find("vf remove",1,true) then return true end end return false end
+    local function start(values,options)
+        reset(values)
+        local pace=dofile(os.getenv("MPVRP_MODULES").."/pace.lua")(options or {})
+        pace.show("panel",true)
+        return pace
+    end
+
+    -- Any display, and the one the window is on now.
+    for _,fps in ipairs({30,50,59.94,60,75,120,143.999,165,240,360,500}) do
+        local pace=start({["display-fps"]=fps})
+        assert(math.abs(added()-fps)<.01 and pace.rate()==fps,"The rate of a "..fps.." Hz display was not followed")
+    end
+    local pace=start()
+    change("display-fps",60)
+    assert(added()==60 and pace.rate()==60,"Another display did not change the rate")
+    pace=start({["display-fps"]=false})
+    assert(pace.rate()==60 and added()==60,"An unknown display had no rate")
+    -- Twice the speed shows twice as many frames already.
+    start({speed=2}); assert(added()==72)
+
+    -- It ends a moment after the last thing closed, and leaves mpv as it was.
+    pace=start()
+    assert(commands[1]=="change-list watch-later-options remove vf","The filter could be saved with the playback position")
+    pace.show("pill",true); pace.show("panel",false); run(.7)
+    assert(not removed(),"The frames stopped while a prompt was open")
+    pace.show("pill",false)
+    assert(not removed())
+    run(.7)
+    assert(removed() and commands[#commands]=="change-list watch-later-options append vf","Something stayed behind")
+
+    -- Nothing to gain, or nothing that may be touched.
+    for _,values in ipairs({{pause=true},{["container-fps"]=144},{["current-vo"]="null"},{["display-sync-active"]="yes"},
+        {["current-tracks/video"]={id=1,albumart=true}},{["current-tracks/video"]={id=1,image=true}},{["current-tracks/video"]=false}}) do
+        start(values); assert(not added(),"Frames were repeated where they should not be")
+    end
+    start(nil,{menu_animations=false}); assert(not added())
+    pace=start({pause=true}); change("pause",false); assert(added()==144,"Nothing happened when the video went on")
+    -- Not available: tried once.
+    pace=start({fail=true}); local count=#commands; pace.update(); assert(#commands==count,"A filter that failed was tried again")
+
+    -- Slow shaders, and a computer that drops half of the frames for a while.
+    start({["vo-passes"]={fresh={{avg=8e6},{avg=2e6}}}}); assert(added()==72)
+    start(); run(1); assert(added()==144)
+    for i=1,3 do props["frame-drop-count"]=i*80; run(1) end
+    assert(added()==72,"A computer that cannot keep up was not given less to do")
+
+    -- Values mpv reports itself, without asking again.
+    pace=start()
+    props["osd-dimensions"]={w=100,h=50}
+    assert(pace.get("osd-dimensions").w==100)
+    change("osd-dimensions",{w=200,h=100}); props["osd-dimensions"]=nil
+    assert(pace.get("osd-dimensions").w==200)
+    pace.set("osd-dimensions",{w=300,h=100}); assert(pace.get("osd-dimensions").w==300)
+end
+local ok,err=pcall(verify)
+mp=real
+if not ok then mp.msg.error(err) end
+mp.add_timeout(.15,function() mp.commandv("quit",ok and "0" or "1") end)

@@ -17,6 +17,12 @@ return function(make_sheet, options)
         if shared~=M.shared() then regroup() end
     end
     -- For a colour that changes while something is on screen.
+    function M.repaint()
+        for _,list in pairs(places) do
+            local top=list[#list]
+            if top then top.ui.repaint() end
+        end
+    end
     function M.redraw()
         for _,list in pairs(places) do
             local top=list[#list]
@@ -43,7 +49,7 @@ return function(make_sheet, options)
         local closed=model.closed
         for key,value in pairs({compact=true,sections={},layer=layer,scale=options.menu_scale,
             animate=options.menu_animations,covers=options.covers and {show=function(list) options.covers.show(list,model.name) end},
-            blur_works=options.blur_works,
+            blur_works=options.blur_works,pace=options.pace,
             theme=function() return options.panel_theme and options.panel_theme(theme,look,around) end,
             motion=function() return options.motion_of and options.motion_of(look) end,
             avoid=function() return options.panel_bounds and options.panel_bounds() end,

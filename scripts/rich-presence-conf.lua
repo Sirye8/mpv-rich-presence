@@ -165,6 +165,7 @@ options.open_url = function(url)
 end
 local ok
 ok, menu = pcall(function()
+    options.pace=dofile(utils.join_path(modules,"pace.lua"))(options)
     dofile(utils.join_path(modules,"panel_media.lua"))(options,modules,utils)
     local sheet = dofile(utils.join_path(modules,"sheet.lua"))
     local help = dofile(utils.join_path(modules,"menu_help.lua"))
@@ -181,6 +182,10 @@ ok, menu = pcall(function()
     options.pick_title=pick.open
     local panel_sheet=dofile(utils.join_path(modules,"menu.lua"))(sheet,panel,options,help)
     options.panel_bounds=panel_sheet.bounds
+    options.repaint=function()
+        panel_sheet.repaint()
+        stage.repaint()
+    end
     options.redraw=function()
         if panel_sheet.open then panel_sheet.draw() end
         stage.redraw()
