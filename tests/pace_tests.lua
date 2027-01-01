@@ -75,6 +75,24 @@ local function verify()
     assert(added()==72,"A computer that cannot keep up was not given less to do")
     pace.show("panel",false); run(.7); pace.show("panel",true)
     assert(added()==72,"The next opening started too fast again")
+    -- Heavy shaders of the user are set aside when asked for, and come back in the same order.
+    local heavy={["vo-passes"]={fresh={{avg=10e6}}},["glsl-shaders"]={"a.glsl","b.glsl","x/panel-frost.glsl"}}
+    local function sent(text) for _,command in ipairs(commands) do if command:find(text,1,true) then return true end end return false end
+    pace=start(heavy); assert(added()==72 and not sent("glsl-shaders"),"Shaders were touched without being asked")
+    pace.light(true)
+    assert(added()==144 and sent("remove a.glsl") and sent("remove b.glsl") and not sent("remove x/panel"))
+    change("glsl-shaders",{"x/panel-frost.glsl"}); pace.show("panel",false); run(.7)
+    local order={}
+    for _,command in ipairs(commands) do order[#order+1]=command:match("glsl%-shaders pre (.+)") end
+    assert(order[1]=="b.glsl" and order[2]=="a.glsl" and #order==2,"The shaders did not come back")
+    -- Light ones stay, and so do others that a profile chose in the meantime.
+    pace=start({["glsl-shaders"]={"a.glsl"}}); pace.light(true); assert(not sent("glsl-shaders"))
+    pace=start(heavy); pace.light(true); change("glsl-shaders",{"c.glsl"}); pace.show("panel",false); run(.7)
+    assert(not sent("glsl-shaders pre"),"The shaders of a profile were replaced")
+    -- Windows lets mpv go first for as long as something is open. A choice of the user stays.
+    pace=start({priority="no"}); assert(sent("set priority abovenormal"))
+    pace.show("panel",false); run(.7); assert(commands[#commands]~="set priority abovenormal" and sent("set priority normal"))
+    start({priority="high"}); assert(not sent("set priority")); start(); assert(not sent("set priority"))
     -- The film falls behind the sound: less at once, and nothing when that was not enough.
     start(); props.avsync=.3; run(1); assert(math.abs(added()-48)<.01,"A late film was not helped at once")
     run(1); assert(removed(),"A film that stays late was not left alone")

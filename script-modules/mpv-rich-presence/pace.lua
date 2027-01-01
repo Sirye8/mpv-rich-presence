@@ -54,6 +54,47 @@ return function(options)
     -- How often the panel is worth drawing.
     function M.rate() return display() end
 
+    -- Shaders of the user run again for every repeated frame. Someone who wants that can have them set aside while
+    -- the panel is open, when they are what keeps it from moving at the rate of the display.
+    local light,aside=false,nil
+    local function shaders()
+        local list={}
+        for _,file in ipairs(M.get("glsl-shaders") or {}) do
+            if not file:find("panel%-%a+%.glsl$") then list[#list+1]=file end
+        end
+        return list
+    end
+    local function lighten()
+        if aside then return true end
+        local list=light and shaders() or {}
+        if #list==0 then return false end
+        aside=list
+        for _,file in ipairs(list) do M.send({"change-list","glsl-shaders","remove",file}) end
+        return true
+    end
+    local function give_back()
+        local list=aside
+        aside=nil
+        -- A profile may have chosen others in the meantime.
+        if not list or #shaders()>0 then return end
+        for i=#list,1,-1 do M.send({"change-list","glsl-shaders","pre",list[i]}) end
+    end
+
+    -- With a busy processor the panel gets its turn too late. Windows gives it one sooner for as long as it is open.
+    local priority
+    local function hurry(on)
+        if on and not priority then
+            local now=mp.get_property("priority")
+            if now~="no" and now~="" and now~="normal" then return end
+            priority=now
+            M.send({"set","priority","abovenormal"})
+        elseif not on and priority then
+            -- "no" would leave it as it is.
+            M.send({"set","priority","normal"})
+            priority=nil
+        end
+    end
+
     -- The rate to repeat frames at, or nil when the video is better left alone.
     local function target()
         if given_up or options.menu_animations==false then return end
@@ -67,6 +108,7 @@ return function(options)
         -- Heavy shaders run again for every repeated frame, so they set a limit.
         if not cost then measure() end
         local limit=cost>0 and .8/cost or math.huge
+        if wanted>limit and lighten() then limit=math.huge end
         local parts=divisor or os.time()-lowered_at<60 and lowered or 1
         while wanted/parts>limit and parts<8 do parts=parts+1 end
         divisor=parts
@@ -77,6 +119,7 @@ return function(options)
 
     local function remove()
         if guard then guard:kill(); guard=nil end
+        give_back()
         if not rate then return end
         rate,divisor=nil,nil
         M.send({"no-osd","vf","remove",label})
@@ -99,6 +142,10 @@ return function(options)
             local now=value("frame-drop-count")
             bad=drops and now-drops>rate*.45 and bad+1 or 0
             drops=now
+            -- Without the shaders it can still be too much.
+            local spent=0
+            if aside then for _,pass in ipairs((mp.get_property_native("vo-passes") or {}).fresh or {}) do spent=spent+(pass.avg or 0)/1e9 end end
+            if spent*rate>.95 then bad=2 end
             -- The film itself falls behind the sound. It matters more than the panel.
             local late=number("avsync")>.1
             if bad<2 and not late then return end
@@ -122,11 +169,17 @@ return function(options)
         if (visible[owner]==true)==on then return end
         visible[owner]=on or nil
         if release then release:kill(); release=nil end
-        if on then M.update()
+        if on then hurry(true); M.update()
         elseif not next(visible) then
             -- One prompt often follows another.
-            release=mp.add_timeout(.7,function() release=nil; M.update() end)
+            release=mp.add_timeout(.7,function() release=nil; hurry(false); give_back(); M.update() end)
         end
+    end
+    function M.light(on)
+        if light==on then return end
+        light,divisor=on,nil
+        if not on then give_back() end
+        if next(visible) then M.update() end
     end
 
     mp.observe_property("pause","bool",function(_,paused) M.set("pause",paused); if paused==false and (next(visible) or rate) then M.update() end end)
@@ -144,7 +197,7 @@ return function(options)
             if next(visible) then prepare(); return end
             measure()
             for _,name in ipairs({"pause","current-vo","current-tracks/video","container-fps","display-sync-active","idle-active",
-                "osd-dimensions","osd-scale-by-window","display-hidpi-scale","user-data/osc/margins","mouse-pos"}) do M.get(name) end
+                "glsl-shaders","osd-dimensions","osd-scale-by-window","display-hidpi-scale","user-data/osc/margins","mouse-pos"}) do M.get(name) end
             if rehearsed or M.get("pause") then return end
             local wanted=target()
             if not wanted then return end

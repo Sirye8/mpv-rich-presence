@@ -1126,13 +1126,16 @@ return function(make_sheet, send, options, help)
                     switch("Rise under the pointer",look.lift~=false,function() save_options({lift=look.lift==false}); refresh() end)
                 end
             end
+            if options.menu_animations~=false and options.pace then
+                switch("Set video shaders aside",look.light_video==true,function() save_options({light_video=look.light_video~=true}); refresh() end)
+            end
             switch("Magnetic",look.magnetic~=false,function() save_options({magnetic=look.magnetic==false}); refresh() end)
             heading("Layout")
             choice("Density",{"comfortable","compact"},(snap.panel_options or {}).density or "comfortable",function(v) save_options({density=v}); refresh() end)
+            choice("Card preview size",{"small","medium","large"},look.card_size or "medium",function(v) save_options({card_size=v}); refresh() end)
             local resume=(snap.panel_options or {}).resume==true
             opens(row("Edit home page",function() ui.push("Edit home") end))
             switch("Open on last page",resume,function() save_options({resume=not resume}); refresh() end)
-            choice("Card preview size",{"small","medium","large"},look.card_size or "medium",function(v) save_options({card_size=v}); refresh() end)
             heading("Size and place")
             local placed=snap.panel_options or {}
             local function measure(name,key,low,high,suffix,standard)
@@ -1633,13 +1636,13 @@ return function(make_sheet, send, options, help)
             switch("Ask for a score when completed",updates.score_prompt==true,function()
                 request("apply",{category="anilist-updates",values={score_prompt=not updates.score_prompt},scope="global"}); refresh()
             end)
+            switch("Retry when AniList is busy",updates.retry_busy==true,function()
+                request("apply",{category="anilist-updates",values={retry_busy=not updates.retry_busy},scope="global"}); refresh()
+            end)
             switch("Rewatch tracking",tracking.rewatch==true,function() apply("tracking",{rewatch=not tracking.rewatch}) end)
             if tracking.rewatch then
                 row("Start new viewing cycle",function()
                     confirm("Start a new local viewing cycle for "..(snap.title or "this anime")..
-            switch("Retry when AniList is busy",updates.retry_busy==true,function()
-                request("apply",{category="anilist-updates",values={retry_busy=not updates.retry_busy},scope="global"}); refresh()
-            end)
                         "? Watch counters start fresh and pending updates for this entry are cleared.",function() service("rearm") end)
                 end)
             end
@@ -2469,10 +2472,10 @@ return function(make_sheet, send, options, help)
                 large_image=type(card.large_image)=="string" and card.large_image:match("^https://") and card.large_image or nil,
                 small_image=type(card.small_image)=="string" and card.small_image:match("^https://") and card.small_image or nil}
         end,
+        card_scale=function() return ({small=.8,large=1.25})[(snap.panel_options or {}).card_size] or 1 end,
         page_name=page_name,
         animate=options.menu_animations,help=help,changed=clear_notice,position=function()
             return snap.panel_position and snap.panel_position~="" and snap.panel_position or config_position
-        card_scale=function() return ({small=.8,large=1.25})[(snap.panel_options or {}).card_size] or 1 end,
         end,
         before_leave=function(page)
             if page=="Menu" then
@@ -2500,6 +2503,7 @@ return function(make_sheet, send, options, help)
         -- The rows differ by tracked list, so a page opened before the first snapshot starts at its top.
         if mal_alone()~=((value.account or {}).site=="myanimelist") and ui.memory then ui.memory[ui.page]=nil end
         snap,fresh=value,{}
+        if options.pace then options.pace.light((value.panel_options or {}).light_video==true) end
         home.update(value)
         for page,scope in pairs(scopes) do
             if (snap.save_scopes or {})[page]==scope then scopes[page]=nil end
