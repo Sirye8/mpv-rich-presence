@@ -1453,6 +1453,26 @@ local function verify()
     end
 
     -- The home page is arranged with the mouse or the keyboard, and every change is saved at once.
+    do  -- The whole menu next to mpv-aura-osd and a prompt: every page with the card on it opens and shows its picture.
+        width,height=1280,720
+        local cover,prompt
+        local panel=dofile(modules.."/menu.lua")(sheet,function() end,{tmdb_key="",acoustid_key="",open_url=function() end,
+            link={layer=function() return 2000 end,look=function() end,moved=function() end,present=function() return true end},
+            prompt_bounds=function() return prompt end,menu_animations=false,motion_of=function() return {} end,
+            card_images={show=function(large) cover=large end}},help)
+        local snapshot={session=1,has_file=true,allowed=true,title="Fixture",card={name="mpv",details="Fixture",state="1",large_image="https://s4.anilist.co/a.jpg",buttons={}}}
+        for _,page in ipairs({"Now playing","Appearance","Card text","Artwork & badge","Card buttons"}) do
+            cover,prompt=nil,nil
+            panel.show(page)
+            clock=clock+2; panel.update(snapshot); panel.draw()
+            assert(cover=="https://s4.anilist.co/a.jpg",page.." did not show the picture of the card")
+            prompt={left=0,top=0,right=5000,bottom=5000}
+            clock=clock+2; panel.update(snapshot)
+            panel.draw()
+            assert(not cover,page.." drew the picture over a prompt")
+            panel.close()
+        end
+    end
     do
         local values,cleared={},nil
         local panel=dofile(modules.."/menu.lua")(sheet,function(req)

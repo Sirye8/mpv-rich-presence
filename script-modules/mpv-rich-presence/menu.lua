@@ -2455,7 +2455,7 @@ return function(make_sheet, send, options, help)
         density=function() return (snap.panel_options or {}).density end,motion=function() return options.motion_of(snap.panel_options or {}) end,above=options.prompt_bounds,
         resume=function() return (snap.panel_options or {}).resume==true end,rows=rows,refresh=refresh,notice=notice,scale=options.menu_scale,
         avatar=options.avatar,backdrop=options.backdrop,glass=options.glass,screenshot_keys=options.screenshot_keys,pace=options.pace,moved=function() if options.link then options.link.moved() end end,
-        above=function() return options.link and options.link.layer() or 0 end,blur_works=options.blur_works,theme=panel_theme,card_images=options.card_images,covers=options.covers,
+        raised=function() return options.link and options.link.layer() or 0 end,blur_works=options.blur_works,theme=panel_theme,card_images=options.card_images,covers=options.covers,
         -- Now playing and the card editing pages show the outgoing card.
         card_preview=function(page)
             local card=snap.card or {}
