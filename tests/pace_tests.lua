@@ -65,6 +65,8 @@ local function verify()
     end
     start(nil,{menu_animations=false}); assert(not added())
     pace=start({pause=true}); change("pause",false); assert(added()==144,"Nothing happened when the video went on")
+    pace=start({["current-vo"]="missing"}); assert(not added()); change("current-vo","gpu-next")
+    assert(added()==144,"Opened before mpv knew its video output, it stayed slow")
     -- Not available: tried once.
     pace=start({fail=true}); local count=#commands; pace.update(); assert(#commands==count,"A filter that failed was tried again")
 

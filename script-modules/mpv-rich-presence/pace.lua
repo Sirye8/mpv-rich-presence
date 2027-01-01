@@ -194,6 +194,8 @@ return function(options)
     end
 
     mp.observe_property("pause","bool",function(_,paused) M.set("pause",paused); if paused==false and (next(visible) or rate) then M.update() end end)
+    -- Right after mpv starts this isn't known yet, and the panel can be open by then.
+    mp.observe_property("current-vo","string",function(_,now) M.set("current-vo",now); if next(visible) then M.update() end end)
     mp.observe_property("speed","number",function(_,now) M.set("speed",now); if rate then M.update() end end)
     mp.observe_property("display-fps","number",function(_,now) M.set("display-fps",now); if rate then M.update() end end)
 
