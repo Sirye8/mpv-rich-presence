@@ -49,17 +49,30 @@ local function run()
         end end
         return {w=W,h=H,stride=W*4,format="bgr0",data=ffi.string(data,W*H*4)}
     end
-    local function answer(sign)
-        if not (#asked==2 and asked[1].flags=="subtitles" and asked[2].flags=="video") then error("The two pictures were not asked for together",2) end
+    local function answer(sign,film_only)
+        if film_only then
+            if not (#asked==1 and asked[1].flags=="video") then error("The colours were not renewed with the film alone",2) end
+            local one=asked
+            asked={}
+            one[1].fn(true,picture(nil,40,80,120))
+            return
+        end
+        if not (#asked==2 and asked[1].flags=="video" and asked[2].flags=="subtitles") then error("The two pictures were not asked for together",2) end
         local two=asked
         asked={}
-        two[1].fn(true,picture(sign,40,80,120)); two[2].fn(true,picture(nil,40,80,120))
+        two[1].fn(true,picture(nil,40,80,120)); two[2].fn(true,picture(sign,40,80,120))
     end
-    local function rest() if #asked>0 then answer({400,330,600,350}) end end
+    local function rest() if #asked>0 then answer({400,330,600,350},#asked==1) end end
     local function places()
         local list={}
-        for x,y,colour,alpha in (drawn or ""):gmatch("\\pos%((%-?%d+),(%-?%d+)%).-\\1c&H(%x+)&\\1a&H(%x+)&") do
-            list[#list+1]={x=tonumber(x),y=tonumber(y),colour=colour,alpha=tonumber(alpha,16)}
+        -- One line holds every other patch of a row, with see-through gaps in between.
+        for line in (drawn or ""):gmatch("[^\n]+") do
+            local x,y=line:match("\\pos%((%-?[%d.]+),(%-?%d+)%)")
+            for tags,width in line:gmatch("{([^{}]*)}m 0 0 l (%d+) 0") do
+                local colour,alpha=tags:match("\\1c&H(%x+)&\\1a&H(%x+)&")
+                if colour then list[#list+1]={x=tonumber(x),y=tonumber(y),colour=colour,alpha=tonumber(alpha,16)} end
+                x=x+width/8
+            end
         end
         return list
     end
@@ -77,7 +90,7 @@ local function run()
 
     say("sub-text","Sign")
     answer({100,100,200,130})
-    pass(.55)
+    pass(.3)
     local list=places()
     assert(#list>0,"A sign behind the panel stayed sharp")
     for _,at in ipairs(list) do
@@ -85,10 +98,12 @@ local function run()
         assert(at.alpha==0,"A patch let the sign through")
     end
     assert(drawn:find("\\clip(100,140,700,640)",1,true),"The patches are not cut off at the edge of the panel")
-    -- A new one is checked again soon, in case it moves. After that every two seconds.
-    answer({100,100,200,130}); pass(1.5)
+    for _,at in ipairs(list) do assert(at.colour=="785028","A patch does not have the colour of the film: "..at.colour) end
+    -- A new one is checked again soon, in case it moves. After that only the film is looked at, every two seconds.
+    assert(#asked==0); pass(.95); answer({100,100,200,130}); pass(1.5)
     assert(#asked==0,"A sign that stays was photographed too often")
-    pass(1); answer({100,100,200,130}); pass(.3)
+    pass(.8); answer(nil,true); pass(.3)
+    assert(#places()==#list,"The patches moved without a reason")
     -- The panel fades out: so do the patches.
     signs.place({panel={100,100,700,600,18,.5}},false,false,false)
     assert(places()[1].alpha==128,"The patches did not fade with the panel")
@@ -117,6 +132,20 @@ local function run()
         if #asked>0 then count=count+1; answer({100+i,100,200+i,130}) end
         pass(1/24)
     end
+    -- The same text drawn again and again is asked for even less, above all while the panel moves.
+    local again=0
+    for i=1,96 do
+        say("sub-start",i/24); signs.place(panel,false,false,false)
+        if #asked>0 then again=again+1; answer({150,100,250,130}) end
+        pass(1/24)
+    end
+    assert(again<=2,"The panel was held up "..again.." times in four seconds")
+    -- A jump in the film keeps the sign covered until the new place is there.
+    events.seek(); say("sub-text",""); say("sub-start",nil); pass(1)
+    assert(#places()>0 and #asked==0,"The sign showed while seeking")
+    events["playback-restart"](); pass(.5)
+    assert(drawn=="","The patches stayed after a jump")
+    say("sub-text","Sign"); answer({100,100,200,130}); pass(.3); rest()
     assert(count>=3 and count<=5,"A moving sign was photographed "..count.." times in two seconds")
 
     -- Subtitles that are pictures have no text.
@@ -127,6 +156,15 @@ local function run()
     assert(#places()>0)
     say("sub-visibility",false); pass(.5)
     assert(drawn=="","Hidden subtitles were covered")
+    say("sub-visibility",true); pass(.6)
+
+    -- With the frosted glass its shadow is drawn here, above the sign, and handed back afterwards.
+    rest(); say("sub-visibility",false); pass(3); say("sub-visibility",true)
+    answer({100,100,200,130}); pass(.3)
+    assert(signs.place(panel,1,false,false),"The shadow stayed below the sign")
+    assert(drawn:find("\\iclip(4,",1,true),"The shadow reaches into the panel")
+    say("sub-visibility",false); pass(.5)
+    assert(not signs.place(panel,1,false,false) and drawn=="","The shadow was drawn twice")
     say("sub-visibility",true); pass(.6)
 
     -- The panel closes while the pictures are on their way.
