@@ -1856,6 +1856,42 @@ local function verify()
     package.config="/"..real_config:sub(2)
     dofile(modules.."/panel_media.lua")(media,modules,{join_path=function(a,b) return a.."/"..b end})
     package.config=real_config
+    do  -- A saved screenshot has no glass in it, and its key still does what it did before.
+        local film,space={dw=1920,dh=800},{w=960,h=540,ml=0,mr=0,mt=70,mb=70}
+        local keys={{key="s",cmd="screenshot",priority=0},{key="S",cmd="screenshot video",priority=0},
+            {key="S",cmd="script-message-to aura screenshot video",priority=3},{key="Ctrl+s",cmd="screenshot window",priority=0},
+            {key="Alt+s",cmd="screenshot each-frame",priority=0},{key="x",cmd="screenshot",priority=-1},{key="q",cmd="quit",priority=0}}
+        local answers={["osd-dimensions"]=space,["video-out-params"]=film,["current-vo"]="gpu-next",["current-tracks/video"]={},["input-bindings"]=keys}
+        local sent,later={},{}
+        local old={get=mp.get_property_native,set=mp.set_property_native,command=mp.command,commandv=mp.commandv,after=mp.add_timeout}
+        mp.get_property_native=function(name) return answers[name] end
+        mp.set_property_native=function() end
+        mp.command=function(text) sent[#sent+1]=text end
+        mp.commandv=function(...) sent[#sent+1]=table.concat({...}," "); return true end
+        mp.add_timeout=function(_,fn) later[#later+1]=fn; return {kill=function() end} end
+        local shown,kept_ready={},image_ready
+        package.config="/"..real_config:sub(2)
+        dofile(modules.."/panel_media.lua")(shown,modules,{join_path=function(a,b) return a.."/"..b end})
+        package.config,image_ready=real_config,kept_ready
+        local function glass() sent={}; shown.backdrop({20,90,300,400},18,true,24,"frosted",1); shown.glass(); return table.concat(sent," ") end
+        local function size(text) return text:match("rp_film_w=(%d+)"),text:match("rp_film_h=(%d+)") end
+        local w,h=size(glass())
+        assert(w=="1920" and h=="800","The glass does not know the size of a screenshot")
+        space.w,space.h,space.mt,space.mb=1920,1080,140,140
+        w,h=size(glass())
+        assert(w=="0" and h=="0","The glass is off while the window shows the film at its own size")
+        local found=shown.screenshot_keys()
+        assert(found.s and found.S and not found["Ctrl+s"] and not found["Alt+s"] and not found.x and not found.q,"The wrong keys count as screenshots")
+        sent,later={},{}
+        found.S()
+        w=size(sent[1])
+        assert(w=="1920" and #sent==1,"The glass stayed for the screenshot, or it was taken too early")
+        table.remove(later,1)()
+        assert(sent[2]=="script-message-to aura screenshot video","The key lost what it did before")
+        table.remove(later)()
+        assert(size(sent[3])=="0","The glass did not come back")
+        mp.get_property_native,mp.set_property_native,mp.command,mp.commandv,mp.add_timeout=old.get,old.set,old.command,old.commandv,old.after
+    end
     local function cover(url,x,y,more)
         local item={url=url,x=x,y=y,w=40,h=60,scale=1,zoom=3,move_x=0,move_y=0}
         for key,value in pairs(more or {}) do item[key]=value end

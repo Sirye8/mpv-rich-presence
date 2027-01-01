@@ -32,6 +32,51 @@ return function(options, modules, utils)
         active,geometry,waiting_glass=nil,nil,nil
         if now then forget_options() else mp.add_timeout(.5,forget_options) end
     end
+    -- The shader leaves a picture of this size alone, because that is a screenshot. When the window shows the film
+    -- at that very size they can't be told apart, so then the size is only given while a screenshot is taken.
+    local aside=false
+    local function film()
+        local size,d=get("video-out-params") or get("video-params"),get("osd-dimensions")
+        if type(size)~="table" or type(d)~="table" or not size.dw or not size.dh or not d.w then return 0,0,false end
+        local w,h=size.dw,size.dh
+        if (tonumber(size.rotate) or 0)%180==90 then w,h=h,w end
+        local same=math.abs(d.w-(d.ml or 0)-(d.mr or 0)-w)<1 and math.abs(d.h-(d.mt or 0)-(d.mb or 0)-h)<1
+        if same and not aside then return 0,0,true end
+        return w,h,same
+    end
+    local function send_film()
+        if not active then return end
+        local w,h=film()
+        send({"change-list","glsl-shader-opts","add",active.prefix.."rp_film_w="..w..","..active.prefix.."rp_film_h="..h})
+        geometry=nil
+    end
+    -- The keys that take a screenshot, each with what it did plus the glass out of the way.
+    -- One that takes the window as it is keeps the glass.
+    options.screenshot_keys=function()
+        local top,found={},{}
+        for _,bound in ipairs(mp.get_property_native("input-bindings") or {}) do
+            local before=top[bound.key]
+            if (bound.priority or 0)>=0 and (not before or bound.priority>before.priority) then top[bound.key]=bound end
+        end
+        for key,bound in pairs(top) do
+            local command=bound.cmd or ""
+            if command:find("%f[%w]screenshot%f[^%w]") and not command:find("window",1,true) and not command:find("each-frame",1,true) then
+                found[key]=function()
+                    local _,_,same=film()
+                    if not active or not same or aside then mp.command(command); return end
+                    aside=true
+                    send_film()
+                    -- The glass is gone with the next picture on the screen. The screenshot is then taken on another
+                    -- thread of mpv, which needs a moment to begin.
+                    mp.add_timeout(.03,function()
+                        mp.add_timeout(.06,function() aside=false; send_film() end)
+                        mp.command(command)
+                    end)
+                end
+            end
+        end
+        return found
+    end
     -- Blur needs mpv's gpu-next output. Without it a see-through theme has to be darker to stay readable.
     -- Without a picture, as in a song or with no file open, mpv runs no shaders either.
     options.blur_works=function() return get("current-vo")=="gpu-next" and type(get("current-tracks/video"))=="table" end
@@ -60,7 +105,8 @@ return function(options, modules, utils)
         local shader=(lead.method=="frosted" or lead.method=="frosted-light") and shaders.frost or shaders.blur
         if active and active~=shader then stop_blur() end
         local values={rp_strength=lead.strength,rp_method=methods[lead.method] or 0,rp_depth=lead.depth}
-        local key={lead.strength,values.rp_method,lead.depth}
+        values.rp_film_w,values.rp_film_h=film()
+        local key={lead.strength,values.rp_method,lead.depth,values.rp_film_w,values.rp_film_h}
         for name,prefix in pairs(slots) do
             for i,part in ipairs(shape) do
                 local value=string.format("%.2f",areas[name] and areas[name][i] or 0)

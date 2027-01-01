@@ -43,6 +43,7 @@ return function(model)
     end)
 
     local typing = make_typing(D,motion)
+    local shots_timer
 
     local frame = make_frame(model)
     local function ask(name,default)
@@ -1276,7 +1277,8 @@ return function(model)
         if not ui.open then return end
         ui.open,ui.hidden,ui.caller=false,nil,nil
         if model.moved then model.moved() end
-        ui.keyboard=nil
+        ui.keyboard,ui.shots=nil,nil
+        if shots_timer then shots_timer:kill(); shots_timer=nil end
         frame.drop()
         ui.dismiss_choices(false)
         if editing and editing.dialog and input.terminate then input.terminate() end
@@ -2529,6 +2531,14 @@ return function(model)
     end
     mp.set_key_bindings(bindings,mouse_section,"force")
 
+    -- The glass steps aside for a screenshot. While something is typed, these keys are letters.
+    local function bind_shots()
+        for key,run in pairs(ui.shots or {}) do
+            local id="rich_presence_"..name.."_shot_"..key
+            mp.add_forced_key_binding(key,id,run)
+            keys[#keys+1]=id
+        end
+    end
     controls=function()
         local function keys()
             bind("HOME",function() focus(-100000) end); bind("END",function() focus(100000) end)
@@ -2581,6 +2591,7 @@ return function(model)
         end
         if not model.quiet or ui.keyboard then bind("ESC",model.compact and not model.quiet and ui.close or ui.escape) end
         mp.enable_key_bindings(mouse_section,"allow-hide-cursor")
+        bind_shots()
     end
 
     -- Gives a prompt that leaves the keyboard alone the keys, for whoever opened it with one.
@@ -2740,6 +2751,17 @@ return function(model)
         ui.draw()
         -- After the first picture: mpv is busy for a moment when it starts to repeat frames.
         if model.pace then model.pace.show(ui,true) end
+        -- Asking mpv for its keys takes a moment, so that waits until the panel stands still.
+        if model.screenshot_keys then
+            if shots_timer then shots_timer:kill() end
+            shots_timer=mp.add_timeout(.5,function()
+                shots_timer=nil
+                if not ui.open or ui.hidden then return end
+                local first=ui.shots==nil
+                ui.shots=model.screenshot_keys()
+                if first and not editing then bind_shots() end
+            end)
+        end
     end
     return ui
 end

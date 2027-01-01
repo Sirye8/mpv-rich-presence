@@ -73,6 +73,12 @@
 //!PARAM rp_depth
 //!TYPE float
 1.0
+//!PARAM rp_film_w
+//!TYPE float
+0.0
+//!PARAM rp_film_h
+//!TYPE float
+0.0
 //!PARAM rp_strength
 //!TYPE float
 6.0
@@ -93,6 +99,9 @@ float outside(vec2 p, vec4 box, float radius) {
 }
 
 vec4 hook() {
+    // mpv also runs this for screenshots, which have the size of the film. The panel is not in those.
+    if (all(lessThan(abs(HOOKED_size - vec2(rp_film_w, rp_film_h)), vec2(0.5))))
+        return HOOKED_tex(HOOKED_pos);
     vec2 p = HOOKED_pos * HOOKED_size;
     // How much of the blur shows here. It fades with the panel.
     float cover = 0.0;
