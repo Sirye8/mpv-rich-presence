@@ -4,6 +4,8 @@ Every change, version by version. The [release notes](https://github.com/Sirye8/
 
 ## Unreleased
 
+- **Updates from the panel.** Once a day mpv looks for a newer release on GitHub and offers to install it. The new **Updates** page has **Check now**, a switch for the daily check, and **Install updates by itself**, which is off by default. Downloads are compared with the release's checksum and installed after mpv closes. Settings, history and accounts aren't touched, and the old version is put back if something goes wrong. See [Update from the panel](user-guide.md#update-from-the-panel).
+- **Get mpv-aura-osd** on the same page installs it after you confirm. It only shows while you don't have it.
 - Works together with [mpv-aura-osd](https://github.com/Sirye8/mpv-aura-osd) when both run. The panel and prompts follow its colors, glass, font and motion, and mpv-aura-osd shows the title and cover found here. **Follow mpv-aura-osd's look** under **Panel look** turns the first part off. It only shows while mpv-aura-osd runs. See [Together with mpv-aura-osd](user-guide.md#together-with-mpv-aura-osd).
 - Private sessions and hidden or excluded files stay private from mpv-aura-osd too.
 - With no file open, or in a song without a cover, the panel is less transparent, because mpv can't blur anything behind it then.

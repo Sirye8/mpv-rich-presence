@@ -33,6 +33,7 @@
 - **Last.fm scrobbling.** Scrobbles with Now Playing updates, an offline queue and **Love**.
 - **An in-player panel.** Press **Alt+p** to see and change everything. It has search, quick switches, Undo for every change, and colors taken from the cover of what's playing.
 - **Light on resources.** Recognition runs inside the plugin. Python only starts for accounts, list tracking and Last.fm.
+- **Updates itself.** mpv tells you when a new version is out and installs it from the panel. Your settings and history stay. You can turn the check off.
 - **Private when you want.** Hide a file or folder, filter folders, hide Discord for an hour or start a private session that stops lookups and tracking.
 
 ## Install
@@ -42,7 +43,7 @@
 3. Start the Discord desktop app, then open any video or song in mpv. The card appears on your profile.
 4. Press **Alt+p** to open the panel.
 
-**Upgrading?** Copy only the `scripts` folder and keep your `rich-presence.conf`. Your settings, matches and history in `data.sqlite3` carry over. See [install or upgrade](docs/user-guide.md#install-or-upgrade) for portable installs and older versions.
+**Upgrading?** From v3.2 on, the **Updates** page in the panel does it for you. To upgrade by hand, copy only the `scripts` folder and keep your `rich-presence.conf`. Your settings, matches and history in `data.sqlite3` carry over. See [install or upgrade](docs/user-guide.md#install-or-upgrade) for portable installs and older versions.
 
 ## Discord cards
 
@@ -76,6 +77,7 @@ You can drag the panel, resize it, zoom it with Ctrl and the wheel, and rearrang
 | **Privacy & windows** | Hide files or folders, set folder filters, start a private session or pick which mpv window shares. |
 | **Panel look** | Theme, colors, blur, motion, size and position of the panel, and where prompts appear. |
 | **Saved data** | Find and clear saved matches, caches and watch records. Export and import your settings. |
+| **Updates** | Your version, a check for a newer one, and its installation. |
 | **Diagnostics** | Release, Discord status, provider and service health at a glance. |
 
 <table>

@@ -36,6 +36,23 @@ On upgrade, keep your existing `rich-presence.conf` and `scripts/mpv-rich-presen
 
 The Windows x64 ZIP includes Python and Chromaprint. The Linux ZIP includes Chromaprint and uses Python 3.9 or newer from your system. Since v3.0, Python only handles accounts, list tracking and Last.fm. Recognition runs inside the plugin. Source installs can use `fpcalc` on PATH. Run the Discord desktop app and allow activity sharing to publish a card. The bundled config and public services are ready to use.
 
+### Update from the panel
+
+Once a day, a little after mpv starts, mpv asks GitHub whether a newer release is out. If there is one, a small message offers **Install**, **What's new** and **Later**. The **Updates** page shows your version and has **Check now**.
+
+| Setting | What it does |
+| --- | --- |
+| Check for updates | On by default. Turn it off and mpv never asks GitHub by itself. **Check now** still works. |
+| Install updates by itself | Off by default. Turn it on to download new versions without being asked. |
+
+An update is downloaded and compared with the checksum of the release. If they differ, for example after a broken download, nothing is installed. The new version takes the place of the old one after you close mpv. With several mpv windows open, that is when the last one closes. Until then, **Don't install it** on the same page cancels it.
+
+Only the program's own files are replaced. Your `rich-presence.conf`, settings, history, accounts and saved choices aren't touched. The files of the version before stay in `scripts/mpv-rich-presence/updates/backup`. If replacing them fails, they are put back, and mpv tells you the next time it starts.
+
+GitHub sees the request like any visit to the release page, with your IP address. The title of what you play, your accounts and your settings aren't part of it.
+
+Copies you built yourself can't be updated this way. The same goes for a `scripts` folder mpv can't write to, or one made of symbolic links. Use the package as described above.
+
 ## Use the panel
 
 Press **Alt+p**. The panel opens on its home page:
@@ -64,6 +81,7 @@ Up and Down move between the rows you can use, Enter selects, and Left and Right
 | Recognition & folders | Choose where to look, pin a match, set up the not-sure prompt and personal videos, and review saved choices. |
 | Privacy & windows | Hide a card or folder, choose a publishing window or start a private session. |
 | Saved data | Find saved profiles, matches, caches, timers and proposals. Review what a clear operation removes. |
+| Updates | See your version, check for a newer one and install it. |
 | Diagnostics | See the installed release, permission, active provider, rule source, tracking, service health and Discord publishing status. |
 
 Rows look like what they do. The round icon at the end of a row says what it opens: a right arrow is a page, a down arrow a list of choices and an outward arrow a link. When a row changes a value, the old one is grey and the new one sits in a pill. Tinted rows run an action, and rows with no fill only show a value. Small grey labels split longer pages into groups such as **Status** and **Saved settings**. Status rows on **Privacy & windows** and **Diagnostics** carry a green, amber or red dot.
@@ -138,6 +156,8 @@ If [mpv-aura-osd](https://github.com/Sirye8/mpv-aura-osd) runs in the same mpv, 
 - The panel and the prompts take mpv-aura-osd's colors, glass, font and motion, and change along with it. To keep your own theme, turn off **Follow mpv-aura-osd's look** under **Panel look**. The size of the panel always stays yours.
 - mpv-aura-osd gets the title, episode and cover of what's playing, so it doesn't have to look them up again. In a private session, and for a file or folder you hide or exclude, it only learns that the file is private. With Discord sharing off and no tracking either, nothing is looked up, so mpv-aura-osd gets no title.
 - When you open a page from mpv-aura-osd's menu, going back from it returns there.
+
+Without mpv-aura-osd, the **Updates** page has **Get mpv-aura-osd**. It first shows the version, the size and where it comes from, and downloads it only after you confirm. Files you already have stay as they are, including an `aura.conf`. The page then lists what is left for you to do: mpv-aura-osd needs `osc=no` in `mpv.conf`, and other controls such as uosc have to be taken out of `scripts`.
 
 The covers mpv-aura-osd shows are saved in `scripts/mpv-rich-presence/covers`. The newest 200 are kept, and clearing all caches or **Reset everything** removes them.
 
