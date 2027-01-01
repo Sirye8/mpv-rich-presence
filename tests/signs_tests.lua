@@ -167,6 +167,18 @@ local function run()
     assert(not signs.place(panel,1,false,false) and drawn=="","The shadow was drawn twice")
     say("sub-visibility",true); pass(.6)
 
+    -- The film was seen before, so a new sign is covered at once, wherever it may be, and a moment later only where
+    -- it is.
+    say("sub-visibility",false); rest(); pass(3); rest(); say("sub-visibility",true); rest()
+    say("current-tracks/sub/codec","ass"); say("sub-text",""); pass(1); rest(); pass(6); rest()
+    assert(drawn=="")
+    say("sub-text/ass-full","Dialogue: 0,0:00:01.00,0:00:02.00,Signs,,0,0,0,,{\\pos(1,1)}Gate"); say("sub-text","Gate")
+    local wide=#places()
+    assert(wide>40 and #asked==2,"A new sign waited for a picture before it was covered")
+    answer({100,100,200,130}); pass(.3); rest()
+    assert(#places()>0 and #places()<wide/2,"Everything behind the panel stayed covered")
+    say("sub-text",""); pass(.5); say("sub-visibility",false); pass(3); say("sub-visibility",true)
+
     -- The panel closes while the pictures are on their way.
     local late=asked
     signs.place()

@@ -19,6 +19,10 @@ return function(options,refresh)
     -- it in another place. Touched: when the panel last moved. Seeking: no line is known until mpv is there.
     local fresh,redrawn,shifted,touched,seeking,took=false,false,false,-9,false,0
     local hit,hit_cols -- where subtitles were at the last look
+    -- The colours of the film, kept ready while the panel is open. A sign is covered with them the moment it starts,
+    -- and a moment later it is known where exactly it is. Guessed: that moment isn't over yet.
+    local film_colours,guessed=nil,false
+    local habits={} -- per style of the subtitles: where its lines were behind the panel, and how often they weren't
     local overlay,shown,drawn_for
     local shaded=false -- whether the shadow of the panel is drawn here
 
@@ -44,15 +48,14 @@ return function(options,refresh)
         return max(0,min(1,r)),max(0,min(1,g)),max(0,min(1,b))
     end
 
-    -- Compares the picture with and without subtitles. Gives the patches to draw, by their number.
-    -- With only the picture of the film, the patches stay where they were and get new colours.
-    local function covered(without,with,same)
-        if without.w<64 or without.h<64 or with and (with.w~=without.w or with.h~=without.h) then return end
+    -- Takes the colours of the film and compares it with the picture that has subtitles, when there is one.
+    local function study(without,with)
+        if without.w<64 or without.h<64 or with and (with.w~=without.w or with.h~=without.h) then return false end
         local rows=ROWS
         local cols=max(4,floor(rows*without.w/without.h+.5))
-        if not with and hit_cols~=cols then return end
+        if not with and hit_cols~=cols then hit=nil end
         local film,both=ffi.cast("const uint8_t*",without.data),with and ffi.cast("const uint8_t*",with.data)
-        local mean={}
+        local mean={cols=cols,rows=rows}
         if with then hit,hit_cols={},cols end
         for row=0,rows-1 do
             for col=0,cols-1 do
@@ -75,30 +78,39 @@ return function(options,refresh)
                 if differs then hit[n]=true end
             end
         end
-        local cells={}
-        if not next(hit) then return cells,cols,rows end
+        film_colours=mean
+        return true
+    end
+
+    -- The patches to draw, by their number: those that wanted says yes to, in the colours of the film around them.
+    local function patches(wanted)
+        local cols,rows,cells=film_colours.cols,film_colours.rows,{}
         local whole=FINE*FINE*255
         for row=0,rows-1 do
             for col=0,cols-1 do
-                local touched,r,g,b2,total=false,0,0,0,0
-                for y=max(0,row-1),min(rows-1,row+1) do
-                    for x=max(0,col-1),min(cols-1,col+1) do
-                        local n=y*cols+x
-                        local weight=(x==col and 2 or 1)*(y==row and 2 or 1)
-                        local one=mean[n]
-                        r,g,b2,total=r+one[1]*weight,g+one[2]*weight,b2+one[3]*weight,total+weight
-                        touched=touched or hit[n]
+                if wanted(col,row) then
+                    local r,g,b,total=0,0,0,0
+                    for y=max(0,row-1),min(rows-1,row+1) do
+                        for x=max(0,col-1),min(cols-1,col+1) do
+                            local one,weight=film_colours[y*cols+x],(x==col and 2 or 1)*(y==row and 2 or 1)
+                            r,g,b,total=r+one[1]*weight,g+one[2]*weight,b+one[3]*weight,total+weight
+                        end
                     end
-                end
-                if touched then
-                    r,g,b2=r/total/whole,g/total/whole,b2/total/whole
+                    r,g,b=r/total/whole,g/total/whole,b/total/whole
                     -- A screenshot of a film in its own size already has the glass in it.
-                    if not same then r,g,b2=graded(r,g,b2) end
-                    cells[row*cols+col]={r,g,b2,1}
+                    if not style.same then r,g,b=graded(r,g,b) end
+                    cells[row*cols+col]={r,g,b,1}
                 end
             end
         end
         return cells,cols,rows
+    end
+    local function beside_hit(col,row)
+        local cols,rows=film_colours.cols,film_colours.rows
+        for y=max(0,row-1),min(rows-1,row+1) do
+            for x=max(0,col-1),min(cols-1,col+1) do if hit[y*cols+x] then return true end end
+        end
+        return false
     end
 
     local function mixed(cell)
@@ -178,22 +190,27 @@ return function(options,refresh)
         else overlay:update() end
     end
 
-    -- A line far from the panel leaves its shadow alone.
-    local function near_panel(cells,cols,rows)
+    -- Whether a patch is behind the panel or in its shadow.
+    local function behind(cols,rows)
         local d=seen["osd-dimensions"]
-        if type(d)~="table" then return false end
+        if type(d)~="table" then return function() return false end end
         local w,h=(d.w-(d.ml or 0)-(d.mr or 0))/cols,(d.h-(d.mt or 0)-(d.mb or 0))/rows
-        for n in pairs(cells) do
-            local x,y=n%cols*w,floor(n/cols)*h
+        return function(col,row)
             for _,area in pairs(areas) do
                 local reach=2*area[5]
-                if x<area[3]+reach and x+w>area[1]-reach and y<area[4]+reach and y+h>area[2]-reach then return true end
+                if col*w<area[3]+reach and (col+1)*w>area[1]-reach and row*h<area[4]+reach and (row+1)*h>area[2]-reach then return true end
             end
+            return false
         end
+    end
+    local function near_panel(cells,cols,rows)
+        local near=behind(cols,rows)
+        for n in pairs(cells) do if near(n%cols,floor(n/cols)) then return true end end
         return false
     end
 
-    -- From what shows at the moment to the new patches. What is no longer covered fades away.
+    -- From what shows at the moment to the new patches. A new one is there at once, since the sign
+    -- below it is as well. What is no longer covered fades away.
     local function turn_to(cells,cols,rows)
         local old=grid and grid.cols==cols and grid.rows==rows and grid.cells or {}
         local new={}
@@ -202,7 +219,7 @@ return function(options,refresh)
             if a>.004 or cells[n] then new[n]={from={r,g,b,a},to=cells[n] or {r,g,b,0}} end
         end
         for n,to in pairs(cells) do
-            if not new[n] then new[n]={from={to[1],to[2],to[3],0},to=to} end
+            if not new[n] then new[n]={from=to,to=to} end
         end
         grid,drawn_for={cols=cols,rows=rows,cells=new},nil
         if ticking then ticking:kill(); ticking=nil end
@@ -222,8 +239,50 @@ return function(options,refresh)
         end)
     end
     local function clear()
-        hit,fresh,redrawn,shifted=nil,false,false,false
+        hit,fresh,redrawn,shifted,guessed=nil,false,false,false,false
         if grid and next(grid.cells) then turn_to({},grid.cols,grid.rows) end
+    end
+
+    -- The styles of the lines on the screen. Those that are put somewhere with a tag count as signs.
+    local function lines()
+        local list={}
+        if seen.pictures then list["*"]="line" end
+        for line in (seen["sub-text/ass-full"] or ""):gmatch("[^\r\n]+") do
+            local name,text=line:match("^%a+:[^,]*,[^,]*,[^,]*,([^,]*),(.*)$")
+            if name then
+                local put=text:find("\\pos%(") or text:find("\\move%(") or text:find("\\p%d") or text:find("\\an[4-9]")
+                list[put and name.."*" or name]=put and "sign" or "line"
+            end
+        end
+        return list
+    end
+    -- Covers what a new line probably covers. Signs can be anywhere, other lines mostly where the last ones were.
+    local function guess()
+        if not film_colours or guessed then return end
+        local cols,rows=film_colours.cols,film_colours.rows
+        local near,everywhere,places=behind(cols,rows),false,{}
+        for name,kind in pairs(lines()) do
+            local habit=habits[name]
+            if kind=="sign" and (not habit or habit.missed<2) then everywhere=true end
+            if habit and habit.cols==cols then for n in pairs(habit.places) do places[n]=true end end
+        end
+        if not everywhere and not next(places) then return end
+        local now=grid and grid.cols==cols and grid.cells or {}
+        guessed=true
+        turn_to(patches(function(col,row)
+            local n=row*cols+col
+            return places[n] or now[n] and now[n].to[4]>0 or everywhere and near(col,row)
+        end))
+    end
+    local function learn(cells,cols,rows)
+        local near,places=behind(cols,rows),{}
+        for n in pairs(cells) do if near(n%cols,floor(n/cols)) then places[n]=true end end
+        for name in pairs(lines()) do
+            local habit=habits[name]
+            if not habit or habit.cols~=cols then habit={cols=cols,places={},missed=0}; habits[name]=habit end
+            if next(places) then habit.missed=0; if not name:find("%*$") or name=="*" then habit.places=places end
+            else habit.missed=habit.missed+1 end
+        end
     end
 
     local look
@@ -233,17 +292,23 @@ return function(options,refresh)
     end
     look=function()
         if not on or seeking then return end
-        if not playing_line() then clear(); return end
+        local line=playing_line()
+        if not line then
+            clear()
+            if not (seen.styled or seen.pictures) then return end
+        elseif fresh then guess() end
         if busy then return end
         local began=mp.get_time()
         -- mpv draws all subtitles once more for a look, which can hold up the panel. So it looks soon only for a
         -- new line, and seldom while the panel moves.
-        local gap=fresh and .5 or math.max(began-touched<.15 and 4 or shifted and 1 or 2,min(5,took*8))
+        local gap=line and fresh and (guessed and 0 or .5) or math.max(began-touched<.15 and 4 or shifted and 1 or 2,min(5,took*8))
+        if not film_colours then gap=min(gap,.5) end
         local left=gap-(began-last)
         if left>0 then later(min(.25,left)); return end
         if wait then wait:kill(); wait=nil end
-        local wanted=(fresh or redrawn or shifted or not hit) and {"video","subtitles"} or {"video"}
-        busy,last,fresh,redrawn=true,began,false,false
+        local wanted=line and (fresh or redrawn or shifted or not hit) and {"video","subtitles"} or {"video"}
+        busy,last=true,began
+        if line then fresh,redrawn=false,false end
         local shots,missing={},#wanted
         -- Asked for together, both show the same frame.
         for i,flags in ipairs(wanted) do
@@ -253,27 +318,30 @@ return function(options,refresh)
                 if missing>0 then return end
                 busy,took=false,mp.get_time()-began
                 if not on or seeking then return end
-                if not playing_line() then clear(); return end
-                if shots[1] and shots[#wanted] then
-                    local cells,cols,rows=covered(shots[1],shots[2],style.same)
-                    if cells then
-                        local now=grid and grid.cells or {}
-                        shifted=false
-                        for n in pairs(cells) do if not now[n] or now[n].to[4]==0 then shifted=true end end
-                        turn_to(cells,cols,rows)
-                    end
+                local good=shots[1] and shots[#wanted] and study(shots[1],shots[2])
+                if not playing_line() then clear()
+                elseif good and hit and not (fresh and #wanted==1) then
+                    local cells,cols,rows=patches(beside_hit)
+                    local now=grid and grid.cells or {}
+                    -- After a guess it isn't known whether the sign moves.
+                    shifted=guessed
+                    for n in pairs(cells) do if not now[n] or now[n].to[4]==0 then shifted=true end end
+                    if #wanted==2 then guessed=false; learn(cells,cols,rows) end
+                    turn_to(cells,cols,rows)
                 end
+                if fresh then look()
                 -- While it is paused nothing changes by itself.
-                if fresh or shifted or seen.pause~=true then later(.1) end
+                elseif shifted or seen.pause~=true then later(.1) end
             end)
         end
     end
 
-    local watched={"sub-text","sub-start","sub-visibility","sid","current-tracks/sub/codec","pause","osd-dimensions"}
+    local watched={"sub-text/ass-full","sub-text","sub-start","sub-visibility","sid","current-tracks/sub/codec","pause","osd-dimensions"}
     local function changed(name,value)
         if name=="current-tracks/sub/codec" then
             seen.pictures=type(value)=="string" and (value:find("pgs") or value:find("dvd") or value:find("dvb") or value:find("xsub"))~=nil
-            fresh=true
+            seen.styled=value=="ass"
+            fresh,habits=true,{}
         else
             if name=="sub-text" and (value or "")~="" and value~=seen[name] then fresh=true end
             if name=="sid" or name=="sub-visibility" then fresh=true end
@@ -284,18 +352,18 @@ return function(options,refresh)
             end
             seen[name]=value
         end
-        if name=="osd-dimensions" then draw() else look() end
+        if name=="osd-dimensions" then draw() elseif name~="sub-text/ass-full" then look() end
     end
     -- A sign stays covered until mpv is at the new place.
     local function seek() seeking=true end
-    local function seeked() seeking,fresh,last=false,true,-9; look() end
+    local function seeked() seeking,fresh,guessed,last=false,true,false,-9; look() end
 
     -- Where there is glass now, in pixels of the film area. Nil when there is none. Depth is that of the shadow in
     -- the frosted shader. True when the shadow is drawn here.
     function M.place(list,depth,light,same)
         if not has_ffi or not mp.command_native_async or not list or not next(list) then
             if not on then return end
-            on,areas,grid,hit,shaded,seeking=false,nil,nil,nil,false,false
+            on,areas,grid,hit,shaded,seeking,film_colours,guessed=false,nil,nil,nil,false,false,nil,false
             if wait then wait:kill(); wait=nil end
             if ticking then ticking:kill(); ticking=nil end
             mp.unobserve_property(changed)
