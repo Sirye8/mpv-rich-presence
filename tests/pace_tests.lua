@@ -75,7 +75,7 @@ local function verify()
     aura(); assert(added()==144,"Nothing was there once it had finished")
     reset(); pace=dofile(os.getenv("MPVRP_MODULES").."/pace.lua")({}); aura(48); pace.show("panel",true); assert(added()==144,"It was too slow for the panel")
     reset(); pace=dofile(os.getenv("MPVRP_MODULES").."/pace.lua")({}); aura(143.999); pace.show("panel",true)
-    run(.25); change("frame-drop-count",10); run(.25); assert(added()==72,"The film kept losing pictures to its filter")
+    run(.25); change("frame-drop-count",10); run(.25); change("frame-drop-count",20); run(.25); assert(added()==72,"The film kept losing pictures to its filter")
     pace=start(); change("override-display-fps",0); assert(count("override-display-fps 1000")==2,"Another script took it away")
     pace.show("panel",false); run(.7); assert(commands[#commands]~="override-display-fps 1000" and sent("override-display-fps 0"))
     start({["override-display-fps"]=75}); assert(not sent("override-display-fps"),"A rate that the user set was changed")
@@ -108,8 +108,9 @@ local function verify()
 
     -- Lost pictures or a film behind its sound: first fewer repeats, then none, then a slower panel, and at most 4 times.
     pace=start(); run(.25); change("frame-drop-count",4); run(.25); assert(added()==144,"A repeat that was lost counted as a picture of the film")
-    change("frame-drop-count",10); run(.25); assert(added()==72,"A computer that cannot keep up was not given less to do")
-    run(.25); change("frame-drop-count",13); run(.25); assert(added()==48)
+    change("frame-drop-count",10); run(.25); assert(added()==144,"It was slowed down by something opening")
+    run(.25); change("frame-drop-count",20); run(.25); change("frame-drop-count",30); run(.25); assert(added()==72,"A computer that cannot keep up was not given less to do")
+    run(.25); change("frame-drop-count",33); run(.25); assert(added()==48)
     run(.25); assert(added()==48 and not removed(),"It was given less to do without a reason")
     props.avsync=-.3; run(.25); assert(removed() and pace.rate()==144,"A late film was not helped")
     run(.25); assert(pace.rate()==72); for _=1,9 do run(.25) end; assert(pace.rate()==36)
@@ -117,6 +118,16 @@ local function verify()
     assert(not added() and pace.rate()==36,"The next opening started too fast again")
     -- After a jump the film may be an easier one.
     change("container-fps",24); events["playback-restart"](); assert(added()==144,"It stayed slow for good")
+    -- While it stays open it gets another try, but not while something moves, and the next one takes longer.
+    local clock,later=os.time,0
+    os.time=function() return clock()+later end
+    pace=start(); run(.25); change("frame-drop-count",20); run(.25); change("frame-drop-count",30); run(.25); assert(added()==72)
+    later=9; pace.nudge(); run(.25); run(.25); assert(added()==72,"The picture was stopped while the panel moved")
+    later=11; run(.25); assert(added()==144,"It stayed slow for as long as the panel was open")
+    run(.25); change("frame-drop-count",40); run(.25); change("frame-drop-count",50); run(.25); assert(added()==72)
+    later=22; run(.25); run(.25); assert(added()==72,"It was tried again too soon")
+    later=30; run(.25); assert(added()==144)
+    os.time=clock
 
     -- Heavy shaders of the user are set aside when asked for, and come back in the same order.
     local heavy={["vo-passes"]={fresh={{avg=10e6}}},["glsl-shaders"]={"a.glsl","b.glsl","x/panel-frost.glsl"}}

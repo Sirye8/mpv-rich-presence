@@ -175,9 +175,11 @@ return function(options)
         end
     end
     local function none() end
-    function M.nudge() if free and not ((rate or theirs or 0)*value("speed")>display()*.9) then mp.command_native_async(NUDGE,none) end end
+    local moved,patience,busy=0,8,false
+    function M.nudge() moved=os.time(); if free and not ((rate or theirs or 0)*value("speed")>display()*.9) then mp.command_native_async(NUDGE,none) end end
     local function hold()
         if free then return end
+        busy=false
         free,own_bar=true,M.get("osd-bar") and "yes" or nil
         if own_bar then M.send({"no-osd","set","osd-bar","no"}) end
         M.send({"no-osd","set","video-timing-offset","0"})
@@ -188,9 +190,19 @@ return function(options)
             local now=value("frame-drop-count")
             local lost=drops and now-drops or 0
             drops=now
+            -- It may only have been busy for a moment. Another try stops the picture for a blink, so it waits until nothing
+            -- moves, and longer each time.
+            if (times or divisor) and lost==0 and os.time()-times_at>patience and os.time()-moved>1 then
+                times,divisor,lowered,patience,drops=nil,nil,nil,patience*2,nil
+                repeat_pictures(repeats())
+                return
+            end
             -- What is lost is mostly one of many times that the same picture is shown.
-            if lost<math.max(3,(rate or theirs or 0)*.04) and math.abs(number("avsync"))<.1 then return end
-            drops=nil
+            local late=math.abs(number("avsync"))>=.1
+            if lost<math.max(3,(rate or theirs or 0)*.04) and not late then busy=false; return end
+            -- At the rate of the display none of them is missed, so it takes more than the load of something opening.
+            if not late and not busy and (rate or theirs or 0)*value("speed")>display()*.9 then busy=true; return end
+            drops,busy=nil,false
             if rate or theirs and not times then
                 local now=repeats()
                 times,times_at=now>few() and few() or now-1,os.time()
@@ -199,6 +211,7 @@ return function(options)
             end
             divisor=math.min((divisor or 1)+1,4)
             lowered,lowered_at=divisor,os.time()
+            times_at=lowered_at
         end)
     end
     -- mpv draws for scripts no more often than the screen shows pictures, and lets a request that comes a hair too early
@@ -305,7 +318,7 @@ return function(options)
         -- A new file: its values are asked for, since the changes may not be reported yet.
         for _,name in ipairs({"current-tracks/video","container-fps"}) do M.set(name,(mp.get_property_native(name))) end
         -- Another part of the film may have fewer signs.
-        times=nil
+        times,patience=nil,8
         prepare()
         if next(visible) then M.update() end
     end)
