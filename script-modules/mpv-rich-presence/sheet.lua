@@ -1490,6 +1490,17 @@ return function(model)
         end
         return {x=x,y=y,width=width,height=height,beside=beside,from_x=from_x,from_y=from_y,
             key=target.key,lines=lines,max_scroll=max_scroll}
+        -- Next to the card preview there is room below it, or above.
+        if beside and on_card(x,y,x+width,y+height) then
+            local card=layout.card
+            local below,above=card.y+card.h+12,card.y-height-12
+            if below<=ceiling then y=below
+            elseif above>=layout.min_top then y=above
+            elseif layout.max_bottom-below-4>=80 then
+                height=layout.max_bottom-below-4
+                y,max_scroll=below,math.max(max_scroll,full-height+25)
+            end
+        end
     end
 
     -- The first tooltip grows out of its row. While one is still there, it glides over to the next row instead.
@@ -1865,10 +1876,11 @@ return function(model)
             else
                 if row.cells then
                     -- Buttons of the row above share its card, with a margin around them.
-                    local margin=row.inside and 10 or 0
+                    -- The highlight of that row goes down to its edge, so they keep some distance from it.
+                    local margin,above=row.inside and 10 or 0,row.inside and (theme.twin and 7 or 4) or 0
                     tall[i],places[i]=cell_layout(row,inner-margin*2,available,m)
-                    for _,place in ipairs(places[i]) do place.x=place.x+margin end
-                    tall[i]=tall[i]+margin
+                    for _,place in ipairs(places[i]) do place.x,place.y=place.x+margin,place.y+above end
+                    tall[i]=tall[i]+margin+above
                 elseif row.plain then tall[i]=21
                 elseif row.button or row.primary then tall[i]=m.chip+4
                 else
