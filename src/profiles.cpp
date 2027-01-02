@@ -35,9 +35,29 @@ namespace mpvrp
             (state.folder_session_exception || state.folder_exception == state.scope_path);
     }
 
+    std::string private_path(const mpv_node& node)
+    {
+        if (node.format != MPV_FORMAT_NODE_MAP || !node.u.list) return {};
+        std::string path;
+        bool on = false;
+        for (int i = 0; i < node.u.list->num; ++i)
+        {
+            const std::string_view key = node.u.list->keys[i];
+            const auto& value = node.u.list->values[i];
+            if (key == "path" && value.format == MPV_FORMAT_STRING) path = value.u.string;
+            if (key == "on") on = value.format == MPV_FORMAT_FLAG && value.u.flag != 0;
+        }
+        return on ? path : std::string{};
+    }
+
+    bool private_elsewhere(const rich_presence_state& state)
+    {
+        return !state.private_path.empty() && state.private_path == state.current_file_path;
+    }
+
     bool local_permission(const rich_presence_state& state)
     {
-        return state.config_received && !state.store_failed && !state.private_session && !state.profiles_unread
+        return state.config_received && !state.store_failed && !state.private_session && !private_elsewhere(state) && !state.profiles_unread
             && !state.hard_block && !state.privacy.value("block_lookup", false)
             && (state.media_has_audio || state.media_has_video)
             && (folder_exception_active(state) || passes_configured_folders(state));

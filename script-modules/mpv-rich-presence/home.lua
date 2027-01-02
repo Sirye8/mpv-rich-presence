@@ -183,8 +183,13 @@ return function(menu)
             {id="Hide for 1 hour",glyph="clock",on=hidden>0,sub=hidden>0 and "Until "..os.date("%H:%M",os.time()+hidden) or "Off",run=function()
                 menu.request("hide_minutes",{minutes=hidden>0 and 0 or 60})
             end},
-            {id="Hide this file",glyph="hide",on=snap.hidden_file==true,sub=snap.hidden_file and "Hidden" or "Off",
-                run=snap.has_file~=false and function() menu.request("hide_file") end or nil},
+            {id="Hide this file",glyph="hide",on=snap.hidden_file==true or snap.private_elsewhere==true,
+                sub=snap.private_elsewhere and "In mpv-aura-osd" or snap.hidden_file and "Hidden" or "Off",
+                run=snap.has_file~=false and function()
+                    -- What was made private over there can only be undone there.
+                    if snap.private_elsewhere and not snap.hidden_file then menu.notice("This file is private in mpv-aura-osd. Turn that off there.")
+                    else menu.request("hide_file") end
+                end or nil},
             {id="This window",glyph="window",on=snap.owner==true,sub=snap.owner and "On Discord" or "Not on Discord",
                 run=function() menu.request("claim") end},
         }
@@ -211,7 +216,7 @@ return function(menu)
         elseif page=="Last.fm" then return lastfm.expired and "Needs reconnecting" or lastfm.name or "Not connected"
         elseif page=="Panel look" then return menu.theme_name()
         elseif page=="Updates" then return menu.update_state()
-        elseif page=="Privacy & windows" then return snap.private and "Private session" or nil end
+        elseif page=="Privacy & windows" then return snap.private and "Private session" or snap.private_elsewhere and "Private file" or nil end
     end
 
     -- What plays now, in the words of the file's own match.

@@ -69,6 +69,8 @@ namespace mpvrp
         bool pinned_elsewhere = false, pinned_here = false;
         bool yield_idle_pin = false;
         bool private_session = false, hidden_file = false;
+        // The path that mpv-aura-osd says is private, or nothing. Never saved.
+        std::string private_path;
         std::chrono::steady_clock::time_point hide_until{};
         std::string config_preset = "original";
         std::string config_source = "auto";

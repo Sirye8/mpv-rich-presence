@@ -24,6 +24,10 @@ namespace mpvrp
     // Saved rules for the current file, and whether they allow this window to share or look anything up.
     bool passes_configured_folders(const rich_presence_state& state);
     bool folder_exception_active(const rich_presence_state& state);
+    // The path in what mpv-aura-osd says about a private file, or nothing while it is not private.
+    std::string private_path(const mpv_node& node);
+    // Whether the open file was made private in mpv-aura-osd.
+    bool private_elsewhere(const rich_presence_state& state);
     bool local_permission(const rich_presence_state& state);
     // Reads every saved rule for state.scope_path. Throws when the database cannot be read; the state
     // then keeps its previous rules, and profiles_unread stops sharing until a later read succeeds.

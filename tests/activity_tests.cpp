@@ -199,6 +199,7 @@ static bool every_privacy_check_blocks_sharing()
         {"settings not received", [](rich_presence_state& s) { s.config_received = false; }},
         {"saved data failed", [](rich_presence_state& s) { s.store_failed = true; }},
         {"private session", [](rich_presence_state& s) { s.private_session = true; }},
+        {"private in mpv-aura-osd", [](rich_presence_state& s) { s.private_path = s.current_file_path; }},
         {"saved rules unread", [](rich_presence_state& s) { s.profiles_unread = true; }},
         {"excluded file", [](rich_presence_state& s) { s.hard_block = true; }},
         {"lookups blocked", [](rich_presence_state& s) { s.privacy["block_lookup"] = true; }},
@@ -214,6 +215,26 @@ static bool every_privacy_check_blocks_sharing()
         block(state);
         if (local_permission(state)) { std::cerr << "shared despite: " << name << std::endl; return false; }
     }
+    // What was private in mpv-aura-osd is about one file, and a file hidden here stays hidden after it.
+    rich_presence_state other;
+    allow(other);
+    other.private_path = "/media/b.mkv";
+    other.hidden_file = true;
+    if (!local_permission(other) || !other.hidden_file) { std::cerr << "another private file blocked this one" << std::endl; return false; }
+    // Only a path that is on counts, and anything else in its place is ignored.
+    char path_key[] = "path", on_key[] = "on", path[] = "/media/a.mkv";
+    char* keys[] = {path_key, on_key};
+    mpv_node values[2]{};
+    values[0].format = MPV_FORMAT_STRING; values[0].u.string = path;
+    values[1].format = MPV_FORMAT_FLAG; values[1].u.flag = 1;
+    mpv_node_list list{2, values, keys};
+    mpv_node node{};
+    node.format = MPV_FORMAT_NODE_MAP; node.u.list = &list;
+    if (private_path(node) != path) { std::cerr << "a private file of mpv-aura-osd was not seen" << std::endl; return false; }
+    values[1].u.flag = 0;
+    if (!private_path(node).empty()) { std::cerr << "a file stayed private after that was turned off" << std::endl; return false; }
+    values[1].format = MPV_FORMAT_STRING; values[1].u.string = path;
+    if (!private_path(node).empty() || !private_path({}).empty()) { std::cerr << "a strange value made a file private" << std::endl; return false; }
     // A folder exception lets a blacklisted file through, but never past the other checks.
     rich_presence_state excepted;
     allow(excepted);

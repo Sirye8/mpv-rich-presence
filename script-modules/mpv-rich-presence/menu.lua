@@ -1406,6 +1406,9 @@ return function(make_sheet, send, options, help)
                 apply("tracking",{without_sharing=not tracking.without_sharing})
             end)
             heading("This window")
+            if snap.private_elsewhere then
+                row("This file   Private in mpv-aura-osd",nil,false,nil,"This file").tip="It was made private in mpv-aura-osd. Until you turn that off there or the file closes, it isn't shared, looked up, tracked or scrobbled."
+            end
             row(snap.private and "End private session" or "Start private session",function()
                 request("private",{enabled=not snap.private}); refresh()
             end)

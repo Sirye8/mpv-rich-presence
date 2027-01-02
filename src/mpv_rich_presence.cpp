@@ -134,6 +134,7 @@ static std::string discord_status(const rich_presence_state& state, bool active,
     if (state.profiles_unread || (!state.store_error.empty() && chrono::steady_clock::now() - state.store_error_time < 5s))
         return "Saved data busy · retrying";
     if (state.private_session) return "Private session";
+    if (private_elsewhere(state)) return "Private in mpv-aura-osd";
     if (!state.is_enabled.value_or(false)) return "Sharing off";
     if (!state.application_id) return "Set a Discord application ID";
     if (!state.scope_path.empty() && !folder_exception_active(state) && !passes_configured_folders(state))
@@ -334,7 +335,7 @@ static void tell_link(rich_presence_state& state)
 {
     link_state now;
     now.path = state.current_file_path;
-    now.hidden = !state.config_received || state.store_failed || state.private_session || state.profiles_unread || state.hard_block
+    now.hidden = !state.config_received || state.store_failed || state.private_session || private_elsewhere(state) || state.profiles_unread || state.hard_block
         || state.privacy.value("block_lookup", false) || sharing_hidden(state)
         || (!folder_exception_active(state) && !passes_configured_folders(state));
     now.allowed = !now.hidden && (state.media_has_audio || state.media_has_video);
@@ -356,6 +357,15 @@ static void tell_link(rich_presence_state& state)
     if (playing == state.told_playing) return;
     set_mpv_native(state.mpv, "user-data/mpv-rich-presence/playing", playing);
     state.told_playing = std::move(playing);
+}
+
+// What is being asked or counted for the open file ends when it becomes private.
+static void stop_services(const rich_presence_state& state)
+{
+    if (!state.store) return;
+    state.store->clear("player", state.instance_id);
+    state.store->clear("response", state.instance_id);
+    state.store->put("cancel", state.instance_id, {{"session", state.file_session}});
 }
 
 static void tell_panel(const rich_presence_state& state, const char* message, const nlohmann::json& data)
@@ -854,12 +864,7 @@ static void handle_client_message(rich_presence_state& state, mpv_event_client_m
             if (action == "private")
             {
                 state.private_session = req.at("enabled").get<bool>();
-                if (state.private_session && state.store)
-                {
-                    state.store->clear("player",state.instance_id);
-                    state.store->clear("response",state.instance_id);
-                    state.store->put("cancel",state.instance_id,{{"session",state.file_session}});
-                }
+                if (state.private_session) stop_services(state);
             }
             else if (action == "hide_file") state.hidden_file = !state.hidden_file;
             else if (action == "folder_exception")
@@ -1446,6 +1451,7 @@ auto mpv_open_cplugin_impl(mpv_handle* ctx) -> int
     mpv_observe_property(state.mpv, 1, "metadata", MPV_FORMAT_NONE);
     mpv_observe_property(state.mpv, 1, "media-title", MPV_FORMAT_NONE);
     mpv_observe_property(state.mpv, 2, "user-data/mpv-aura-osd/link", MPV_FORMAT_NODE);
+    mpv_observe_property(state.mpv, 3, "user-data/mpv-aura-osd/private", MPV_FORMAT_NODE);
     set_mpv_native(state.mpv, "user-data/mpv-rich-presence/link", {{"version", 1}});
     set_mpv_native(state.mpv, "user-data/mpv-rich-presence/boxes", nlohmann::json::array());
     mpv_observe_property(state.mpv, 0, "pause", MPV_FORMAT_FLAG);
@@ -1535,6 +1541,14 @@ auto mpv_open_cplugin_impl(mpv_handle* ctx) -> int
                 {
                     std::string_view name(change->name);
                     if (event->reply_userdata == 2) state.linked = change->format == MPV_FORMAT_NODE && static_cast<mpv_node*>(change->data)->format == MPV_FORMAT_NODE_MAP;
+                    if (event->reply_userdata == 3)
+                    {
+                        const bool could_look = lookup_allowed(state), was = private_elsewhere(state);
+                        state.private_path = change->format == MPV_FORMAT_NODE ? private_path(*static_cast<mpv_node*>(change->data)) : std::string{};
+                        if (private_elsewhere(state) && !was) stop_services(state);
+                        if (could_look != lookup_allowed(state)) on_eligibility_changed(state);
+                        state.force_update = true;
+                    }
                     if (name=="speed" || name=="pause" || name=="paused-for-cache" || name=="seeking") ++last_seek;
                 }
             }
@@ -1953,7 +1967,7 @@ auto mpv_open_cplugin_impl(mpv_handle* ctx) -> int
                 {"watch_retention",state.store ? state.store->get("watch-retention","global") : nlohmann::json::object()},
                 {"anilist_updates",state.store ? state.store->get("anilist-updates","global") : nlohmann::json::object()},
                 {"step_progress",state.store ? state.store->get("step-progress",state.instance_id) : nlohmann::json::object()},
-                {"private", state.private_session}, {"hidden_file", state.hidden_file}, {"correction", state.correction},
+                {"private", state.private_session}, {"private_elsewhere", private_elsewhere(state)}, {"hidden_file", state.hidden_file}, {"correction", state.correction},
                 {"hidden_until_exit",state.hidden_until_exit},{"track_allowed",watch},{"version",MPVRP_VERSION},
                 {"hidden_seconds",std::max<int64_t>(0,chrono::duration_cast<chrono::seconds>(
                     state.hide_until-chrono::steady_clock::now()).count())},{"appearance_scope",state.appearance_scope},

@@ -829,6 +829,10 @@ local function verify()
     select_choice("180")
     assert(last_request.action=="hide_minutes" and last_request.minutes==180)
     assert(not find("Privacy & windows","Use this window") and not find("Recognition & folders","Folder filters"))
+    -- A file that is private in mpv-aura-osd says so. Without that nothing mentions it.
+    assert(not find("Privacy & windows","This file"),"An ordinary file was called private")
+    menu.update({session=8,private_elsewhere=true})
+    assert(find("Privacy & windows","This file").label=="This file   Private in mpv-aura-osd","A private file was not explained")
     -- One search form: the chosen provider, a prefilled title, and IDs or links from three sites.
     menu.update({session=8,allowed=true,match=42,title="Fixture anime",provider="local"})
     assert(find("Recognition & folders","Search").label=="Search   Fixture anime")
