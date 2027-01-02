@@ -778,6 +778,10 @@ return function(model)
         end
     end
 
+    local function on_card(x,y,r,b)
+        local card=layout.card
+        return card and x<card.x+card.w and r>card.x and y<card.y+card.h and b>card.y
+    end
     -- How far a tooltip has grown, and the corner it grows from.
     local function tip_size() return theme.twin and .6+.4*motion.get("hint") or .55+.45*motion.get("hint") end
     local function draw_tip(ass,shell)
@@ -788,11 +792,12 @@ return function(model)
             local opacity = shell*math.max(0,math.min(1,hint*(theme.twin and 1.4 or 1.7)))
             local x,y,r,b=motion.get("tip:x",tip.x),motion.get("tip:y",tip.y),motion.get("tip:r",tip.x+tip.width),motion.get("tip:b",tip.y+tip.height)
             -- Next to the panel it is the same glass. Over the panel it has to hide what is below it.
-            glass=layout.glass and tip.beside and model.backdrop
+            local bare=tip.beside and not on_card(x,y,r,b)
+            glass=layout.glass and bare and model.backdrop
             local size=tip_size()
             local function out(value,from) return (from+(value-from)*size)*scale end
             -- Words of a menu of mpv-aura-osd would show through as well.
-            local over=not tip.beside or theme.twin and model.over and model.over(x*scale,y*scale,r*scale,b*scale)
+            local over=not bare or theme.twin and model.over and model.over(x*scale,y*scale,r*scale,b*scale)
             local rounding=theme.twin and math.min(14*theme.sizes.panel_radius/18,(b-y)/2) or 15
             if glass then
                 model.backdrop({out(x,tip.from_x),out(y,tip.from_y),out(r,tip.from_x),out(b,tip.from_y)},rounding*size*scale,theme.blur,theme.strength,theme.method,opacity,"tip",ui)
@@ -801,7 +806,7 @@ return function(model)
                 box(ass,x,y+5,r,b+5,"000000",.34*opacity,15,nil,nil,"\\blur7")
             end
             if theme.twin then D.glass(ass,x,y,r,b,rounding,theme.glass,opacity,0,glass,over and .985 or nil)
-            else box(ass,x,y,r,b,tip.beside and theme.black or theme.hint,(glass and theme.opacity or .975)*opacity,15,
+            else box(ass,x,y,r,b,bare and theme.black or theme.hint,(glass and theme.opacity or .975)*opacity,15,
                 (theme.contrast and .9 or .20)*opacity,theme.contrast and theme.text or theme.rim) end
             opacity=opacity*motion.get("tip:text",1)
             local area={limit=tip.max_scroll,view_top=y+8,view_bottom=y+tip.height-25,x=x,r=r}
@@ -1342,8 +1347,10 @@ return function(model)
         if beat<now-period then beat=now end
         local function frame_due()
             animation_timer,ui.ticking=nil,true
+            local before=sending
             tick()
             ui.ticking=nil
+            newest=sending-before
             animate(true)
         end
         animation_timer=mp.add_timeout(math.max(0,beat-now),function()
@@ -1353,10 +1360,8 @@ return function(model)
         end)
     end
     -- For what starts to move while it is drawn.
-            local before=sending
     function ui.wake() if not ui.ticking then animate() end end
     -- Sends one value somewhere. The first time it starts from the given place.
-            newest=sending-before
     local function go(key,to,kind,from,precision)
         if from~=nil and not motion.has(key) then motion.set(key,from) end
         motion.to(key,to,kind,precision)
@@ -1462,6 +1467,7 @@ return function(model)
             end
         end
         height=height+8
+        local full=height
         -- Short help gets a small tooltip.
         if not options then width=math.min(width,math.max(120,widest+16)) end
         local max_scroll=0
@@ -1484,12 +1490,6 @@ return function(model)
             else y=target.y-height-8 end
         end
         y=math.max(layout.min_top,math.min(y,ceiling))
-        if not beside then
-            from_x=math.max(x+16,math.min((target.x+target.r)/2,x+width-16))
-            from_y=y>=target.y and y or y+height
-        end
-        return {x=x,y=y,width=width,height=height,beside=beside,from_x=from_x,from_y=from_y,
-            key=target.key,lines=lines,max_scroll=max_scroll}
         -- Next to the card preview there is room below it, or above.
         if beside and on_card(x,y,x+width,y+height) then
             local card=layout.card
@@ -1501,6 +1501,12 @@ return function(model)
                 y,max_scroll=below,math.max(max_scroll,full-height+25)
             end
         end
+        if not beside then
+            from_x=math.max(x+16,math.min((target.x+target.r)/2,x+width-16))
+            from_y=y>=target.y and y or y+height
+        end
+        return {x=x,y=y,width=width,height=height,beside=beside,from_x=from_x,from_y=from_y,
+            key=target.key,lines=lines,max_scroll=max_scroll}
     end
 
     -- The first tooltip grows out of its row. While one is still there, it glides over to the next row instead.
@@ -2677,6 +2683,8 @@ return function(model)
             if inside(item,x,y) and (in_popup and y>=popup.view_top and y<popup.view_bottom or not in_popup and not item.key:match("^choice:")) then target=item; break end
         end
         local own=editing and target and target.key=="row:"..tostring(editing.id)
+        local hot=editing and editing.value~="" and target and (own and x>target.r-36 or target.key=="search:erase") and 1 or 0
+        if motion.target("hover:typing:clear")~=hot then touch("hover:typing:clear",hot,hot==1 and "rise" or "leave") end
         if own or editing and not editing.live and target and target.key=="search:erase" then
             -- In the box itself a press places the caret, or empties it at its end.
             if event=="down" then
@@ -2695,8 +2703,6 @@ return function(model)
             end
         elseif editing and target and target.key~="save" and target.key~="cancel" then target=nil end
         local key=target and target.key
-        local hot=editing and editing.value~="" and target and (own and x>target.r-36 or target.key=="search:erase") and 1 or 0
-        if motion.target("hover:typing:clear")~=hot then touch("hover:typing:clear",hot,hot==1 and "rise" or "leave") end
         if event=="hover" then
             if popup and not in_popup then target,key=nil,nil end
             if key==hovered then

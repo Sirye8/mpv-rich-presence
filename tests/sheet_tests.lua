@@ -495,7 +495,7 @@ local function verify()
         assert(at and at[1]>bounds[1] and at[1]<bounds[3] and at[2]<bounds[4] and at[2]>bounds[2]+100,"The card did not move into the panel")
         narrow.close(); width=before
     end
-    -- Card images stay visible unless a tooltip or dropdown actually overlaps them.
+    -- Card images stay visible unless something overlaps them, and a tooltip finds a place next to the card.
     local card_rows,shown={}
     for i=1,16 do card_rows[i]={id="c"..i,label="Card row "..i,tip="Help for card row "..i..".",run=function() end} end
     local card_ui=sheet({sections={},animate=false,rows=function() return card_rows end,refresh=function() end,closed=function() end,
@@ -521,7 +521,7 @@ local function verify()
     hover_tip(lowest.key:sub(5))
     assert(shown.large and shown.small,"A tooltip clear of the card hid its images")
     hover_tip("c1")
-    assert(not shown.large and not shown.small,"A tooltip over the artwork left the images above it")
+    assert(shown.large and shown.small,"A tooltip lay over the card next to it")
     card_ui.mouse_moved(nil,{hover=false})
     assert(shown.large and shown.small,"Images did not return after the tooltip closed")
     card_ui.close()
@@ -1976,6 +1976,7 @@ local function verify()
     package.config="/"..real_config:sub(2)
     os.tmpname=function() made=made+1; return "/tmp/lua_private"..made end
     mp.register_event=function() end
+    mp.add_hook=function() end
     local image_ready
     mp.get_script_name=function() return "tests" end
     mp.msg={verbose=function() end}
