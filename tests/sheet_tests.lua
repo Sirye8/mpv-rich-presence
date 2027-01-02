@@ -875,6 +875,12 @@ local function verify()
     assert(not tile("Sharing").on)
     tile("Sharing").run()
     assert(applied.values.mode=="generic","The switch turned a generic card into a full one")
+    menu.update({session=8,has_file=true,privacy={mode="full"},reason="Sharing off"})
+    assert(not tile("Sharing").on and tile("Sharing").sub=="Turned off","The card was off, but its switch was not")
+    local send,sent=mp.commandv
+    mp.commandv=function(...) sent=table.concat({...}," ") end
+    tile("Sharing").run(); mp.commandv=send
+    assert(sent=="script-message-to rich_presence on","The switch did not turn the card on again")
     tile("Tracking").run()
     assert(menu.page=="Accounts","Tracking without an account did not offer to connect one")
     tile("Hide for 1 hour").run()

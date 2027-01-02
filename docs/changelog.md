@@ -23,6 +23,7 @@ Every change, version by version. The [release notes](https://github.com/Sirye8/
 - **Set video shaders aside** under **Panel look**, off by default. Heavy video shaders keep the panel below the refresh rate of your screen, for example on 4K video. With this on they pause while the panel is open, and the video can look slightly softer until it closes.
 - Every small button lights up under the pointer, including the one that empties a search.
 - On the home page, the buttons below the current file no longer touch it when it is selected.
+- The **Sharing** button on the home page shows when the card was turned off with a key or in the configuration file, and turns it on again.
 - Tooltips no longer cover the drawn Discord card. They go below or above it.
 - The drawn Discord card also shows when there is no room beside the panel, below the rows. **Card preview size** under **Panel look** makes it smaller or larger.
 - **Retry when AniList is busy** on the **Anime lists** page, off by default. An edit that AniList refuses because of its request limit is sent again after the wait it asks for, up to two more times.

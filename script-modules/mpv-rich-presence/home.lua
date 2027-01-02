@@ -155,6 +155,8 @@ return function(menu)
     local function all_tiles(snap)
         local saved=snap.panel_options or {}
         local privacy=(snap.privacy or {}).mode or "full"
+        -- By a key, or in the configuration file.
+        local off=snap.reason=="Sharing off"
         local tracking=(snap.tracking or {}).mode or "off"
         local mode_names={manual="Manual",ask="Ask",auto="Auto"}
         local hidden=tonumber(snap.hidden_seconds) or 0
@@ -162,7 +164,8 @@ return function(menu)
         local lastfm=((snap.lastfm or {}).account or {}).name~=nil
         local scrobbling=(snap.scrobbling or {}).enabled==true
         return {
-            {id="Sharing",glyph="share",on=privacy~="hidden",sub=({full="Full card",generic="Generic card"})[privacy] or "Hidden",run=function()
+            {id="Sharing",glyph="share",on=not off and privacy~="hidden",sub=off and "Turned off" or ({full="Full card",generic="Generic card"})[privacy] or "Hidden",run=function()
+                if off then mp.commandv("script-message-to","rich_presence","on"); return end
                 switch("Sharing","Privacy & windows",privacy=="hidden",function()
                     -- Comes back as what it was. A generic card never turns into a full one here.
                     if privacy~="hidden" then menu.save_options({sharing_mode=privacy}) end
