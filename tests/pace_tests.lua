@@ -58,7 +58,8 @@ local function verify()
     pace=start({["container-fps"]=60}); change("speed",.5); assert(added()==288,"A slowed down film was left alone")
 
     -- Between them mpv is asked to draw, without a bar of its own, for as long as something is there.
-    pace=start(); pace.nudge(); assert(not sent("show-progress"),"mpv was asked for what the film does already")
+    pace=start(); pace.nudge(); assert(sent("show-progress"),"Nothing moved until the repeated pictures were there")
+    run(.2); local before=count("show-progress"); pace.nudge(); assert(count("show-progress")==before,"mpv was asked for what the film does already")
     pace=start({["osd-bar"]=true,["vo-passes"]={fresh={{avg=5e6}}}}); pace.nudge()
     assert(sent("osd-bar no") and sent("show-progress"),"mpv was not asked to draw")
     pace.show("panel",false); run(.7); assert(sent("osd-bar yes"),"The bar of mpv did not come back")

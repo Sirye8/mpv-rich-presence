@@ -156,6 +156,8 @@ return function(options)
     -- What mpv-aura-osd has them repeated at. To swap one filter for another stops the picture for a moment, so that of the
     -- one who came first stays, unless it is too much for the computer.
     local theirs
+    -- Those that mpv had ready come first, and until they are through the panel is still drawn in between.
+    local arriving
     function repeat_pictures(count)
         local wanted=count>1 and value("container-fps")*count or nil
         if wanted and not rate and not times and theirs and theirs>=wanted*.97 then return end
@@ -165,6 +167,10 @@ return function(options)
             if not rate then
                 for _,name in ipairs(M.get("watch-later-options") or {}) do if name=="vf" then kept_option=true end end
                 if kept_option then M.send({"change-list","watch-later-options","remove","vf"}) end
+            end
+            if not rate then
+                if arriving then arriving:kill() end
+                arriving=mp.add_timeout(.2,function() arriving=nil end)
             end
             rate=wanted
             M.send({"no-osd","vf","add",string.format("%s:lavfi=[fps=%.6f]",label,wanted)},function() given_up=true; repeat_pictures(1) end)
@@ -176,7 +182,7 @@ return function(options)
     end
     local function none() end
     local moved,patience,busy=0,8,false
-    function M.nudge() moved=os.time(); if free and not ((rate or theirs or 0)*value("speed")>display()*.9) then mp.command_native_async(NUDGE,none) end end
+    function M.nudge() moved=os.time(); if free and (arriving or not ((rate or theirs or 0)*value("speed")>display()*.9)) then mp.command_native_async(NUDGE,none) end end
     local function hold()
         if free then return end
         busy=false
