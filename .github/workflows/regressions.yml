@@ -59,7 +59,7 @@ jobs:
           MPVRP_MODULES="$PWD/script-modules/mpv-rich-presence" mpv --no-config --load-scripts=no --idle=yes --vo=null --ao=null --script=tests/motion_tests.lua
           MPVRP_MODULES="$PWD/script-modules/mpv-rich-presence" mpv --no-config --load-scripts=no --idle=yes --vo=null --ao=null --script=tests/pace_tests.lua
           MPVRP_MODULES="$PWD/script-modules/mpv-rich-presence" mpv --no-config --load-scripts=no --idle=yes --vo=null --ao=null --script=tests/link_tests.lua
-          MPVRP_MODULES="$PWD/script-modules/mpv-rich-presence" mpv --no-config --load-scripts=no --idle=yes --vo=null --ao=null --script=tests/signs_tests.lua
+          MPVRP_MODULES="$PWD/script-modules/mpv-rich-presence" mpv --no-config --load-scripts=no --idle=yes --vo=null --ao=null --script=tests/live_tests.lua
   package:
     # Packages and tests the real plugin on pushes to main and manual runs. The Discord SDK
     # comes from a private repository, so pull requests from forks never receive it.

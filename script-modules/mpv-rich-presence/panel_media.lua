@@ -16,7 +16,9 @@ return function(options, modules, utils)
     local methods={classic=0,gaussian=1,box=2,["frosted-light"]=3}
     local active,geometry,waiting_glass=nil,nil,nil
     local refresh
-    local signs=dofile(utils.join_path(modules,"signs.lua"))(options,function() refresh() end)
+    local live=dofile(utils.join_path(modules,"live.lua"))(options)
+    -- Whether mpv draws subtitles or signs at the moment.
+    local function lines() return get("sub-visibility")~=false and (get("current-tracks/sub/codec") or get("current-tracks/sub2/codec"))~=nil end
     local areas,owners={},{}
     local function forget_options()
         if active then return end
@@ -97,10 +99,18 @@ return function(options, modules, utils)
     -- doesn't change twice.
     local picture,gone
     options.blur_works=function()
+        -- Lines that can't go below the glass need a dense ground, or they would mix with the words of the panel.
+        if lines() and not live.possible() then return false end
         if picture==nil then return get("current-vo")=="gpu-next" and type(get("current-tracks/video"))=="table" end
         return picture and get("current-vo")=="gpu-next"
     end
     local function drawn_again() if options.redraw then options.redraw() end end
+    for _,name in ipairs({"sub-visibility","current-tracks/sub/codec","current-tracks/sub2/codec"}) do
+        mp.observe_property(name,"native",function(_,now)
+            if pace then pace.set(name,now) end
+            if next(areas) then refresh(); if not live.possible() then drawn_again() end end
+        end)
+    end
     mp.observe_property("current-tracks/video","native",function(_,now)
         if pace then pace.set("current-tracks/video",now) end
         if gone then gone:kill(); gone=nil end
@@ -149,17 +159,15 @@ return function(options, modules, utils)
     end
     refresh=function()
         local lead=areas.panel or areas.pill or areas.pick or areas.tip
-        if not lead then signs.place(); stop_blur(); return end
+        live.show(lead and lines())
+        if not lead then stop_blur(); return end
         local shader=(lead.method=="frosted" or lead.method=="frosted-light") and shaders.frost
             or lead.method=="aura" and shaders.glass or shaders.blur
         if active and active~=shader then stop_blur() end
         local g=shader==shaders.glass and lead.strength
-        local values,same=g and {rp_scale=g.scale,rp_blur=g.blur,rp_sat=g.saturation,rp_limit=g.limit,rp_bend=g.bend,rp_fringe=g.fringe,rp_depth=g.shadow,rp_soft=g.soft}
-            or {rp_strength=lead.strength,rp_method=methods[lead.method] or 0,rp_depth=lead.depth},nil
-        values.rp_film_w,values.rp_film_h,same=film()
-        -- Over a sign the shadow is drawn with the patches, because that of the shader would be below it.
-        -- mpv-aura-osd leaves it to its shader, so next to it that stays the same here.
-        if signs.place(areas,shader==shaders.frost and lead.depth,lead.method=="frosted-light",same,g) then values.rp_depth=0 end
+        local values=g and {rp_scale=g.scale,rp_blur=g.blur,rp_sat=g.saturation,rp_limit=g.limit,rp_bend=g.bend,rp_fringe=g.fringe,rp_depth=g.shadow,rp_soft=g.soft}
+            or {rp_strength=lead.strength,rp_method=methods[lead.method] or 0,rp_depth=lead.depth}
+        values.rp_film_w,values.rp_film_h=film()
         local key=g and {"glass",g.scale,g.blur,g.saturation,g.limit,g.bend,g.fringe,g.shadow,g.soft,values.rp_film_w,values.rp_film_h}
             or {lead.strength,values.rp_method,values.rp_depth,values.rp_film_w,values.rp_film_h}
         for name,prefix in pairs(slots) do
