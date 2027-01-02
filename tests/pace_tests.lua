@@ -50,7 +50,7 @@ local function verify()
     -- The pictures of a slow film are shown as often as the display can. With less time left for it each is shown a whole
     -- number of times, for at least 60 a second, or what fits.
     for _,case in ipairs({{{},144},{{["container-fps"]=24000/1001},144000/1001},{{["container-fps"]=30},144},{{["container-fps"]=12},144},
-        {{speed=1.5},96},{{["container-fps"]=60}},{{["container-fps"]=50},144},{{["container-fps"]=50,["vo-passes"]={fresh={{avg=4e6}}}},100},{{speed=2},72},{{["vo-passes"]={fresh={{avg=5e6}}}},72},{{["display-fps"]=60},60},{{["container-fps"]=50,["display-fps"]=75},75},
+        {{speed=1.5},96},{{["container-fps"]=60}},{{["container-fps"]=50},144},{{["container-fps"]=50,["vo-passes"]={fresh={{avg=5e6}}}},100},{{["vo-passes"]={fresh={{avg=9e6,last=4e6}}}},144},{{speed=2},72},{{["vo-passes"]={fresh={{avg=5e6}}}},72},{{["display-fps"]=60},60},{{["container-fps"]=50,["display-fps"]=75},75},
         {{["container-fps"]=30,["display-fps"]=59.94},60},{{["vo-passes"]={fresh={{avg=8e6},{avg=2e6}}}},48},{{["vo-passes"]={fresh={{avg=30e6}}}}}}) do
         start(case[1]); local now=added()
         assert(held() and (case[2] and now and math.abs(now-case[2])<.01 or not case[2] and not now),"The pictures were shown "..tostring(now).." times a second, not "..tostring(case[2]))

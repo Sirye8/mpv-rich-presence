@@ -46,7 +46,8 @@ return function(options)
     local cost
     local function measure()
         cost=0
-        for _,pass in ipairs((mp.get_property_native("vo-passes") or {}).fresh or {}) do cost=cost+(pass.avg or 0)/1e9 end
+        -- With little to do the card runs slower to save power, so the better of both counts.
+        for _,pass in ipairs((mp.get_property_native("vo-passes") or {}).fresh or {}) do cost=cost+math.min(pass.avg or 0,pass.last or math.huge)/1e9 end
     end
     local screen
     local function display()
@@ -140,14 +141,15 @@ return function(options)
     local function repeats()
         local film=film()
         if given_up or film<=1 or film>=55 then return 1 end
-        local function fits(count) return count<=(times or 99) and film*count*(aside and 0 or cost or 0)<=.5 end
+        local function fits(count,share) return count<=(times or 99) and film*count*(aside and 0 or cost or 0)<=share end
         -- A whole number of times where that comes out at the rate of the display.
         local most=display()/film
         local whole=math.floor(most*1.01)
         if whole>most*.99 then most=whole end
-        if not fits(most) then most=math.min(most,few()) end
-        -- Each of them also goes through the shaders of the user.
-        while most>1 and not fits(most) do most=most-1 end
+        if fits(most,.7) then return math.max(1,most) end
+        -- Each of them also goes through the shaders of the user, and what is drawn in between needs time as well.
+        most=math.min(most,few())
+        while most>1 and not fits(most,.5) do most=most-1 end
         return math.max(1,most)
     end
     local repeat_pictures
