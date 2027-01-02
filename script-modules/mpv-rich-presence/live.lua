@@ -52,6 +52,9 @@ return function(options)
         if wanted and now=="no" then kept=now; quiet("set","blend-subtitles","yes") end
     end
 
+    -- What the user has for `blend-subtitles`.
+    function M.blending() return kept or mp.get_property("blend-subtitles") end
+
     -- Once the glass is gone the number is only in the way at the end of the film.
     local ending
     local function watch_end()

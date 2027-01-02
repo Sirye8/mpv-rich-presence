@@ -20,6 +20,19 @@ return function(options, modules, utils)
     -- Whether mpv draws subtitles or signs at the moment.
     local function lines() return get("sub-visibility")~=false and (get("current-tracks/sub/codec") or get("current-tracks/sub2/codec"))~=nil end
     local areas,owners={},{}
+    -- Plain text may stand on the black bars, where there is no picture to lay it into. Moved into the film it would jump
+    -- each time something opens, so it stays where it is.
+    local styled={ass=true,hdmv_pgs_subtitle=true,dvd_subtitle=true,dvb_subtitle=true,xsub=true}
+    local function beside_film()
+        local d=get("osd-dimensions") or {}
+        if (d.mt or 0)<=1 and (d.mb or 0)<=1 or live.blending()~="no" then return false end
+        for _,track in ipairs({"sub","sub2"}) do
+            local codec=get("current-tracks/"..track.."/codec")
+            if codec and not styled[codec] then return true end
+        end
+        return false
+    end
+    local function below() return live.possible() and not beside_film() end
     local function forget_options()
         if active then return end
         local args,found=mp.get_property_native("glsl-shader-opts") or {},nil
@@ -100,7 +113,7 @@ return function(options, modules, utils)
     local picture,gone
     options.blur_works=function()
         -- Lines that can't go below the glass need a dense ground, or they would mix with the words of the panel.
-        if lines() and not live.possible() then return false end
+        if lines() and not below() then return false end
         if picture==nil then return get("current-vo")=="gpu-next" and type(get("current-tracks/video"))=="table" end
         return picture and get("current-vo")=="gpu-next"
     end
@@ -108,7 +121,7 @@ return function(options, modules, utils)
     for _,name in ipairs({"sub-visibility","current-tracks/sub/codec","current-tracks/sub2/codec"}) do
         mp.observe_property(name,"native",function(_,now)
             if pace then pace.set(name,now) end
-            if next(areas) then refresh(); if not live.possible() then drawn_again() end end
+            if next(areas) then refresh(); if not below() then drawn_again() end end
         end)
     end
     mp.observe_property("current-tracks/video","native",function(_,now)
@@ -159,7 +172,7 @@ return function(options, modules, utils)
     end
     refresh=function()
         local lead=areas.panel or areas.pill or areas.pick or areas.tip
-        live.show(lead and lines())
+        live.show(lead and lines() and below())
         if not lead then stop_blur(); return end
         local shader=(lead.method=="frosted" or lead.method=="frosted-light") and shaders.frost
             or lead.method=="aura" and shaders.glass or shaders.blur
