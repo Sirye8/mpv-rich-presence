@@ -508,8 +508,8 @@ return function(model)
         local color=strong and theme.ink or item.disabled and theme.muted or theme.text
         if theme.twin and item.round and not strong then
             -- A plain sign, with a circle only under the pointer.
-            if hover>0 then badge(ass,(x+r)/2,mid,item.round-press,theme.line,theme.alphas.press*hover*opacity) end
-            if glyphs[item.glyph] or icons[item.glyph] then (glyphs[item.glyph] or icons[item.glyph])(ass,(x+r)/2,mid,theme.text,.9*opacity) end
+            if hover>0 then badge(ass,(x+r)/2,mid,(item.round-press)*(.8+.2*hover),theme.line,theme.alphas.press*hover*opacity) end
+            if glyphs[item.glyph] or icons[item.glyph] then (glyphs[item.glyph] or icons[item.glyph])(ass,(x+r)/2,mid,theme.text,(.9+.1*hover)*opacity) end
             return
         end
         if hover>0 then box(ass,x+1,y+4*hover,r-1,b+4*hover,"000000",.34*hover*opacity,item.round or 11,nil,nil,"\\blur5") end
@@ -597,6 +597,7 @@ return function(model)
         if item.segments and segments_move(item) then return true end
         if item.button and lifted(item) then return true end
         if item.media and item.media.step and lifted(item.media.step) then return true end
+        if item.erase and lifted(item.erase) then return true end
         if item.stepper then return lifted(item.stepper[1]) or lifted(item.stepper[2]) end
     end
 
@@ -622,7 +623,11 @@ return function(model)
         if item.search then
             box(ass,x,y+2,r,b-2,(theme.veil or theme.text),.10*content,(b-y-4)/2)
             glyphs.search(ass,x+21+offset,mid,item.empty and theme.muted or theme.accent,content)
-            if item.erase and not item.editor then glyphs.close(ass,r-20,mid,theme.muted,content) end
+            if item.erase and not item.editor then
+                local hot=motion.get("hover:search:erase")
+                if hot>0 then badge(ass,r-20,mid,12,theme.twin and theme.line or theme.veil or theme.text,(theme.twin and theme.alphas.press or .18)*hot*content) end
+                glyphs.close(ass,r-20,mid,hot>.5 and theme.text or theme.muted,content)
+            end
         end
         if typing.leaving(item.key) then typing.draw_leaving(ass,item,theme,content) end
         local left=x+((item.glyph or item.search) and (theme.twin and 42 or 40) or layout.m.indent or 14)+offset
@@ -2678,6 +2683,8 @@ return function(model)
             end
         elseif editing and target and target.key~="save" and target.key~="cancel" then target=nil end
         local key=target and target.key
+        local hot=editing and editing.value~="" and target and (own and x>target.r-36 or target.key=="search:erase") and 1 or 0
+        if motion.target("hover:typing:clear")~=hot then touch("hover:typing:clear",hot,hot==1 and "rise" or "leave") end
         if event=="hover" then
             if popup and not in_popup then target,key=nil,nil end
             if key==hovered then

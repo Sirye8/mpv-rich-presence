@@ -253,7 +253,11 @@ return function(D,motion)
                 theme.accent,motion.get(key("caret:seen"),1)*opacity,clip)
         end
         local clear=motion.get(key("clear"))
-        if clear>.01 then cross(ass,item.r-20,mid,clear,theme.muted,math.min(1,clear)*opacity) end
+        if clear>.01 then
+            local hot=motion.get("hover:typing:clear")
+            if hot>0 then D.badge(ass,item.r-20,mid,12*clear*(.8+.2*hot),theme.twin and theme.line or theme.veil or theme.text,(theme.twin and theme.alphas.press or .18)*hot*math.min(1,clear)*opacity) end
+            cross(ass,item.r-20,mid,clear,hot>.5 and theme.text or theme.muted,math.min(1,clear)*opacity)
+        end
     end
     return M
 end
