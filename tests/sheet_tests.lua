@@ -2014,12 +2014,15 @@ local function verify()
         mp.commandv=function(...) sent[#sent+1]=table.concat({...}," "); return true end
         mp.add_timeout=function(_,fn) later[#later+1]=fn; return {kill=function() end} end
         local shown,kept_ready,told={},image_ready,nil
+        local changed,observe={},mp.observe_property
+        mp.observe_property=function(name,_,fn) changed[name]=fn end
         mp.register_event=function(_,fn) told=fn end
         mp.unregister_event=function(fn) if told==fn then told=nil end end
         mp.enable_messages=function() end
         package.config="/"..real_config:sub(2)
         dofile(modules.."/panel_media.lua")(shown,modules,{join_path=function(a,b) return a.."/"..b end})
         package.config,image_ready=real_config,kept_ready
+        mp.observe_property=observe
         local function glass() sent={}; shown.backdrop({20,90,300,400},18,true,24,"frosted",1); shown.glass(); return table.concat(sent," ") end
         local function size(text) return text:match("rp_film_w=(%d+)"),text:match("rp_film_h=(%d+)") end
         local w,h=size(glass())
@@ -2043,6 +2046,18 @@ local function verify()
         later={}
         found.s(); table.remove(later)(); table.remove(later)()
         assert(#sent==6 and size(sent[6])=="0" and not told,"The glass stayed away")
+        -- A profile for the next film sets the shaders without the glass: it comes back. Between two films it waits.
+        answers["glsl-shaders"]={"/a.glsl"}; sent,later={},{}
+        changed["glsl-shaders"](nil,answers["glsl-shaders"])
+        table.remove(later)()
+        assert(#sent==1 and sent[1]:find("glsl%-shaders append .*panel%-frost%.glsl"),"The glass did not come back after a profile took it")
+        answers["glsl-shaders"]={"/a.glsl",sent[1]:match("append (.+)$")}
+        changed["glsl-shaders"](nil,answers["glsl-shaders"])
+        assert(#sent==1 and #later==0,"The glass was added twice")
+        changed["current-tracks/video"](nil,{}); changed["current-tracks/video"](nil,nil)
+        assert(shown.blur_works(),"The glass went away between two films")
+        table.remove(later)()
+        assert(not shown.blur_works(),"The glass stayed without a picture")
         mp.get_property_native,mp.set_property_native,mp.command,mp.commandv,mp.add_timeout=old.get,old.set,old.command,old.commandv,old.after
     end
     local function cover(url,x,y,more)

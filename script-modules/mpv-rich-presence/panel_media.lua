@@ -93,7 +93,38 @@ return function(options, modules, utils)
     end
     -- Blur needs mpv's gpu-next output. Without it a see-through theme has to be darker to stay readable.
     -- Without a picture, as in a song or with no file open, mpv runs no shaders either.
-    options.blur_works=function() return get("current-vo")=="gpu-next" and type(get("current-tracks/video"))=="table" end
+    -- From one film to the next there is no picture for a moment. The glass waits for it, so that an open panel
+    -- doesn't change twice.
+    local picture,gone
+    options.blur_works=function()
+        if picture==nil then return get("current-vo")=="gpu-next" and type(get("current-tracks/video"))=="table" end
+        return picture and get("current-vo")=="gpu-next"
+    end
+    local function drawn_again() if options.redraw then options.redraw() end end
+    mp.observe_property("current-tracks/video","native",function(_,now)
+        if pace then pace.set("current-tracks/video",now) end
+        if gone then gone:kill(); gone=nil end
+        local has=type(now)=="table"
+        if has==picture then return end
+        if has then picture=true; drawn_again()
+        elseif picture==nil then picture=false
+        else gone=mp.add_timeout(1,function() gone=nil; picture=false; drawn_again() end) end
+    end)
+    -- A profile for the next film, or a key, can set the whole list of shaders and leave out the glass. Commands run in
+    -- order, so by the time mpv answers, the glass is in the list if it was only on its way.
+    local missing
+    mp.observe_property("glsl-shaders","native",function(_,now)
+        if pace then pace.set("glsl-shaders",now) end
+        if not active or missing then return end
+        local function there(list) for _,file in ipairs(list or {}) do if file==active.file then return true end end end
+        if there(now) then return end
+        missing=mp.add_timeout(.02,function()
+            missing=nil
+            if active and not there(mp.get_property_native("glsl-shaders")) then
+                send({"change-list","glsl-shaders","append",active.file},function() active,geometry=nil,nil end)
+            end
+        end)
+    end)
     -- The glass has to change in the same frame as what is drawn on it, so it is only sent together with that.
     -- True when there was something to send.
     options.glass=function(done)
