@@ -24,6 +24,23 @@ end
 local function clip(pictures,sound)
     return "av://lavfi:testsrc=s=64x36:r=24:d="..pictures.."[out0]"..(sound and ";anullsrc=r=8000,atrim=duration="..sound.."[out1]" or "")
 end
+-- A real file, as not every version of mpv can jump in clips that are made on the spot.
+local files={}
+local function file(seconds)
+    local name=os.tmpname()
+    -- On Windows that can be a name in the root of the drive.
+    if package.config:sub(1,1)=="\\" then name=os.getenv("TEMP").."\\mpvrp-live-"..name:gsub("[^%w]","") end
+    local video,sound=assert(io.open(name..".y4m","wb")),assert(io.open(name..".wav","wb"))
+    video:write("YUV4MPEG2 W64 H36 F24:1 Ip A1:1 C420jpeg\n")
+    for i=1,math.floor(seconds*24+.5) do video:write("FRAME\n",string.rep(string.char(40+i%160),64*36),string.rep("\128",64*36/2)) end
+    video:close()
+    local function number(n,bytes) local out=""; for _=1,bytes do out=out..string.char(n%256); n=math.floor(n/256) end return out end
+    local size=math.floor(seconds*8000)
+    sound:write("RIFF",number(36+size,4),"WAVEfmt ",number(16,4),number(1,2),number(1,2),number(8000,4),number(8000,4),number(1,2),number(8,2),"data",number(size,4),string.rep("\128",size))
+    sound:close(); os.remove(name)
+    files[#files+1]=name..".y4m"; files[#files+1]=name..".wav"
+    return name
+end
 local function play(...)
     ended,loops,loaded=nil,0,false
     mp.set_property_bool("pause",false)
@@ -31,14 +48,16 @@ local function play(...)
     expect("A clip did not start",5,function() return loaded and mp.get_property_number("time-pos",0)>.1 end)
     pauses=0
 end
+local function play_file(seconds)
+    local name=file(seconds)
+    mp.set_property_native("audio-files",{name..".wav"}); play(name..".y4m"); mp.set_property_native("audio-files",{})
+    assert(mp.get_property("current-tracks/audio/id"),"The file has no sound")
+end
 local function over(what,seconds)
     expect(what,seconds,function() return ended=="eof" end)
     assert(not paused(),what.." (paused at the end)")
 end
 
--- Clips that are made on the spot have nothing to go back to but what is still in the cache.
-mp.set_property("cache","yes")
-mp.set_property("demuxer-seekable-cache","yes")
 job=coroutine.create(function()
     wait(.1)
     assert(mp.get_property("blend-subtitles")=="no")
@@ -55,12 +74,10 @@ job=coroutine.create(function()
     assert(not paused(),"The next file started paused")
 
     -- A pause is one, and after it or a jump the film goes on.
-    play(clip(6,6)); mp.set_property_bool("pause",true); wait(.6)
+    play_file(6); mp.set_property_bool("pause",true); wait(.6)
     local at=mp.get_property_number("time-pos"); wait(.3)
     assert(paused() and mp.get_property_number("time-pos")==at,"A pause did not last")
     mp.set_property_bool("pause",false); wait(.3); pauses=0
-    -- A slow computer may still be making that part.
-    expect("The clip was not made in time",10,function() return mp.get_property_number("demuxer-cache-time",0)>4.5 end)
     mp.commandv("seek","3","absolute")
     expect("The film did not go on after a jump",5,function() return mp.get_property_number("time-pos",0)>3.2 end)
     assert(not paused() and pauses==0,"The film was paused after a jump")
@@ -73,10 +90,10 @@ job=coroutine.create(function()
     assert(paused() and moved>.01 and moved<.1,"One picture further was not one")
 
     -- Repeated, and kept open at the end, where mpv pauses itself.
-    mp.set_property("loop-file","inf"); play(clip(.6,.6))
+    mp.set_property("loop-file","inf"); play_file(.6)
     expect("A repeated film stopped",5,function() return loops>=3 end)
     expect("A repeated film paused",.3,function() return not paused() end)
-    mp.set_property("loop-file","no"); mp.set_property("keep-open","yes"); play(clip(.8,.8))
+    mp.set_property("loop-file","no"); mp.set_property("keep-open","yes"); play_file(.8)
     expect("The end was not reached",3,function() return mp.get_property_bool("eof-reached") end); wait(.5)
     pauses=0; wait(.6)
     assert(pauses==0 and paused(),"The end of a film that stays open was not left alone")
@@ -89,3 +106,4 @@ job=coroutine.create(function()
     quit:kill(); mp.commandv("quit","0")
 end)
 mp.add_timeout(0,resume)
+mp.register_event("shutdown",function() for _,name in ipairs(files) do os.remove(name) end end)
