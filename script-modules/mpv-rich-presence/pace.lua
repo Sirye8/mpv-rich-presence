@@ -136,11 +136,11 @@ return function(options)
     local NUDGE={name="show-progress",_flags={"osd-bar"}}
     local free,own_offset,own_bar=false,nil,nil
     -- How often to show each picture: as often as the display does, or so that there are at least 60 a second, or 96 where
-    -- a film comes near that. One with 60 doesn't need it, and would lose some.
+    -- a film comes near that.
     local function few() return math.ceil((film()<45 and 60 or 96)/film()) end
     local function repeats()
         local film=film()
-        if given_up or film<=1 or film>=55 then return 1 end
+        if given_up or film<=1 then return 1 end
         local function fits(count,share) return count<=(times or 99) and film*count*(aside and 0 or cost or 0)<=share end
         -- A whole number of times where that comes out at the rate of the display.
         local most=display()/film
@@ -154,13 +154,13 @@ return function(options)
     end
     local repeat_pictures
     -- What mpv-aura-osd has them repeated at. To swap one filter for another stops the picture for a moment, so that of the
-    -- one who came first stays, unless it is too much for the computer.
-    local theirs
+    -- one who came first stays. It gives the computer less to do by the same rule as the guard below, and that counts here too.
+    local theirs,eased
     -- Those that mpv had ready come first, and until they are through the panel is still drawn in between.
     local arriving
     function repeat_pictures(count)
         local wanted=count>1 and value("container-fps")*count or nil
-        if wanted and not rate and not times and theirs and theirs>=wanted*.97 then return end
+        if wanted and not rate and not times and theirs and (eased or theirs>=wanted*.97) then return end
         if rate==wanted or rate and wanted and math.abs(rate-wanted)<.01 then return end
         if wanted then
             -- Saved playback positions must not remember this filter.
@@ -181,11 +181,11 @@ return function(options)
         end
     end
     local function none() end
-    local moved,patience,busy=0,8,false
+    local moved,patience,since,missed,busy=0,8,0,0,0
     function M.nudge() moved=os.time(); if free and (arriving or not ((rate or theirs or 0)*value("speed")>display()*.9)) then mp.command_native_async(NUDGE,none) end end
     local function hold()
         if free then return end
-        busy=false
+        since,missed,busy=mp.get_time(),0,0
         free,own_bar=true,M.get("osd-bar") and "yes" or nil
         if own_bar then M.send({"no-osd","set","osd-bar","no"}) end
         M.send({"no-osd","set","video-timing-offset","0"})
@@ -205,13 +205,28 @@ return function(options)
             end
             -- What is lost is mostly one of many times that the same picture is shown.
             local late=math.abs(number("avsync"))>=.1
-            if lost<math.max(3,(rate or theirs or 0)*.04) and not late then busy=false; return end
-            -- At the rate of the display none of them is missed, so it takes more than the load of something opening.
-            if not late and not busy and (rate or theirs or 0)*value("speed")>display()*.9 then busy=true; return end
-            drops,busy=nil,false
+            local often=(rate or theirs or 0)*value("speed")
+            local time=mp.get_time()
+            local most
+            if late then since,missed,busy=time,0,0
+            elseif theirs and not rate then since,missed,busy=time,0,0; return
+            elseif often>0 then
+                -- Up to a quarter of them can go: hardly a picture of the film is missed, and a lower rate moves worse. So
+                -- this takes two bad seconds in a row, which is more than the load of something opening. Where most are
+                -- gone one is enough, and then the panel moves better without any.
+                missed=missed+lost
+                if time-since<.99 then return end
+                local share=missed/(time-since)/often
+                most=share>=.65
+                busy=most and 2 or share>=.25 and busy+1 or 0
+                since,missed=time,0
+                if busy<2 then return end
+                busy=0
+            elseif lost<3 then return end
+            drops=nil
             if rate or theirs and not times then
                 local now=repeats()
-                times,times_at=now>few() and few() or now-1,os.time()
+                times,times_at=most and 1 or now>few() and few() or now-1,os.time()
                 repeat_pictures(repeats())
                 return
             end
@@ -240,16 +255,22 @@ return function(options)
     -- Its rate is told again once mpv goes by the real one.
     mp.observe_property("display-names","native",function(_,names) if lifted and names then lift(false); mp.add_timeout(.2,function() if next(visible) then lift(true) end end) end end)
     mp.observe_property("vf","native",function(_,list)
+        local before=theirs
         theirs=nil
         for _,filter in ipairs(type(list)=="table" and list or {}) do
             if filter.label=="aura-pace" and filter.enabled~=false then theirs=tonumber(tostring((filter.params or {}).graph):match("^fps=([%d.]+)")) end
+        end
+        if free and before and not rate and not M.get("pause") then
+            -- While something of ours is open it only goes when it was too much.
+            if not theirs then times,times_at=1,os.time() end
+            eased=theirs and (theirs<before*.97 or eased and theirs<before*1.03)
         end
         if free and not M.get("pause") then repeat_pictures(repeats()) end
     end)
     local function let_go(keep)
         if guard then guard:kill(); guard=nil end
         if not keep then give_back() end
-        divisor=nil
+        divisor,eased=nil,nil
         if not free then return end
         free=false
         repeat_pictures(1)

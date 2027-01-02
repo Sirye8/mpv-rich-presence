@@ -2,6 +2,7 @@
 local real=mp
 local function verify()
     local commands,observers,events,timers,props={},{},{},{}
+    local now=0
     local function reset(values)
         commands,observers,events,timers={},{},{},{}
         props={["current-vo"]="gpu-next",["current-tracks/video"]={id=1},["display-fps"]=144,["container-fps"]=24,speed=1,
@@ -9,6 +10,7 @@ local function verify()
         for key,value in pairs(values or {}) do props[key]=value end
     end
     mp={
+        get_time=function() return now end,
         get_property=function(name) return props[name] end,
         get_property_number=function(name,default) if props[name]==nil then return default,"property unavailable" end return props[name] end,
         -- mpv answers with nothing and an error text for a value it doesn't have.
@@ -23,7 +25,7 @@ local function verify()
     }
     mp.add_periodic_timer=mp.add_timeout
     local function change(name,value) props[name]=value; for _,fn in ipairs(observers[name] or {}) do fn(name,value) end end
-    local function run(seconds) for _,timer in ipairs(timers) do if timer.seconds==seconds and not timer.dead then timer.fn() end end end
+    local function run(seconds) now=now+seconds; for _,timer in ipairs(timers) do if timer.seconds==seconds and not timer.dead then timer.fn() end end end
     local function added() for i=#commands,1,-1 do local rate=commands[i]:match("fps=([%d%.]+)%]"); if rate then return tonumber(rate) end end end
     local function removed() for _,command in ipairs(commands) do if command:find("vf remove",1,true) then return true end end return false end
     local function start(values,options)
@@ -50,7 +52,7 @@ local function verify()
     -- The pictures of a slow film are shown as often as the display can. With less time left for it each is shown a whole
     -- number of times, for at least 60 a second, or what fits.
     for _,case in ipairs({{{},144},{{["container-fps"]=24000/1001},144000/1001},{{["container-fps"]=30},144},{{["container-fps"]=12},144},
-        {{speed=1.5},96},{{["container-fps"]=60}},{{["container-fps"]=50},144},{{["container-fps"]=50,["vo-passes"]={fresh={{avg=5e6}}}},100},{{["vo-passes"]={fresh={{avg=9e6,last=4e6}}}},144},{{speed=2},72},{{["vo-passes"]={fresh={{avg=5e6}}}},72},{{["display-fps"]=60},60},{{["container-fps"]=50,["display-fps"]=75},75},
+        {{speed=1.5},96},{{["container-fps"]=60},144},{{["container-fps"]=60,["vo-passes"]={fresh={{avg=10e6}}}}},{{["container-fps"]=50},144},{{["container-fps"]=50,["vo-passes"]={fresh={{avg=5e6}}}},100},{{["vo-passes"]={fresh={{avg=9e6,last=4e6}}}},144},{{speed=2},72},{{["vo-passes"]={fresh={{avg=5e6}}}},72},{{["display-fps"]=60},60},{{["container-fps"]=50,["display-fps"]=75},75},
         {{["container-fps"]=30,["display-fps"]=59.94},60},{{["vo-passes"]={fresh={{avg=8e6},{avg=2e6}}}},48},{{["vo-passes"]={fresh={{avg=30e6}}}}}}) do
         start(case[1]); local now=added()
         assert(held() and (case[2] and now and math.abs(now-case[2])<.01 or not case[2] and not now),"The pictures were shown "..tostring(now).." times a second, not "..tostring(case[2]))
@@ -69,14 +71,23 @@ local function verify()
     reset({["display-fps"]=1000,["container-fps"]=60}); pace=dofile(os.getenv("MPVRP_MODULES").."/pace.lua")({})
     change("display-fps",144); change("display-fps",1000); pace.show("panel",true)
     assert(pace.rate()==144 and held(),"The rate that mpv-aura-osd sets was taken for that of the display")
+    -- Loses pictures until something is done about it, and says for how long that went on.
+    local function overload(each)
+        local rate,lost=added(),props["frame-drop-count"] or 0
+        for i=1,20 do lost=lost+(each or 12); change("frame-drop-count",lost); run(.25); if added()~=rate then return i/4 end end
+    end
     -- mpv-aura-osd repeats them already, and to swap its filter for ours would stop the picture.
     local function aura(rate) change("vf",rate and {{name="lavfi",label="aura-pace",params={graph="fps="..rate}}} or {}) end
     reset(); pace=dofile(os.getenv("MPVRP_MODULES").."/pace.lua")({}); aura(143.999); pace.show("panel",true); pace.nudge()
     assert(held() and not added() and not sent("show-progress"),"Its filter was swapped for ours")
-    aura(); assert(added()==144,"Nothing was there once it had finished")
+    aura(); assert(not added(),"What was too much for it was tried here")
+    reset(); pace=dofile(os.getenv("MPVRP_MODULES").."/pace.lua")({}); aura(143.999); pace.show("panel",true); change("pause",true); aura(); change("pause",false)
+    assert(added()==144,"Nothing was there after a pause")
     reset(); pace=dofile(os.getenv("MPVRP_MODULES").."/pace.lua")({}); aura(48); pace.show("panel",true); assert(added()==144,"It was too slow for the panel")
     reset(); pace=dofile(os.getenv("MPVRP_MODULES").."/pace.lua")({}); aura(143.999); pace.show("panel",true)
-    run(.25); change("frame-drop-count",10); run(.25); change("frame-drop-count",20); run(.25); assert(added()==72,"The film kept losing pictures to its filter")
+    overload(); assert(not added(),"Two scripts gave the computer less to do at once")
+    aura(71.9995); assert(not added(),"Its lower rate was raised again"); aura(47.9997); aura(48); assert(not added())
+    aura(); assert(not added(),"What was too much for it was tried here")
     pace=start(); change("override-display-fps",0); assert(count("override-display-fps 1000")==2,"Another script took it away")
     pace.show("panel",false); run(.7); assert(commands[#commands]~="override-display-fps 1000" and sent("override-display-fps 0"))
     start({["override-display-fps"]=75}); assert(not sent("override-display-fps"),"A rate that the user set was changed")
@@ -109,9 +120,12 @@ local function verify()
 
     -- Lost pictures or a film behind its sound: first fewer repeats, then none, then a slower panel, and at most 4 times.
     pace=start(); run(.25); change("frame-drop-count",4); run(.25); assert(added()==144,"A repeat that was lost counted as a picture of the film")
-    change("frame-drop-count",10); run(.25); assert(added()==144,"It was slowed down by something opening")
-    run(.25); change("frame-drop-count",20); run(.25); change("frame-drop-count",30); run(.25); assert(added()==72,"A computer that cannot keep up was not given less to do")
-    run(.25); change("frame-drop-count",33); run(.25); assert(added()==48)
+    for i=1,24 do change("frame-drop-count",4+i*4); run(.25) end; assert(added()==144,"A ninth of the repeats cost it the rate of the display")
+    change("frame-drop-count",150); run(.25); for _=1,12 do run(.25) end; assert(added()==144,"It was slowed down by something opening")
+    local took=overload(); assert(added()==72 and took>=1.5,"A computer that cannot keep up was not given less to do")
+    overload(6); assert(added()==48)
+    pace=start(); for i=1,8 do change("frame-drop-count",i*34); run(.25) end; assert(removed(),"It went on when most of them were lost")
+    pace=start(); overload(); overload(6)
     run(.25); assert(added()==48 and not removed(),"It was given less to do without a reason")
     props.avsync=-.3; run(.25); assert(removed() and pace.rate()==144,"A late film was not helped")
     run(.25); assert(pace.rate()==72); for _=1,9 do run(.25) end; assert(pace.rate()==36)
@@ -122,10 +136,10 @@ local function verify()
     -- While it stays open it gets another try, but not while something moves, and the next one takes longer.
     local clock,later=os.time,0
     os.time=function() return clock()+later end
-    pace=start(); run(.25); change("frame-drop-count",20); run(.25); change("frame-drop-count",30); run(.25); assert(added()==72)
+    pace=start(); overload(); assert(added()==72)
     later=9; pace.nudge(); run(.25); run(.25); assert(added()==72,"The picture was stopped while the panel moved")
     later=11; run(.25); assert(added()==144,"It stayed slow for as long as the panel was open")
-    run(.25); change("frame-drop-count",40); run(.25); change("frame-drop-count",50); run(.25); assert(added()==72)
+    overload(); assert(added()==72)
     later=22; run(.25); run(.25); assert(added()==72,"It was tried again too soon")
     later=30; run(.25); assert(added()==144)
     os.time=clock
@@ -143,9 +157,9 @@ local function verify()
     pace=start({["glsl-shaders"]={"a.glsl"}}); pace.light(true); assert(not sent("glsl-shaders"))
     pace=start(heavy); pace.light(true); change("glsl-shaders",{"c.glsl"}); pace.show("panel",false); run(.7)
     assert(not sent("glsl-shaders pre"),"The shaders of a profile were replaced")
-    -- For a fast film as well, where nothing is repeated but the panel needs some of the time.
+    -- For a fast film as well.
     pace=start({["container-fps"]=60,["vo-passes"]=heavy["vo-passes"],["glsl-shaders"]={"a.glsl"}}); assert(not sent("glsl-shaders"))
-    pace.light(true); assert(sent("remove a.glsl") and not added()); change("glsl-shaders",{}); pace.update()
+    pace.light(true); assert(sent("remove a.glsl") and added()==144); change("glsl-shaders",{}); pace.update()
     assert(not sent("glsl-shaders pre"),"The shaders came back too early")
     pace.show("panel",false); run(.7); assert(sent("glsl-shaders pre a.glsl"),"The shaders of a fast film did not come back")
     -- They also come back when the panel closes before mpv has told about the change.
