@@ -316,19 +316,20 @@ return function(model)
     end
 
     -- Hands a picture to mpv without waiting for it. Waiting costs a whole video frame.
-    local sending,late=0
+    local sending,newest,late=0,0
     local function taken()
         sending=sending-1
-        if sending==0 and late then local go_on=late; late=nil; go_on() end
+        if sending<=newest and late then local go_on=late; late=nil; go_on() end
     end
     local function update(overlay)
         if not overlay.id or not mp.command_native_async then overlay:update(); return end
         sending=sending+1
         mp.command_native_async({name="osd-overlay",id=overlay.id,format=overlay.format,data=overlay.data,
             res_x=math.floor(overlay.res_x),res_y=math.floor(overlay.res_y),z=overlay.z or 0},taken)
+        return true
     end
     local function show_layers()
-        local groups={}
+        local groups,sent={},false
         for i,name in ipairs(layers) do
             local frame,last=frames[name],groups[#groups]
             if frame and frame.text~="" then
@@ -338,7 +339,7 @@ return function(model)
         end
         if model.glass and mp.command_native_async then
             sending=sending+1
-            if not model.glass(taken) then sending=sending-1 end
+            if model.glass(taken) then sent=true else sending=sending-1 end
         end
         -- From the top down, so that a layer that moves to another picture is never missing in between.
         for i=#groups,1,-1 do
@@ -350,15 +351,17 @@ return function(model)
             local text=table.concat(group,"\n")
             if overlay.data~=text or overlay.res_x~=group.w or overlay.res_y~=group.h or overlay.z~=group.z then
                 overlay.res_x,overlay.res_y,overlay.data,overlay.z=group.w,group.h,text,group.z
-                update(overlay)
+                sent=update(overlay) or sent
             end
         end
         for i=#overlays,#groups+1,-1 do
             local overlay=overlays[i]
             overlay.data,overlays[i]="",nil
-            update(overlay)
+            sent=update(overlay) or sent
             spare[#spare+1]=overlay
         end
+        -- mpv is asked once to show all of it.
+        if sent and model.pace and model.pace.nudge then model.pace.nudge() end
     end
 
     local function remove_overlay()
@@ -1326,25 +1329,29 @@ return function(model)
     local beat
     function animate(going)
         if animation_timer or not (leaning or motion.any() or look.moving() or marquee and not marquee.done) then return end
-        -- One picture for every refresh of the display. A late one does not push the next ones back.
+        -- One picture for every refresh of the display. After a late one the next comes that much sooner.
         local now=mp.get_time()
         local period=1/(model.pace and model.pace.rate() or 60)
         if not going then last_tick,starting=now,true; beat=math.max(beat or 0,now-period) end
-        beat=math.max(beat+period,now)
+        beat=beat+period
+        if beat<now-period then beat=now end
         local function frame_due()
             animation_timer,ui.ticking=nil,true
             tick()
             ui.ticking=nil
             animate(true)
         end
-        animation_timer=mp.add_timeout(beat-now,function()
-            -- mpv still has the last picture to take, so this one waits for that.
-            if sending>0 then late=frame_due else frame_due() end
+        animation_timer=mp.add_timeout(math.max(0,beat-now),function()
+            -- mpv answers once the screen has shown something, so the next picture is made while the last one is on its
+            -- way. A third one waits.
+            if sending>newest then late=frame_due else frame_due() end
         end)
     end
     -- For what starts to move while it is drawn.
+            local before=sending
     function ui.wake() if not ui.ticking then animate() end end
     -- Sends one value somewhere. The first time it starts from the given place.
+            newest=sending-before
     local function go(key,to,kind,from,precision)
         if from~=nil and not motion.has(key) then motion.set(key,from) end
         motion.to(key,to,kind,precision)

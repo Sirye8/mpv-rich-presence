@@ -1,13 +1,16 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 -- While a video plays, mpv draws the panel only together with a new video frame, which is 24 times a
--- second for most films. As long as something of the panel is on screen, every frame is repeated as
--- often as the display refreshes, so the panel can move at that speed. The sound still sets the time.
+-- second for most films. As long as something of the panel is on screen, mpv draws it between those as well,
+-- so the panel can move at the speed of the display. About once a second mpv is busy with its cache and doesn't do
+-- that for a tenth of a second, so each picture of the film is also shown a few times. Where that costs next to nothing it
+-- is as often as the display does, and nothing has to be drawn in between.
+-- Every picture is one of the film, and the sound still sets the time.
 return function(options)
-    local label="@rich-presence-pace"
     local M={}
     local visible={}
-    local rate,divisor,given_up,release,guard,kept_option
-    local drops,bad=0,0
+    local label="@rich-presence-pace"
+    local divisor,release,guard,drops
+    local rate,times,times_at,kept_option,given_up -- the pictures a second with the repeated ones, and how often each is there
     -- What the computer could not keep up with a moment ago, it can't at the next opening either.
     local lowered,lowered_at=nil,0
 
@@ -45,14 +48,20 @@ return function(options)
         cost=0
         for _,pass in ipairs((mp.get_property_native("vo-passes") or {}).fresh or {}) do cost=cost+(pass.avg or 0)/1e9 end
     end
+    local screen
     local function display()
         local fps=tonumber(M.get("display-fps")) or 0
+        -- That one is ours, or that of mpv-aura-osd: see `lift`.
+        if fps==1000 then fps=screen or 0 else screen=fps end
         -- Any rate the screen has. mpv reports the one the window is on, also after it moved or changed.
         -- Some systems don't tell, and 60 is the most common.
         return fps>=10 and fps or 60
     end
     -- How often the panel is worth drawing.
-    function M.rate() return display() end
+    function M.rate()
+        local slower=divisor or os.time()-lowered_at<60 and lowered or 1
+        return display()/slower
+    end
 
     -- Shaders of the user run again for every repeated frame. Someone who wants that can have them set aside while
     -- the panel is open, when they are what keeps it from moving at the rate of the display.
@@ -104,88 +113,131 @@ return function(options)
         end
     end
 
-    -- The rate to repeat frames at, or nil when the video is better left alone. Then also whether the shaders stay aside.
-    local function target()
-        if given_up or options.menu_animations==false then return end
+    local function film() return value("container-fps")*math.max(.01,value("speed")) end
+    -- Whether mpv should draw the panel between two pictures of the film. Then also whether the shaders stay aside.
+    local function wanted()
+        if options.menu_animations==false then return false end
         local vo=M.get("current-vo")
-        if vo~="gpu-next" and vo~="gpu" then return end
+        if vo~="gpu-next" and vo~="gpu" then return false end
         local track=M.get("current-tracks/video")
-        if type(track)~="table" or track.image or track.albumart then return end
-        if M.get("display-sync-active") then return end
-        local source=value("container-fps")
-        local wanted=display()/math.max(.01,value("speed"))
-        if source<=0 or wanted<source*1.1 then return end
+        if type(track)~="table" or track.image or track.albumart or M.get("display-sync-active") then return false end
         if (cost or 0)==0 then measure() end
-        -- A film this fast moves the panel well enough by itself. Every repeated frame has to come in the time of one
-        -- refresh, and a late one can take a frame of the film with it.
-        local film=source*math.max(.01,value("speed"))
-        if film>=45 then return nil,cost*film>.5 and lighten() end
-        -- Heavy shaders run again for every repeated frame, so they set a limit.
-        local limit=cost>0 and .8/cost or math.huge
-        if wanted>limit and lighten() then limit=math.huge end
-        local parts=divisor or os.time()-lowered_at<60 and lowered or 1
-        while wanted/parts>limit and parts<8 do parts=parts+1 end
-        divisor=parts
-        wanted=wanted/parts
-        if wanted<source*1.1 then return end
-        return wanted
+        -- Heavy shaders run again each time, and then most of the time goes to them.
+        if cost*display()>.8 then lighten() end
+        -- A film that is about as fast as the display moves the panel by itself.
+        return film()*1.3<display()
     end
 
-    local function remove(keep)
+    -- mpv leaves the time between two pictures of a film to the next one, and the panel waits for that as well. Two
+    -- things change it, and neither touches the film or its sound. With `video-timing-offset` at 0 mpv doesn't start on
+    -- the next picture until it is due. And as long as messages of its own are on their way it puts off what scripts
+    -- draw, until something like `show-progress` has it look at them at once. That shows a bar unless `osd-bar` is off.
+    local NUDGE={name="show-progress",_flags={"osd-bar"}}
+    local free,own_offset,own_bar=false,nil,nil
+    -- How often to show each picture: as often as the display does, or so that there are at least 60 a second, or 96 where
+    -- a film comes near that. One with 60 doesn't need it, and would lose some.
+    local function few() return math.ceil((film()<45 and 60 or 96)/film()) end
+    local function repeats()
+        local film=film()
+        if given_up or film<=1 or film>=55 then return 1 end
+        local function fits(count) return count<=(times or 99) and film*count*(aside and 0 or cost or 0)<=.5 end
+        local most=math.floor(display()*1.01/film)
+        if not fits(most) then most=math.min(most,few()) end
+        -- Each of them also goes through the shaders of the user.
+        while most>1 and not fits(most) do most=most-1 end
+        return math.max(1,most)
+    end
+    local repeat_pictures
+    function repeat_pictures(count)
+        local wanted=count>1 and value("container-fps")*count or nil
+        if rate==wanted or rate and wanted and math.abs(rate-wanted)<.01 then return end
+        if wanted then
+            -- Saved playback positions must not remember this filter.
+            if not rate then
+                for _,name in ipairs(M.get("watch-later-options") or {}) do if name=="vf" then kept_option=true end end
+                if kept_option then M.send({"change-list","watch-later-options","remove","vf"}) end
+            end
+            rate=wanted
+            M.send({"no-osd","vf","add",string.format("%s:lavfi=[fps=%.6f]",label,wanted)},function() given_up=true; repeat_pictures(1) end)
+        else
+            rate=nil
+            M.send({"no-osd","vf","remove",label})
+            if kept_option then M.send({"change-list","watch-later-options","append","vf"}); kept_option=nil end
+        end
+    end
+    local function none() end
+    function M.nudge() if free and not (rate and rate*value("speed")>display()*.9) then mp.command_native_async(NUDGE,none) end end
+    local function hold()
+        if free then return end
+        free,own_bar=true,M.get("osd-bar") and "yes" or nil
+        if own_bar then M.send({"no-osd","set","osd-bar","no"}) end
+        M.send({"no-osd","set","video-timing-offset","0"})
+        drops=nil
+        repeat_pictures(repeats())
+        guard=mp.add_periodic_timer(.25,function()
+            -- A computer that can't keep up, or a film full of signs, gets less to do before the film suffers.
+            local now=value("frame-drop-count")
+            local lost=drops and now-drops or 0
+            drops=now
+            -- What is lost is mostly one of many times that the same picture is shown.
+            if lost<math.max(3,(rate or 0)*.04) and math.abs(number("avsync"))<.1 then return end
+            drops=nil
+            if rate then
+                local now=repeats()
+                times,times_at=now>few() and few() or now-1,os.time()
+                repeat_pictures(repeats())
+                return
+            end
+            divisor=math.min((divisor or 1)+1,4)
+            lowered,lowered_at=divisor,os.time()
+        end)
+    end
+    -- mpv draws for scripts no more often than the screen shows pictures, and lets a request that comes a hair too early
+    -- wait for a whole picture more. So while something moves it is told that the screen is faster. Where it can't tell
+    -- the rate of the screen it doesn't do that.
+    local lifted,own_rate=false,nil
+    local function lift(on)
+        if on==lifted then return end
+        if on then
+            own_rate=own_rate or mp.get_property_number("override-display-fps",0)
+            if own_rate>0 or display()<10 or not screen or screen<10 then return end
+        end
+        lifted=on
+        M.send({"no-osd","set","override-display-fps",on and "1000" or "0"})
+    end
+    mp.observe_property("override-display-fps","number",function(_,now)
+        -- mpv-aura-osd does the same and has just finished.
+        if lifted and now==0 then lifted=false; lift(true) end
+    end)
+    -- Its rate is told again once mpv goes by the real one.
+    mp.observe_property("display-names","native",function(_,names) if lifted and names then lift(false); mp.add_timeout(.2,function() if next(visible) then lift(true) end end) end end)
+    local function let_go(keep)
         if guard then guard:kill(); guard=nil end
         if not keep then give_back() end
         divisor=nil
-        if not rate then return end
-        rate=nil
-        M.send({"no-osd","vf","remove",label})
-        if kept_option then M.send({"change-list","watch-later-options","append","vf"}); kept_option=nil end
-    end
-    local function add(wanted)
-        if rate and math.abs(rate-wanted)<.01 then return end
-        -- Saved playback positions must not remember this filter.
-        if not rate then
-            for _,name in ipairs(M.get("watch-later-options") or {}) do
-                if name=="vf" then kept_option=true end
-            end
-            if kept_option then M.send({"change-list","watch-later-options","remove","vf"}) end
-        end
-        rate=wanted
-        M.send({"no-osd","vf","add",string.format("%s:lavfi=[fps=%.3f]",label,wanted)},function() given_up=true; remove() end)
-        drops,bad=nil,0
-        if guard or not rate then return end
-        guard=mp.add_periodic_timer(1,function()
-            local now=value("frame-drop-count")
-            bad=drops and now-drops>rate*.45 and bad+1 or 0
-            drops=now
-            -- Without the shaders it can still be too much.
-            local spent=0
-            if aside then for _,pass in ipairs((mp.get_property_native("vo-passes") or {}).fresh or {}) do spent=spent+(pass.avg or 0)/1e9 end end
-            if spent*rate>.95 then bad=2 end
-            -- The film itself falls behind the sound. It matters more than the panel.
-            local late=number("avsync")>.1
-            if bad<2 and not late then return end
-            -- Half of the frames come too late for a while, so every second one is as good and more even.
-            bad,drops=0,nil
-            divisor=(divisor or 1)+(late and 2 or 1)
-            lowered,lowered_at=math.min(divisor,4),os.time()
-            if divisor>4 then given_up=true end
-            M.update()
-        end)
+        if not free then return end
+        free=false
+        repeat_pictures(1)
+        M.send({"no-osd","set","video-timing-offset",tostring(own_offset)})
+        if own_bar then M.send({"no-osd","set","osd-bar",own_bar}); own_bar=nil end
     end
 
     function M.update()
-        -- A filter that changes on a paused video makes mpv seek, and mpv draws freely then anyway.
+        lift(options.menu_animations~=false and next(visible)~=nil)
+        -- While the film is paused mpv draws whenever something changes.
         if M.get("pause") or M.get("idle-active") then return end
-        local wanted,keep
-        if next(visible) then wanted,keep=target() end
-        if wanted then add(wanted) else remove(keep) end
+        if next(visible) and wanted() then hold(); repeat_pictures(repeats()) else let_go(next(visible)~=nil) end
     end
 
     function M.show(owner,on)
         if (visible[owner]==true)==on then return end
         visible[owner]=on or nil
         if release then release:kill(); release=nil end
-        if on then hurry(true); M.update()
+        if on then
+            -- The computer may only have been busy with something else.
+            if times and os.time()-times_at>20 then times=nil end
+            hurry(true)
+            M.update()
         elseif not next(visible) then
             -- One prompt often follows another.
             release=mp.add_timeout(.7,function() release=nil; hurry(false); give_back(); M.update() end)
@@ -198,15 +250,21 @@ return function(options)
         if next(visible) then M.update() end
     end
 
-    mp.observe_property("pause","bool",function(_,paused) M.set("pause",paused); if paused==false and (next(visible) or rate) then M.update() end end)
+    mp.observe_property("pause","bool",function(_,paused) M.set("pause",paused); if paused==false and (next(visible) or free) then M.update() end end)
     -- Right after mpv starts this isn't known yet, and the panel can be open by then.
     mp.observe_property("current-vo","string",function(_,now) M.set("current-vo",now); if next(visible) then M.update() end end)
-    mp.observe_property("speed","number",function(_,now) M.set("speed",now); if rate or next(visible) then M.update() end end)
-    mp.observe_property("display-fps","number",function(_,now) M.set("display-fps",now); if rate then M.update() end end)
+    for _,name in ipairs({"speed","display-fps"}) do
+        mp.observe_property(name,"number",function(_,now) M.set(name,now); if free then M.update() end end)
+    end
+    -- mpv-aura-osd has it at 0 for the same reason at times, which is not what to go back to. At the start it is still
+    -- that of the user.
+    own_offset=mp.get_property_number("video-timing-offset",.05)
+    mp.observe_property("video-timing-offset","number",function(_,now)
+        if now and now~=0 then own_offset=now; if free then M.send({"no-osd","set","video-timing-offset","0"}) end end
+    end)
 
     -- A second after playback starts or the window changes its size, everything is known before the first opening.
-    -- What mpv does for the first time takes several times as long, so the glass and the filter are tried once,
-    -- without anything to see.
+    -- What mpv does for the first time takes several times as long, so the glass is tried once, without anything to see.
     local later,rehearsed
     local function prepare()
         if later then later:kill() end
@@ -214,23 +272,19 @@ return function(options)
             later=nil
             if next(visible) then prepare(); return end
             measure()
-            for _,name in ipairs({"pause","current-vo","current-tracks/video","container-fps","display-sync-active","idle-active",
+            for _,name in ipairs({"pause","current-vo","current-tracks/video","container-fps","speed","watch-later-options","osd-bar","frame-drop-count","display-sync-active","idle-active",
                 "glsl-shaders","current-tracks/sub/codec","osd-dimensions","osd-scale-by-window","display-hidpi-scale","user-data/osc/margins","mouse-pos"}) do M.get(name) end
             if rehearsed or M.get("pause") then return end
-            local wanted=target()
-            if wanted then add(wanted) end
-            -- The glass is also needed over a film that needs no filter.
-            local glass=M.rehearse and M.rehearse()
-            if not wanted and not glass then return end
-            rehearsed=true
-            mp.add_timeout(.3,M.update)
+            rehearsed=M.rehearse and M.rehearse()
         end)
     end
     mp.observe_property("osd-dimensions","native",function(_,now) M.set("osd-dimensions",now); prepare() end)
-    mp.register_event("start-file",function() given_up,divisor,cost,lowered=nil,nil,nil,nil; remove() end)
+    mp.register_event("start-file",function() given_up,divisor,times,cost,lowered=nil,nil,nil,nil,nil; let_go() end)
     mp.register_event("playback-restart",function()
         -- A new file: its values are asked for, since the changes may not be reported yet.
         for _,name in ipairs({"current-tracks/video","container-fps"}) do M.set(name,(mp.get_property_native(name))) end
+        -- Another part of the film may have fewer signs.
+        times=nil
         prepare()
         if next(visible) then M.update() end
     end)
