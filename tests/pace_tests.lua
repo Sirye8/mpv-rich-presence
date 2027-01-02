@@ -47,15 +47,15 @@ local function verify()
     pace=start({["display-fps"]=false}); assert(pace.rate()==60,"An unknown display had no rate")
     pace=start({["display-fps"]="missing"}); assert(pace.rate()==60,"A rate that mpv doesn't know stopped the panel")
 
-    -- Each picture of a slow film is shown a whole number of times, as often as the display can. With less time left for it
-    -- at least 60 a second, or what fits.
-    for _,case in ipairs({{{},144},{{["container-fps"]=24000/1001},144000/1001},{{["container-fps"]=30},120},{{["container-fps"]=12},144},
-        {{speed=1.5},96},{{["container-fps"]=60}},{{["container-fps"]=50},100},{{speed=2},72},{{["vo-passes"]={fresh={{avg=5e6}}}},72},{{["display-fps"]=60},48},{{["container-fps"]=50,["display-fps"]=75}},
+    -- The pictures of a slow film are shown as often as the display can. With less time left for it each is shown a whole
+    -- number of times, for at least 60 a second, or what fits.
+    for _,case in ipairs({{{},144},{{["container-fps"]=24000/1001},144000/1001},{{["container-fps"]=30},144},{{["container-fps"]=12},144},
+        {{speed=1.5},96},{{["container-fps"]=60}},{{["container-fps"]=50},144},{{["container-fps"]=50,["vo-passes"]={fresh={{avg=4e6}}}},100},{{speed=2},72},{{["vo-passes"]={fresh={{avg=5e6}}}},72},{{["display-fps"]=60},60},{{["container-fps"]=50,["display-fps"]=75},75},
         {{["container-fps"]=30,["display-fps"]=59.94},60},{{["vo-passes"]={fresh={{avg=8e6},{avg=2e6}}}},48},{{["vo-passes"]={fresh={{avg=30e6}}}}}}) do
         start(case[1]); local now=added()
         assert(held() and (case[2] and now and math.abs(now-case[2])<.01 or not case[2] and not now),"The pictures were shown "..tostring(now).." times a second, not "..tostring(case[2]))
     end
-    pace=start({["container-fps"]=60}); change("speed",.5); assert(added()==240,"A slowed down film was left alone")
+    pace=start({["container-fps"]=60}); change("speed",.5); assert(added()==288,"A slowed down film was left alone")
 
     -- Between them mpv is asked to draw, without a bar of its own, for as long as something is there.
     pace=start(); pace.nudge(); assert(not sent("show-progress"),"mpv was asked for what the film does already")
@@ -65,7 +65,10 @@ local function verify()
     local asked=count("show-progress"); pace.nudge(); assert(count("show-progress")==asked,"mpv was still asked to draw")
     -- mpv draws for scripts a hair late at times, unless it takes the display for a faster one.
     pace=start(); assert(sent("override-display-fps 1000")); change("display-fps",1000); assert(pace.rate()==144,"Our own rate was taken for that of the display")
-    change("override-display-fps",0); assert(count("override-display-fps 1000")==2,"Another script took it away")
+    reset({["display-fps"]=1000,["container-fps"]=60}); pace=dofile(os.getenv("MPVRP_MODULES").."/pace.lua")({})
+    change("display-fps",144); change("display-fps",1000); pace.show("panel",true)
+    assert(pace.rate()==144 and held(),"The rate that mpv-aura-osd sets was taken for that of the display")
+    pace=start(); change("override-display-fps",0); assert(count("override-display-fps 1000")==2,"Another script took it away")
     pace.show("panel",false); run(.7); assert(commands[#commands]~="override-display-fps 1000" and sent("override-display-fps 0"))
     start({["override-display-fps"]=75}); assert(not sent("override-display-fps"),"A rate that the user set was changed")
     start({["display-fps"]=false}); assert(not sent("override-display-fps"))

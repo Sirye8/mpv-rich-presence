@@ -141,7 +141,10 @@ return function(options)
         local film=film()
         if given_up or film<=1 or film>=55 then return 1 end
         local function fits(count) return count<=(times or 99) and film*count*(aside and 0 or cost or 0)<=.5 end
-        local most=math.floor(display()*1.01/film)
+        -- A whole number of times where that comes out at the rate of the display.
+        local most=display()/film
+        local whole=math.floor(most*1.01)
+        if whole>most*.99 then most=whole end
         if not fits(most) then most=math.min(most,few()) end
         -- Each of them also goes through the shaders of the user.
         while most>1 and not fits(most) do most=most-1 end
@@ -254,7 +257,12 @@ return function(options)
     -- Right after mpv starts this isn't known yet, and the panel can be open by then.
     mp.observe_property("current-vo","string",function(_,now) M.set("current-vo",now); if next(visible) then M.update() end end)
     for _,name in ipairs({"speed","display-fps"}) do
-        mp.observe_property(name,"number",function(_,now) M.set(name,now); if free then M.update() end end)
+        mp.observe_property(name,"number",function(_,now)
+            M.set(name,now)
+            -- Kept from the start: mpv-aura-osd may have changed it by the time something opens here.
+            if name=="display-fps" and now and now~=1000 then screen=now end
+            if free then M.update() end
+        end)
     end
     -- mpv-aura-osd has it at 0 for the same reason at times, which is not what to go back to. At the start it is still
     -- that of the user.
