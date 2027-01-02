@@ -59,8 +59,11 @@ job=coroutine.create(function()
     local at=mp.get_property_number("time-pos"); wait(.3)
     assert(paused() and mp.get_property_number("time-pos")==at,"A pause did not last")
     mp.set_property_bool("pause",false); wait(.3); pauses=0
-    mp.commandv("seek","3","absolute"); wait(.6)
-    assert(not paused() and pauses==0 and mp.get_property_number("time-pos")>3.2,"The film did not go on after a jump")
+    -- A slow computer may still be making that part.
+    expect("The clip was not made in time",10,function() return mp.get_property_number("demuxer-cache-time",0)>4.5 end)
+    mp.commandv("seek","3","absolute")
+    expect("The film did not go on after a jump",5,function() return mp.get_property_number("time-pos",0)>3.2 end)
+    assert(not paused() and pauses==0,"The film was paused after a jump")
 
     -- The key for the next picture, while it plays and while it is paused.
     mp.commandv("keypress","."); wait(.3)
