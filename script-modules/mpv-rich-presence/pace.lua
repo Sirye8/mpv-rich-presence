@@ -151,8 +151,12 @@ return function(options)
         return math.max(1,most)
     end
     local repeat_pictures
+    -- What mpv-aura-osd has them repeated at. To swap one filter for another stops the picture for a moment, so that of the
+    -- one who came first stays, unless it is too much for the computer.
+    local theirs
     function repeat_pictures(count)
         local wanted=count>1 and value("container-fps")*count or nil
+        if wanted and not rate and not times and theirs and theirs>=wanted*.97 then return end
         if rate==wanted or rate and wanted and math.abs(rate-wanted)<.01 then return end
         if wanted then
             -- Saved playback positions must not remember this filter.
@@ -169,7 +173,7 @@ return function(options)
         end
     end
     local function none() end
-    function M.nudge() if free and not (rate and rate*value("speed")>display()*.9) then mp.command_native_async(NUDGE,none) end end
+    function M.nudge() if free and not ((rate or theirs or 0)*value("speed")>display()*.9) then mp.command_native_async(NUDGE,none) end end
     local function hold()
         if free then return end
         free,own_bar=true,M.get("osd-bar") and "yes" or nil
@@ -183,9 +187,9 @@ return function(options)
             local lost=drops and now-drops or 0
             drops=now
             -- What is lost is mostly one of many times that the same picture is shown.
-            if lost<math.max(3,(rate or 0)*.04) and math.abs(number("avsync"))<.1 then return end
+            if lost<math.max(3,(rate or theirs or 0)*.04) and math.abs(number("avsync"))<.1 then return end
             drops=nil
-            if rate then
+            if rate or theirs and not times then
                 local now=repeats()
                 times,times_at=now>few() and few() or now-1,os.time()
                 repeat_pictures(repeats())
@@ -214,6 +218,13 @@ return function(options)
     end)
     -- Its rate is told again once mpv goes by the real one.
     mp.observe_property("display-names","native",function(_,names) if lifted and names then lift(false); mp.add_timeout(.2,function() if next(visible) then lift(true) end end) end end)
+    mp.observe_property("vf","native",function(_,list)
+        theirs=nil
+        for _,filter in ipairs(type(list)=="table" and list or {}) do
+            if filter.label=="aura-pace" and filter.enabled~=false then theirs=tonumber(tostring((filter.params or {}).graph):match("^fps=([%d.]+)")) end
+        end
+        if free and not M.get("pause") then repeat_pictures(repeats()) end
+    end)
     local function let_go(keep)
         if guard then guard:kill(); guard=nil end
         if not keep then give_back() end
