@@ -13,13 +13,17 @@ Every change, version by version. The [release notes](https://github.com/Sirye8/
 - The message after turning the card on or off with a key shows in mpv-aura-osd's style while it runs.
 - New text boxes, for the searches and everywhere else you type. Letters rise into place, deleted text fades out, and the cursor glides along. They can be used with the mouse too, and take the usual keys for moving and erasing by word, copying and cutting. Long text scrolls along with the cursor.
 - The panel moves at the refresh rate of your screen too when you open it right after mpv starts. Before, it could stay at the rate of the video until you opened it again.
-- Videos of 45 frames a second or more keep their own rhythm while the panel is open. Before, mpv repeated their frames as well, and some 60 fps videos lost a few. The panel moves at the frame rate of the video then.
+- The panel, prompts and messages move more evenly while a video plays, and take far less from it. mpv now draws them between two video frames instead of repeating every frame at the refresh rate of your screen. Scenes full of signs used to lose most of their frames while the panel was open. Videos with 50 or 60 frames a second get a panel at the full refresh rate too.
+- The glass follows the video without a delay, in the panel, prompts, messages and tooltips.
 - The first tooltip, message or dialog after mpv starts no longer holds the video up for a moment, and neither does the first use of the glass.
 - The panel keeps its content visible while it changes size during a search. Before, it blinked.
 - Screenshots saved while the panel is open no longer have a blurred box in them. **Ctrl+s**, which saves the window as you see it, still includes the panel.
-- Subtitles and signs behind the panel are blurred along with the video. Before, they showed through sharply and made the panel hard to read. The shadow and the glass stay steady while signs come and go. A sign is covered from the moment it appears. To know when that is, mpv reads the subtitles of a local file once, which needs `ffmpeg` if they are inside the video file. Without it a sign can show for an instant.
+- Subtitles and signs behind the panel are blurred along with the video. Before, they showed through sharply and made the panel hard to read. The shadow and the glass stay steady while signs come and go. This needs mpv 0.40 or newer. Older versions get a darker panel while subtitles are on.
 - With a busy processor the panel stutters less. Windows gives mpv a slightly higher priority while the panel, a prompt or a message is open.
 - **Set video shaders aside** under **Panel look**, off by default. Heavy video shaders keep the panel below the refresh rate of your screen, for example on 4K video. With this on they pause while the panel is open, and the video can look slightly softer until it closes.
+- Every small button lights up under the pointer, including the one that empties a search.
+- On the home page, the buttons below the current file no longer touch it when it is selected.
+- Tooltips no longer cover the drawn Discord card. They go below or above it.
 - The drawn Discord card also shows when there is no room beside the panel, below the rows. **Card preview size** under **Panel look** makes it smaller or larger.
 - **Retry when AniList is busy** on the **Anime lists** page, off by default. An edit that AniList refuses because of its request limit is sent again after the wait it asks for, up to two more times.
 - With no file open, or in a song without a cover, the panel is less transparent, because mpv can't blur anything behind it then.
